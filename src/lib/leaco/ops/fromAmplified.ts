@@ -108,7 +108,7 @@ export function opsFromAmplified(s: LiveSnapshot, reports: DailyReport[] = []): 
 		return {
 			key: w.key,
 			name: ref?.name ?? w.name,
-			kind: (ref?.kind as OpsAsset['kind'] | undefined) ?? (/injector/i.test(w.name) ? 'injector' : 'well'),
+			kind: (ref?.kind as OpsAsset['kind'] | undefined) ?? (/-INJ$/i.test(w.customerAssetId) || /injector/i.test(w.name) ? 'injector' : 'well'),
 			area: (ref?.area as AreaKey | undefined) ?? areaOfLease(w.leaseName),
 			lon: ref?.lon ?? null,
 			lat: ref?.lat ?? null,

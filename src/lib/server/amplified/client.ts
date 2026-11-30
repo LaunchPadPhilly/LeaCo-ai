@@ -192,20 +192,28 @@ export async function getTags(): Promise<TagsResponse> {
 	return value;
 }
 
+/** Batches of one getData call sent at once. Each still takes one rate-limit slot. */
+const BATCH_CONCURRENCY = 4;
+
 /**
  * GET /customer_api — data for up to any number of assets. Requests above the 20-asset
- * upstream limit are split into sequential batches and merged, so each batch costs one
- * rate-limit slot.
+ * upstream limit are split into batches (up to 4 in flight) and merged in request order,
+ * so each batch costs one rate-limit slot.
  */
 export async function getData(input: DataRequest): Promise<AssetResult[]> {
 	validateDataRequest(input);
 
-	const results: AssetResult[] = [];
-	for (const payload of batchPayloads(input)) {
-		const response = parse(dataResponseSchema, await request('/customer_api', { payload }));
-		results.push(...response.asset_data);
-	}
-	return results;
+	const payloads = batchPayloads(input);
+	const responses: AssetResult[][] = new Array(payloads.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < payloads.length) {
+			const index = next++;
+			responses[index] = parse(dataResponseSchema, await request('/customer_api', { payload: payloads[index] })).asset_data;
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, payloads.length) }, worker));
+	return responses.flat();
 }
 
 /**

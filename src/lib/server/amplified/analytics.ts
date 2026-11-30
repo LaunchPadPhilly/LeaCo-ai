@@ -1,4 +1,5 @@
-import { getAssets, getData } from './client.ts';
+import { catalogIndex, describe, inField, type AssetKind, type CatalogAsset } from './catalog.ts';
+import { getData } from './client.ts';
 import type { AssetResult, TagData } from './types.ts';
 
 /**
@@ -10,8 +11,8 @@ import type { AssetResult, TagData } from './types.ts';
  * Outputs use ISO-8601 with `Z` so clients never have to guess the zone.
  */
 
-const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
+export const HOUR_MS = 3_600_000;
+export const DAY_MS = 86_400_000;
 const START_WINDOW_MS = 30 * 60_000;
 
 // --- Small helpers -----------------------------------------------------------------
@@ -23,15 +24,22 @@ export function parseAmplifiedTime(value: unknown): number | null {
 	return Number.isNaN(ms) ? null : ms;
 }
 
-const isoOrNull = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
-const dayString = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const startOfUtcDay = (ms: number) => Math.floor(ms / DAY_MS) * DAY_MS;
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const round = (v: number | null, dp = 1) => (v === null ? null : Math.round(v * 10 ** dp) / 10 ** dp);
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+export const isoOrNull = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+export const dayString = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+export const startOfUtcDay = (ms: number) => Math.floor(ms / DAY_MS) * DAY_MS;
+export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+export const round = (v: number | null, dp = 1) => (v === null ? null : Math.round(v * 10 ** dp) / 10 ** dp);
+export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const mean = (xs: number[]) => (xs.length ? sum(xs) / xs.length : null);
 
-type Point = { at: number; value: unknown; quality?: string };
+/** A single-point tag's value, unless its quality is Bad. */
+export const good = (tag: TagData | undefined) => (tag && tag.quality !== 'Bad' ? tag.value : undefined);
+export const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+export const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
+/** Amplified's "YYYY-MM-DD HH:MM:SS" UTC string → ISO-8601 with Z. */
+export const isoOf = (v: unknown) => isoOrNull(parseAmplifiedTime(v));
+
+export type Point = { at: number; value: unknown; quality?: string };
 
 /** A tag's points, oldest first. A single-point tag (LATEST/CLOSEST) yields one point. */
 export function pointsOf(tag: TagData | undefined): Point[] {
@@ -45,41 +53,17 @@ export function pointsOf(tag: TagData | undefined): Point[] {
 	return points.sort((a, b) => a.at - b.at);
 }
 
-function byId(results: AssetResult[]) {
+export function byId(results: AssetResult[]) {
 	const map = new Map<string, AssetResult>();
 	for (const r of results) if (r.metadata.customer_asset_id) map.set(r.metadata.customer_asset_id, r);
 	return map;
 }
 
-// --- Asset naming ------------------------------------------------------------------
-
-/**
- * Field ("lease group") of an asset id, matching how LeaCo's daily report groups leases.
- * Order matters: the more specific Wills names are tested before plain Wills Federal.
- */
-const FIELDS: [RegExp, string][] = [
-	[/Myers_Langlie_Mattix/i, 'Myers Langlie Mattix'],
-	[/East_Eumont/i, 'East Eumont'],
-	[/Mr_Wills/i, 'Mr Wills Federal'],
-	[/Mary_E_Wills/i, 'Mary E Wills A Federal'],
-	[/Wills_Federal/i, 'Wills Federal'],
-	[/Rhodes/i, 'Rhodes']
-];
-
-export function fieldOf(id: string): string {
-	for (const [pattern, field] of FIELDS) if (pattern.test(id)) return field;
-	return 'Other';
-}
-
-export const fieldNames = [...new Set(FIELDS.map(([, f]) => f))];
-
-export const isInjector = (id: string) => /injector/i.test(id);
-
 // --- Lease production --------------------------------------------------------------
 
-type DailySeries = Map<number, number>;
+export type DailySeries = Map<number, number>;
 
-function dailySeries(tag: TagData | undefined): DailySeries {
+export function dailySeries(tag: TagData | undefined): DailySeries {
 	const series: DailySeries = new Map();
 	for (const p of pointsOf(tag)) {
 		const v = num(p.value);
@@ -88,13 +72,13 @@ function dailySeries(tag: TagData | undefined): DailySeries {
 	return series;
 }
 
-function mergeSeries(all: DailySeries[]): DailySeries {
+export function mergeSeries(all: DailySeries[]): DailySeries {
 	const merged: DailySeries = new Map();
 	for (const s of all) for (const [day, v] of s) merged.set(day, (merged.get(day) ?? 0) + v);
 	return merged;
 }
 
-function productionMetrics(series: DailySeries, yesterday: number, monthStart: number) {
+export function productionMetrics(series: DailySeries, yesterday: number, monthStart: number) {
 	const valuesIn = (from: number, to: number) => {
 		const out: number[] = [];
 		for (let d = from; d <= to; d += DAY_MS) {
@@ -120,45 +104,63 @@ function productionMetrics(series: DailySeries, yesterday: number, monthStart: n
 	};
 }
 
-export async function leaseProduction(input: { reportDate?: number; groupBy: 'field' | 'lease' }) {
-	const reportDay = startOfUtcDay(input.reportDate ?? Date.now());
+/** Report-day framing shared by the daily tools: yesterday (UTC), its month start, and a window start covering both. */
+export function reportWindow(reportDate?: number) {
+	const reportDay = startOfUtcDay(reportDate ?? Date.now());
 	const yesterday = reportDay - DAY_MS;
 	const y = new Date(yesterday);
 	const monthStart = Date.UTC(y.getUTCFullYear(), y.getUTCMonth(), 1);
-	const start = Math.min(monthStart, yesterday - 29 * DAY_MS);
+	return { reportDay, yesterday, monthStart, start: Math.min(monthStart, yesterday - 29 * DAY_MS) };
+}
 
-	const { leases } = await getAssets();
+export async function leaseProduction(input: { reportDate?: number; groupBy: 'field' | 'lease' }) {
+	const { reportDay, yesterday, monthStart, start } = reportWindow(input.reportDate);
+
+	const catalog = await catalogIndex();
+	const leases = catalog.of('lease');
 	const results = await getData({
-		assets: leases.map((id) => ({
+		assets: leases.map((l) => ({
 			type: 'lease' as const,
-			customer_asset_id: id,
-			tags: ['daily_oil_production', 'daily_water_production']
+			customer_asset_id: l.id,
+			tags: ['daily_oil_production', 'daily_water_production', 'daily_water_injected']
 		})),
 		start,
 		// Stop before the report day so its partial (not yet complete) value is excluded.
 		end: reportDay - 1
 	});
 
-	const perLease = results.map((r) => ({
-		id: r.metadata.customer_asset_id ?? 'unknown',
-		oil: dailySeries(r.data.daily_oil_production),
-		water: dailySeries(r.data.daily_water_production),
-		errors: r.errors
-	}));
+	const perLease = results.map((r) => {
+		const id = r.metadata.customer_asset_id ?? 'unknown';
+		return {
+			id,
+			name: r.metadata.asset_name ?? id,
+			field: catalog.leaseField(id),
+			oil: dailySeries(r.data.daily_oil_production),
+			water: dailySeries(r.data.daily_water_production),
+			injected: dailySeries(r.data.daily_water_injected),
+			errors: r.errors
+		};
+	});
 
 	const groups = new Map<string, typeof perLease>();
 	for (const lease of perLease) {
-		const key = input.groupBy === 'field' ? fieldOf(lease.id) : lease.id;
+		const key = input.groupBy === 'field' ? lease.field : lease.id;
 		groups.set(key, [...(groups.get(key) ?? []), lease]);
 	}
 
+	const metrics = (members: typeof perLease) => ({
+		oil: productionMetrics(mergeSeries(members.map((m) => m.oil)), yesterday, monthStart),
+		ownWater: productionMetrics(mergeSeries(members.map((m) => m.water)), yesterday, monthStart),
+		waterInjected: productionMetrics(mergeSeries(members.map((m) => m.injected)), yesterday, monthStart)
+	});
+
 	const allRows = [...groups.entries()].map(([name, members]) => ({
 		name,
-		leases: members.map((m) => m.id),
-		oil: productionMetrics(mergeSeries(members.map((m) => m.oil)), yesterday, monthStart),
-		ownWater: productionMetrics(mergeSeries(members.map((m) => m.water)), yesterday, monthStart)
+		leases: members.map((m) => `${m.id} (${m.name})`),
+		...metrics(members)
 	}));
-	const hasData = (r: (typeof allRows)[number]) => r.oil.daysWithData30 > 0 || r.ownWater.daysWithData30 > 0;
+	const hasData = (r: (typeof allRows)[number]) =>
+		r.oil.daysWithData30 > 0 || r.ownWater.daysWithData30 > 0 || r.waterInjected.daysWithData30 > 0;
 	const rows = allRows.filter(hasData).sort((a, b) => (b.oil.total30Day ?? 0) - (a.oil.total30Day ?? 0));
 	const noData = allRows.filter((r) => !hasData(r)).map((r) => r.name);
 
@@ -169,15 +171,13 @@ export async function leaseProduction(input: { reportDate?: number; groupBy: 'fi
 		groupBy: input.groupBy,
 		rows,
 		...(noData.length ? { noData } : {}),
-		total: {
-			oil: productionMetrics(mergeSeries(perLease.map((l) => l.oil)), yesterday, monthStart),
-			ownWater: productionMetrics(mergeSeries(perLease.map((l) => l.water)), yesterday, monthStart)
-		},
+		total: metrics(perLease),
 		errors: perLease.filter((l) => l.errors.length).map((l) => ({ lease: l.id, errors: l.errors })),
 		notes: [
 			'Days are UTC. A day with no value is absent, not zero; averages are over days with data.',
-			'ownWater is water produced on the lease, not injected water. Injection volumes are not available from the Amplified API.',
-			'Lease figures already include the tank run tickets: never add tank tickets on top.'
+			"ownWater is water produced on the lease. waterInjected is the sum of the lease's injection wells (per injector: amplified_water_injection).",
+			'Lease figures already include the tank run tickets: never add tank tickets on top.',
+			'Third-party water received and disposal volumes are not recorded by Amplified.'
 		]
 	};
 }
@@ -186,6 +186,43 @@ export async function leaseProduction(input: { reportDate?: number; groupBy: 'fi
 
 const SEVERITY = ['offline', 'error', 'shutdown', 'unknown', 'idle', 'running', 'reporting'] as const;
 type HealthStatus = (typeof SEVERITY)[number];
+export const PROBLEM_ORDER = ['critical', 'warning', 'shut_off', 'none'];
+
+const PRODUCER_TAGS = ['well_run_status', 'daily_runtime', 'last_connection', 'problem_status', 'status_history'];
+const INJECTOR_TAGS = ['last_connection', 'daily_injected_volume', 'injection_pressure'];
+
+/** One `status_history` interval, shaped for output. */
+export function intervalOf(value: unknown) {
+	const v = obj(value);
+	if (!v) return null;
+	return {
+		state: str(v.state),
+		start: isoOf(v.start),
+		end: isoOf(v.end),
+		durationSeconds: num(v.duration_seconds),
+		control: str(v.control),
+		stopReason: str(v.reason),
+		downtimeSeconds: num(v.downtime_seconds),
+		startIsExact: v.start_is_exact !== false
+	};
+}
+
+/** The `status_history` LATEST interval: the state the well is in now and since when. */
+export function currentInterval(tag: TagData | undefined) {
+	const i = intervalOf(good(tag));
+	if (!i) return null;
+	return { state: i.state, since: i.start, sinceIsExact: i.startIsExact, control: i.control, stopReason: i.stopReason };
+}
+
+export function problemOf(value: unknown) {
+	const v = obj(value);
+	if (!v) return null;
+	return {
+		level: str(v.level) ?? 'none',
+		issues: Array.isArray(v.issues) ? v.issues.filter((i): i is string => typeof i === 'string') : [],
+		since: isoOf(v.since)
+	};
+}
 
 export async function wellHealth(input: {
 	staleHours: number;
@@ -194,31 +231,39 @@ export async function wellHealth(input: {
 	field?: string;
 }) {
 	const now = Date.now();
-	const { wells } = await getAssets();
-	const selected = wells.filter((id) => !input.field || fieldOf(id) === input.field);
+	const catalog = await catalogIndex();
+	const selected = catalog.of('well').filter(inField(input.field));
 	const ticketTag = input.includeTickets ? ['tickets'] : [];
 
 	const results = byId(
 		selected.length
 			? await getData({
-					assets: selected.map((id) => ({
+					assets: selected.map((a) => ({
 						type: 'well' as const,
-						customer_asset_id: id,
-						tags: isInjector(id)
-							? ['last_connection', ...ticketTag]
-							: ['well_run_status', 'daily_runtime', 'last_connection', ...ticketTag]
+						customer_asset_id: a.id,
+						tags: [...(a.kind === 'injector' ? INJECTOR_TAGS : PRODUCER_TAGS), ...ticketTag]
 					}))
 				})
 			: []
 	);
 
-	const rows = selected.map((id) => {
+	const rows = selected.map((asset) => {
+		const id = asset.id;
 		const r = results.get(id);
-		const injector = isInjector(id);
-		const lastConnection = parseAmplifiedTime(r?.data.last_connection?.value);
+		const injector = asset.kind === 'injector';
+		const injectedTag = r?.data.daily_injected_volume;
+		const injectedBbl = num(good(injectedTag));
+		const pressureTag = r?.data.injection_pressure;
+		const pressure = num(good(pressureTag));
+		const pressureAt = pressure === null ? null : parseAmplifiedTime(pressureTag?.timestamp);
+		// Many injector devices answer last_connection with Bad quality while still sending
+		// pressure every minute, so an injector is as fresh as its newest pressure reading.
+		const lastConnection =
+			[parseAmplifiedTime(good(r?.data.last_connection)), injector ? pressureAt : null]
+				.filter((t): t is number => t !== null)
+				.sort((a, b) => b - a)[0] ?? null;
 		const hoursSilent = lastConnection === null ? null : round((now - lastConnection) / HOUR_MS);
-		const runStatus = typeof r?.data.well_run_status?.value === 'string' ? r.data.well_run_status.value : null;
-		const runtimePct = round(num(r?.data.daily_runtime?.value));
+		const runStatus = str(good(r?.data.well_run_status));
 		const offline = lastConnection === null || (hoursSilent ?? 0) > input.staleHours;
 
 		let status: HealthStatus;
@@ -231,22 +276,36 @@ export async function wellHealth(input: {
 		else status = 'unknown';
 
 		const tickets = pointsOf(r?.data.tickets)
-			.map((p) => p.value as { title?: string; priority?: string; created?: string } | null)
-			.filter((t): t is NonNullable<typeof t> => Boolean(t));
+			.map((p) => obj(p.value))
+			.filter((t): t is Record<string, unknown> => Boolean(t));
 
 		return {
 			id,
-			kind: injector ? 'injector' : 'producer',
-			field: fieldOf(id),
+			name: asset.name,
+			kind: asset.kind,
+			lease: asset.lease,
+			field: asset.field,
 			status,
 			runStatus,
-			runtimePctYesterday: runtimePct,
-			lastConnection: isoOrNull(lastConnection),
+			current: injector ? null : currentInterval(r?.data.status_history),
+			problem: injector ? null : problemOf(good(r?.data.problem_status)),
+			runtimePctYesterday: injector ? null : round(num(good(r?.data.daily_runtime))),
+			injection: injector
+				? {
+						latestDay: injectedBbl === null ? null : (str(injectedTag?.timestamp) ?? '').slice(0, 10) || null,
+						latestDayBbl: round(injectedBbl),
+						pressurePsig: round(pressure),
+						pressureAt: isoOrNull(pressureAt)
+					}
+				: null,
+			lastHeard: isoOrNull(lastConnection),
 			hoursSilent,
 			...(input.includeTickets
 				? {
 						openTickets: tickets.length,
-						tickets: tickets.slice(0, 5).map((t) => ({ title: t.title, priority: t.priority, created: t.created }))
+						tickets: tickets
+							.slice(0, 5)
+							.map((t) => ({ title: str(t.title), type: str(t.type), priority: str(t.priority), created: isoOf(t.created) }))
 					}
 				: {}),
 			...(r?.errors.length ? { errors: r.errors } : {})
@@ -255,9 +314,18 @@ export async function wellHealth(input: {
 
 	rows.sort((a, b) => SEVERITY.indexOf(a.status) - SEVERITY.indexOf(b.status) || a.id.localeCompare(b.id));
 
-	const producers = rows.filter((r) => r.kind === 'producer');
+	const producers = rows.filter((r) => r.kind !== 'injector');
 	const injectors = rows.filter((r) => r.kind === 'injector');
 	const count = (list: typeof rows, status: HealthStatus) => list.filter((r) => r.status === status).length;
+	const problems = producers
+		.filter((r) => r.problem && r.problem.level !== 'none')
+		.sort((a, b) => PROBLEM_ORDER.indexOf(a.problem!.level) - PROBLEM_ORDER.indexOf(b.problem!.level));
+	const newestInjectionDay =
+		injectors
+			.map((r) => r.injection?.latestDay)
+			.filter((d): d is string => Boolean(d))
+			.sort()
+			.at(-1) ?? null;
 
 	return {
 		checkedAt: new Date(now).toISOString(),
@@ -272,64 +340,102 @@ export async function wellHealth(input: {
 			unknownOrError: count(producers, 'unknown') + count(producers, 'error'),
 			lowRuntime: producers
 				.filter((r) => r.runtimePctYesterday !== null && r.runtimePctYesterday > 0 && r.runtimePctYesterday < input.lowRuntimePct)
-				.map((r) => ({ id: r.id, runtimePctYesterday: r.runtimePctYesterday }))
+				.map((r) => ({ id: r.id, runtimePctYesterday: r.runtimePctYesterday })),
+			problemWells: problems.map((r) => ({ id: r.id, name: r.name, ...r.problem! }))
 		},
 		injectors: {
 			total: injectors.length,
 			reporting: count(injectors, 'reporting'),
 			offline: count(injectors, 'offline'),
-			note:
-				'The Amplified API returns no injection volume or pressure for injectors; only whether the device is reporting. ' +
-				'Injectors are recognized by "Injector" in their id, so an injector Amplified names without it (e.g. some East Eumont ones) is listed as a producer.'
+			newestInjectionDay,
+			takingWaterOnNewestDay: injectors.filter(
+				(r) => r.injection?.latestDay === newestInjectionDay && (r.injection?.latestDayBbl ?? 0) > 0
+			).length
 		},
+		notes: [
+			'current.since is when the well entered its current state, searched up to 7 days back (sinceIsExact false: longer than that).',
+			'problem follows the daily report email rule: critical, warning, shut_off or none.',
+			"lastHeard is the device's last connection; for an injector, the newer of that and its latest injection-pressure reading (many injector devices do not report last_connection).",
+			"injection.latestDayBbl is the injector's newest reported UTC day (up to 90 days back); the current day is a running total until it closes."
+		],
 		wells: rows
 	};
 }
 
 // --- Tank activity -----------------------------------------------------------------
 
+/** One whole run ticket (`run_tickets` tag), shaped for output. Volumes bbl, gauges ft. */
+export function runTicketOf(value: unknown) {
+	const v = obj(value);
+	if (!v) return null;
+	return {
+		ticketNumber: str(v.ticket_number) ?? (num(v.ticket_number) !== null ? String(v.ticket_number) : null),
+		pickupTime: isoOf(v.pickup_time),
+		fluid: str(v.fluid_type),
+		hauler: str(v.hauler),
+		correctedVolume: round(num(v.corrected_volume), 2),
+		grossObservedVolume: round(num(v.gross_observed_volume), 2),
+		grossStandardVolume: round(num(v.gross_standard_volume), 2),
+		bswVolume: round(num(v.bsw_volume), 2),
+		bswPercent: round(num(v.bsw_percent), 2),
+		openingGaugeFt: round(num(v.opening_gauge), 2),
+		closingGaugeFt: round(num(v.closing_gauge), 2),
+		observedApi: round(num(v.observed_api), 1),
+		observedTemperatureF: round(num(v.observed_temperature), 1),
+		sealOff: str(v.seal_off),
+		sealOn: str(v.seal_on),
+		notes: str(v.notes),
+		onLedger: v.on_ledger !== false
+	};
+}
+
 export async function tankActivity(input: { hours: number; staleHours: number }) {
 	const now = Date.now();
 	const start = now - input.hours * HOUR_MS;
-	const { tanks } = await getAssets();
+	const catalog = await catalogIndex();
+	const tanks = catalog.of('tank');
 	if (!tanks.length) return { checkedAt: new Date(now).toISOString(), tanks: [] };
 
-	const asset = (tags: string[]) => tanks.map((id) => ({ type: 'tank' as const, customer_asset_id: id, tags }));
-	const latest = byId(await getData({ assets: asset(['volume', 'top_liquid_level', 'high_level', 'last_connection']) }));
+	const asset = (tags: string[]) => tanks.map((t) => ({ type: 'tank' as const, customer_asset_id: t.id, tags }));
+	const latest = byId(await getData({ assets: asset(['volume', 'top_liquid_level', 'high_level', 'capacity', 'last_connection']) }));
 	// CLOSEST on tank volume can answer with a current point, so read the first good
 	// minute of a short window at the start instead.
 	const atStart = byId(await getData({ assets: asset(['volume']), start, end: start + START_WINDOW_MS }));
-	const tickets = byId(
-		await getData({ assets: asset(['run_ticket_volume', 'run_ticket_fluid_type', 'bsw_ticket_volume']), start, end: now })
-	);
+	const tickets = byId(await getData({ assets: asset(['run_tickets', 'bsw_ticket_volume']), start, end: now }));
 
-	const rows = tanks.map((id) => {
+	const rows = tanks.map((tank) => {
+		const id = tank.id;
 		const l = latest.get(id);
 		const s = atStart.get(id);
 		const t = tickets.get(id);
-		const volumeNow = num(l?.data.volume?.value);
+		const volumeNow = num(good(l?.data.volume));
+		const capacity = num(good(l?.data.capacity));
 		const startPoint = pointsOf(s?.data.volume).find((p) => p.quality !== 'Bad' && num(p.value) !== null);
 		const volumeStart = startPoint ? num(startPoint.value) : null;
 		const lastConnection = parseAmplifiedTime(l?.data.last_connection?.value);
 		const hoursSilent = lastConnection === null ? null : round((now - lastConnection) / HOUR_MS);
 
-		const fluidAt = new Map(pointsOf(t?.data.run_ticket_fluid_type).map((p) => [p.at, p.value]));
-		const pickups = pointsOf(t?.data.run_ticket_volume)
-			.filter((p) => num(p.value) !== null)
-			.map((p) => ({ at: isoOrNull(p.at), volume: round(num(p.value)), fluid: fluidAt.get(p.at) ?? null }));
+		const pickups = pointsOf(t?.data.run_tickets)
+			.map((p) => runTicketOf(p.value))
+			.filter((p): p is NonNullable<typeof p> => Boolean(p));
 		const cleanings = pointsOf(t?.data.bsw_ticket_volume)
 			.filter((p) => num(p.value) !== null)
 			.map((p) => ({ at: isoOrNull(p.at), volume: round(num(p.value)) }));
 
 		return {
 			id,
-			field: fieldOf(id),
+			name: tank.name,
+			kind: tank.kind,
+			lease: tank.lease,
+			field: tank.field,
 			volumeNow: round(volumeNow),
+			capacity: round(capacity),
+			fullPct: volumeNow !== null && capacity ? round((volumeNow / capacity) * 100, 0) : null,
 			volumeAtWindowStart: round(volumeStart),
 			volumeAtWindowStartTime: isoOrNull(startPoint?.at ?? null),
 			change: volumeNow !== null && volumeStart !== null ? round(volumeNow - volumeStart) : null,
-			levelFt: round(num(l?.data.top_liquid_level?.value), 2),
-			highLevelFt: round(num(l?.data.high_level?.value), 2),
+			levelFt: round(num(good(l?.data.top_liquid_level)), 2),
+			highLevelFt: round(num(good(l?.data.high_level)), 2),
 			lastConnection: isoOrNull(lastConnection),
 			gaugeStale: lastConnection === null || (hoursSilent ?? 0) > input.staleHours,
 			pickups,
@@ -338,6 +444,9 @@ export async function tankActivity(input: { hours: number; staleHours: number })
 		};
 	});
 
+	const allPickups = rows.flatMap((r) => r.pickups);
+	const hauled = (fluid: string) => round(sum(allPickups.filter((p) => p.fluid === fluid).map((p) => p.correctedVolume ?? 0)));
+
 	return {
 		checkedAt: new Date(now).toISOString(),
 		windowHours: input.hours,
@@ -345,12 +454,16 @@ export async function tankActivity(input: { hours: number; staleHours: number })
 		summary: {
 			tanks: rows.length,
 			staleGauges: rows.filter((r) => r.gaugeStale).map((r) => r.id),
-			pickups: rows.reduce((n, r) => n + r.pickups.length, 0),
-			pickedUpVolume: round(sum(rows.flatMap((r) => r.pickups.map((p) => p.volume ?? 0))))
+			pickups: allPickups.length,
+			pickedUpVolume: round(sum(allPickups.map((p) => p.correctedVolume ?? 0))),
+			oilHauled: hauled('oil'),
+			waterHauled: hauled('water')
 		},
 		tanks: rows,
 		notes: [
-			'Pickups are filed run tickets in the window; a haul nobody filed is absent.',
+			'Pickups are filed run tickets in the window; a haul nobody filed is absent. Ticket volumes are barrels, gauges feet.',
+			'Amplified records the hauler, not the purchaser, and no skim-oil split.',
+			'onLedger false: the operator kept the ticket out of the lease ledger, so lease production does not count it.',
 			'A drop in volume without a pickup may be an unfiled haul, a transfer or a gauge problem.'
 		]
 	};
@@ -413,37 +526,48 @@ const tokens = (s: string) =>
 		.split(' ')
 		.filter(Boolean);
 
+/** Number tokens lose leading zeros, so "204", "#204" and the ID part "204" (or "24" and "024") match. */
+const normalize = (t: string) => (/^\d+$/.test(t) ? String(Number(t)) : t);
+
 function queryTokens(query: string) {
-	return tokens(query).flatMap((t) => (ALIASES[t] ? tokens(ALIASES[t]) : [t]));
+	return tokens(query)
+		.flatMap((t) => (ALIASES[t] ? tokens(ALIASES[t]) : [t]))
+		.map(normalize);
 }
 
-/** Every query token must match an asset token: numbers exactly, words by prefix. */
-function matches(id: string, query: string[]) {
-	const idTokens = tokens(id);
-	return query.every((q) => idTokens.some((t) => (/^\d+$/.test(q) ? t === q : t.startsWith(q))));
+/** Every query token must match a token of the text: numbers exactly, words by prefix. */
+export function matches(text: string, query: string[]) {
+	const textTokens = tokens(text).map(normalize);
+	return query.every((q) => textTokens.some((t) => (/^\d+$/.test(q) ? t === q : t.startsWith(q))));
 }
 
-export async function findAssets(input: {
-	query?: string;
-	kind?: 'producer' | 'injector' | 'tank' | 'lease';
-	field?: string;
-}) {
-	const assets = await getAssets();
-	const all = [
-		...assets.wells.map((id) => ({ id, type: 'well', kind: isInjector(id) ? 'injector' : 'producer' })),
-		...assets.tanks.map((id) => ({ id, type: 'tank', kind: 'tank' })),
-		...assets.leases.map((id) => ({ id, type: 'lease', kind: 'lease' }))
-	].map((a) => ({ ...a, field: fieldOf(a.id) }));
+const KIND_FILTER: Record<string, AssetKind[]> = {
+	producer: ['producer', 'well'],
+	injector: ['injector'],
+	tank: ['oil_tank', 'water_tank', 'tank'],
+	oil_tank: ['oil_tank'],
+	water_tank: ['water_tank'],
+	meter: ['flow_meter', 'pressure_sensor', 'meter'],
+	lease: ['lease'],
+	other: ['battery']
+};
+export const kindFilters = Object.keys(KIND_FILTER) as [string, ...string[]];
 
+export async function findAssets(input: { query?: string; kind?: string; field?: string }) {
+	const catalog = await catalogIndex();
 	const q = input.query ? queryTokens(input.query) : [];
-	const found = all.filter(
-		(a) =>
-			(!input.kind || a.kind === input.kind) &&
-			(!input.field || a.field === input.field) &&
-			(!q.length || matches(a.id, q))
+	const kinds = input.kind ? KIND_FILTER[input.kind] : null;
+	const found = catalog.all.filter(
+		(a: CatalogAsset) =>
+			(!kinds || kinds.includes(a.kind)) && inField(input.field)(a) && (!q.length || matches(`${a.id} ${a.name} ${a.lease ?? ''}`, q))
 	);
 
 	const counts: Record<string, number> = {};
 	for (const a of found) counts[a.kind] = (counts[a.kind] ?? 0) + 1;
-	return { count: found.length, counts, assets: found };
+	return {
+		count: found.length,
+		counts,
+		assets: found.map((a) => ({ ...describe(a, a.id), type: a.type, latitude: a.latitude, longitude: a.longitude })),
+		note: 'Use `id` as customer_asset_id and `type` as the asset type in amplified_data. Positions are those on the Amplified dashboard map (decimal degrees); leases have none.'
+	};
 }
