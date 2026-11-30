@@ -58,7 +58,7 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 			}
 		}
 
-		// Total water injected against the 7 reports before it.
+		// Total water injected against the 7 days with data before it.
 		const reported = ops.totals.map((t, i) => ({ i, water: t.water })).filter((r): r is { i: number; water: number } => r.water !== null);
 		if (reported.length >= 8) {
 			observed.add('WATER_DROP');
@@ -72,14 +72,17 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 					kind: 'WATER_DROP',
 					assetName: 'All injectors',
 					property: null,
-					detail: `${Math.round(last.water).toLocaleString('en-US')} bbl on ${label(last.i)}, ${Math.round(drop)}% below the 7-report average of ${Math.round(avg).toLocaleString('en-US')} bbl`,
-					source: `Daily report ${label(last.i)}`
+					detail: `${Math.round(last.water).toLocaleString('en-US')} bbl on ${label(last.i)}, ${Math.round(drop)}% below the 7-${fromReports ? 'report' : 'day'} average of ${Math.round(avg).toLocaleString('en-US')} bbl`,
+					source: fromReports ? `Daily report ${label(last.i)}` : 'Amplified'
 				});
 			}
 		}
 
-		// Daily report not in by the rule's hour (Central time) for the day before.
-		if (reported.length) {
+		// Daily report not in by the rule's hour (Central time) for the day before. Only the report
+		// view has daily reports. In Amplified mode the figures come from the API, so it is observed
+		// but never raised there, which resolves any report-late issue left open from before.
+		if (!fromReports) observed.add('REPORT_LATE');
+		else if (reported.length) {
 			observed.add('REPORT_LATE');
 			const lastDay = ops.dates[reported.at(-1)!.i];
 			const central = new Date(now - 6 * HOUR); // CST; a DST hour either way doesn't change the answer

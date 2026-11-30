@@ -9,7 +9,6 @@
 	import { AREA_KEYS, PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
 	import { areaSummary, attention, headline } from '$lib/leaco/ops/summary';
 	import type { AreaKey, OpsData, PropertyKey } from '$lib/leaco/ops/types';
-	import type { DailyReport } from '$lib/leaco/dailyReport';
 	import { needsContractor, withoutSetAside, type SetAside } from '$lib/leaco/ops/needs';
 	import AttentionList from './AttentionList.svelte';
 	import NeedsList from './NeedsList.svelte';
@@ -25,10 +24,8 @@
 	let {
 		ops: serverOps,
 		live: initialLive,
-		reports = [],
-		reportsNote = null,
 		setAside
-	}: { ops: OpsData; live: LiveState; reports?: DailyReport[]; reportsNote?: string | null; setAside?: SetAside } = $props();
+	}: { ops: OpsData; live: LiveState; setAside?: SetAside } = $props();
 	const amplifiedMode = $derived(serverOps.mode === 'amplified');
 
 	// ---------- live Amplified data: shown at once from the saved copy, refreshed in the background
@@ -74,10 +71,7 @@
 
 	// In Amplified mode the whole view is rebuilt from each live refresh, so every number stays
 	// current; in report mode it's the server's report data and the live panel sits on top.
-	const ops = $derived<OpsData>(serverOps.mode === 'amplified' && liveSnap ? opsFromAmplified(liveSnap, reports) : serverOps);
-	/** Amplified mode with at least one Dropbox daily report inside the shown days. */
-	const reportDays = $derived(amplifiedMode ? ops.dates.filter((d, i) => ops.totals[i].water !== null || ops.totals[i].wellsRunning || ops.totals[i].injectorsTaking) : []);
-	const hasReports = $derived(reportDays.length > 0);
+	const ops = $derived<OpsData>(serverOps.mode === 'amplified' && liveSnap ? opsFromAmplified(liveSnap) : serverOps);
 	const notOnMap = $derived(ops.assets.filter((a) => a.lat === null || a.lon === null));
 	const notInAmplified = $derived(amplifiedMode && liveSnap ? referenceNotInAmplified(liveSnap) : []);
 
@@ -167,23 +161,15 @@
 					Everything on this page comes from the <b>Amplified API</b>, refreshed every 15 minutes. Well locations, API
 					numbers and operators come from <b>NM OCD state records</b> where a well is linked to one.
 				</p>
-				{#if hasReports}
-					<p>
-						<b>Water injected, wells running and injectors taking water</b> come from the <b>LeaCo Daily Reports</b> in
-						Dropbox, for the {reportDays.length} day{reportDays.length > 1 ? 's' : ''} with a report ({shortDay(reportDays[0])}{reportDays.length > 1 ? ` to ${shortDay(reportDays[reportDays.length - 1])}` : ''}).
-						Days without a report show those as missing.
-					</p>
-					<p>
-						<b>Missing here</b>: per-injector volumes, day-by-day status of each well, and daily-report notes.
-					</p>
-				{:else}
-					<p>
-						<b>Missing here</b>, because Amplified doesn’t provide it: water injected and injector volumes (LeaCo’s XRI
-						water), day-by-day well status (Amplified gives the current status only), and daily-report notes.
-						{reports.length ? 'The synced daily reports don’t cover these days.' : 'No daily reports have been synced from Dropbox yet.'}
-					</p>
-				{/if}
-				{#if reportsNote}<p class="ops-muted">{reportsNote}</p>{/if}
+				<p>
+					<b>Water injected</b> is the sum of each lease’s injectors. <b>Wells running</b> counts producers whose measured
+					runtime that day was above zero; <b>injectors taking water</b> counts injectors that put water away that day. Both
+					are out of the wells with a reading that day. Days are UTC.
+				</p>
+				<p>
+					<b>Not shown here yet</b>: each well’s day-by-day history on the map (wells show Amplified’s current status) and
+					pumper notes.
+				</p>
 				{#if notOnMap.length}
 					<details>
 						<summary>{notOnMap.length} Amplified well{notOnMap.length > 1 ? 's have' : ' has'} no location and {notOnMap.length > 1 ? 'aren’t' : 'isn’t'} on the map</summary>
@@ -203,17 +189,16 @@
 					</details>
 				{/if}
 			</section>
-		{:else}
+		{/if}
 		<section aria-labelledby="kpi-title" class="block">
-			<h2 id="kpi-title" class="ops-eyebrow">From the daily reports · {pText}</h2>
-			<KpiStrip {h} {endLabel} priorLabel={h.single ? priorLabel : null} />
+			<h2 id="kpi-title" class="ops-eyebrow">{amplifiedMode ? 'From Amplified' : 'From the daily reports'} · {pText}</h2>
+			<KpiStrip {h} {endLabel} priorLabel={h.single ? priorLabel : null} amplified={amplifiedMode} />
 			{#if check === 'mismatch'}
 				<p class="check bad" role="alert">The {endLabel} report’s rows don’t add up to its total. Its numbers need checking with LeaCo.</p>
 			{:else if check === 'rounding'}
 				<p class="check">The {endLabel} report’s rows add up to within a few barrels of its total. That’s normal rounding.</p>
 			{/if}
 		</section>
-		{/if}
 
 		<section aria-labelledby="trends-title" class="block">
 			<div class="block-head">
@@ -224,16 +209,9 @@
 				<div class="trends">
 					<TrendChart title="Oil produced" subtitle="barrels per day, all leases" values={ops.totals.map((t) => t.oil)} {dates} {period} color="var(--ops-oil)" format={(v) => fmt(v, 1)} onpick={pickDay} />
 					<TrendChart title="Produced water" subtitle="barrels per day, LeaCo’s own produced water" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="#4A6A86" format={(v) => fmt(v)} onpick={pickDay} />
-					{#if hasReports}
-						<TrendChart title="Water injected" subtitle="barrels per day (daily reports)" values={ops.totals.map((t) => t.water)} {dates} {period} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
-						<TrendChart title="Wells running" subtitle="of {wellTotal} producing wells (report header)" values={wells} {dates} {period} kind="line" yMax={wellTotal} color="#23733A" format={(v) => fmt(v)} onpick={pickDay} />
-						<TrendChart title="Injectors taking water" subtitle="of {injTotal} injectors (report header)" values={injectors} {dates} {period} kind="line" yMax={injTotal} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
-					{:else}
-						<div class="missing-card">
-							<b>Water injected · Wells running · Injectors taking water</b>
-							<p>Missing: Amplified has no injection data and no day-by-day well status, and no daily reports have been synced for these days. Current well status is in the live panel above.</p>
-						</div>
-					{/if}
+					<TrendChart title="Water injected" subtitle="barrels per day, sum of the injectors" values={ops.totals.map((t) => t.water)} {dates} {period} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
+					<TrendChart title="Wells running" subtitle="of up to {wellTotal} producers with a runtime reading" values={wells} {dates} {period} kind="line" yMax={wellTotal} color="#23733A" format={(v) => fmt(v)} onpick={pickDay} />
+					<TrendChart title="Injectors taking water" subtitle="of up to {injTotal} injectors with a reading" values={injectors} {dates} {period} kind="line" yMax={injTotal} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
 				</div>
 			{:else}
 			<div class="trends">
@@ -486,22 +464,6 @@
 		color: var(--ops-accent);
 		text-decoration: underline;
 		font-weight: 600;
-	}
-
-	.missing-card {
-		display: grid;
-		align-content: center;
-		gap: 6px;
-		background: var(--ops-sunken);
-		border: 1px dashed var(--ops-line);
-		border-radius: var(--ops-radius);
-		padding: 14px;
-		font-size: 13px;
-		color: var(--ops-muted);
-	}
-
-	.missing-card b {
-		color: var(--ops-ink);
 	}
 
 	.trends {

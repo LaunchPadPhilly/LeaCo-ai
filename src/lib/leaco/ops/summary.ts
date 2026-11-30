@@ -148,7 +148,7 @@ export function attention(data: OpsData, p: Period, area: AreaKey | null, dayLab
 		const live = !a.days.length; // Amplified mode: the status is Amplified's current reading
 		out.push({ asset: a, severity: 'high', text: n ? `${dayLabel(n.i)}: ${n.note}` : live ? 'Shut down right now (Amplified)' : 'Down / shut off, no recent note' });
 	}
-	// Without report history (Amplified mode) every injector is "no data": that's a known gap, not news.
+	// An injector with no daily history at all is a known gap, not news; one with history but no reading that day is noted.
 	for (const a of assets) {
 		if (a.kind === 'injector' && a.days.length && injectorPeriod(a, p).status === 'nodata') {
 			out.push({ asset: a, severity: 'info', text: `No volume reading on ${dayLabel(p.e)}` });

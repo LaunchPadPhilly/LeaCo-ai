@@ -69,12 +69,15 @@ export type OpsAsset = {
 };
 
 export type DayTotal = {
-	/** Water injected (daily reports). Amplified has no injection data. */
+	/** Water injected: the daily reports (report mode) or the sum of Amplified's injectors (Amplified mode). */
 	water: number | null;
 	oil: number | null;
 	/** LeaCo's own produced water (Amplified lease ledger). */
 	producedWater?: number | null;
-	/** Report header counts, authoritative for the KPIs (PLAN D4). */
+	/**
+	 * [count, of]. Report mode: the report header, authoritative for the KPIs (PLAN D4).
+	 * Amplified mode: wells with runtime / injected barrels above zero, of those with a reading.
+	 */
 	injectorsTaking: [number, number] | null;
 	wellsRunning: [number, number] | null;
 };
