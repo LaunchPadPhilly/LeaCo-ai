@@ -79,7 +79,7 @@ test('needs and numbers on top, map below; period control; wheel scrolls the pag
 	expect(propsTop).toBeLessThan(mapTop);
 
 	// The period control relabels the period section; "Dates…" opens the from/to pickers.
-	await page.getByRole('button', { name: 'Last 7 days' }).click();
+	await page.getByRole('button', { name: 'Last 7 days', exact: true }).click();
 	await expect(page.getByRole('heading', { name: /^Last 7 days · / })).toBeVisible();
 	await page.getByRole('button', { name: 'Dates…' }).click();
 	await expect(page.getByLabel('From', { exact: true })).toBeVisible();

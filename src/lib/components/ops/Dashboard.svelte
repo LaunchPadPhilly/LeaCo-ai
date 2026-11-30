@@ -191,7 +191,8 @@
 		</header>
 
 		<div class="lead">
-			<RecentIssues items={needs} live={liveSnap} asOf={dates[period.e] ?? null} {ops} />
+			<!-- The Overview's latest day is "now" even when Amplified has later days (report mode). -->
+			<RecentIssues items={needs} live={liveSnap} asOf={period.e === dates.length - 1 ? null : (dates[period.e] ?? null)} {ops} />
 			<LivePanel
 				{live}
 				{now}

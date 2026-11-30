@@ -19,7 +19,7 @@
 	}: {
 		items: NeedItem[];
 		live: LiveSnapshot | null;
-		/** The Overview's picked day (YYYY-MM-DD); an earlier day shows what had stopped by then. */
+		/** The Overview's picked day (YYYY-MM-DD) when it isn't its latest; an earlier day shows what had stopped by then. */
 		asOf?: string | null;
 		ops?: OpsData | null;
 	} = $props();

@@ -42,7 +42,7 @@ test('Issues group by property and lease, and filter by location', async ({ page
 	await page.goto('/issues');
 	await page.waitForLoadState('networkidle');
 	const rail = page.getByRole('navigation', { name: 'Locations' });
-	const picker = page.getByLabel('Location', { exact: true });
+	const picker = page.getByRole('combobox', { name: 'Location' });
 	if (await rail.isVisible()) {
 		await expect(rail.getByRole('link', { name: /^All locations/ })).toHaveAttribute('aria-current', 'true');
 		await rail.getByRole('link', { name: /^East Eumont/ }).first().click();

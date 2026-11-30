@@ -5,7 +5,7 @@
 	import { appConfig } from '$lib/appConfig';
 	import { dayText, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
 	import { goto } from '$app/navigation';
-	import { groupByLocation, leaseOf, propertyOf } from '$lib/leaco/issues/locations';
+	import { groupByLocation, leaseOf, NO_LEASE, OTHER, propertyOf } from '$lib/leaco/issues/locations';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -42,6 +42,12 @@
 	const kindRows = $derived(tabRows.filter(ofKind));
 	const rows = $derived(kindRows.filter((r) => (!locSel || propertyOf(r) === locSel) && (!leaseSel || leaseOf(r) === leaseSel)));
 	const groups = $derived(groupByLocation(rows, data.locations));
+	/** Properties and leases are always listed, except the catch-alls when nothing is in them. */
+	const shownLocations = $derived(
+		data.locations
+			.filter((l) => l.property !== OTHER || countAt(l.property) > 0)
+			.map((l) => ({ ...l, leases: l.leases.filter((lease) => (lease !== NO_LEASE && lease !== OTHER) || countAt(l.property, lease) > 0) }))
+	);
 	const countAt = (property: string, lease?: string) => kindRows.filter((r) => propertyOf(r) === property && (lease === undefined || leaseOf(r) === lease)).length;
 
 	/** This page's URL with some query values changed (null removes one). */
@@ -172,7 +178,7 @@
 		<nav class="rail" aria-labelledby="loc-title">
 			<h2 id="loc-title" class="ops-eyebrow">Locations</h2>
 			<a class="loc" href={withParams({ loc: null, lease: null })} aria-current={!locSel ? 'true' : undefined} data-sveltekit-noscroll>All locations <span class="ops-num">{kindRows.length}</span></a>
-			{#each data.locations as l (l.property)}
+			{#each shownLocations as l (l.property)}
 				{@const n = countAt(l.property)}
 				<a class="loc prop" class:quiet={!n} href={withParams({ loc: l.property, lease: null })} aria-current={locSel === l.property && !leaseSel ? 'true' : undefined} data-sveltekit-noscroll>
 					{l.property}{#if l.land}<span class="small"> · land</span>{/if} <span class="ops-num" class:hot={n > 0 && tab === 'open'}>{n}</span>
@@ -195,7 +201,7 @@
 				}}
 			>
 				<option value="">All locations ({kindRows.length})</option>
-				{#each data.locations as l (l.property)}
+				{#each shownLocations as l (l.property)}
 					<option value="{l.property}|">{l.property} ({countAt(l.property)})</option>
 					{#each l.leases as lease (lease)}
 						<option value="{l.property}|{lease}">&nbsp;&nbsp;{lease} ({countAt(l.property, lease)})</option>
