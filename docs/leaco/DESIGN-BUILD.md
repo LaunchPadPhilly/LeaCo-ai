@@ -25,7 +25,7 @@ local e2e screenshots before its PR opens.
 | 2 | Issues page: open / contractor sent / archived / resolved, archive with reason and return date, issue rules; database tables and audit events | Built 2026-11-25 |
 | 3 | Well page (`/wells/[key]`) with saved status history; Daily reports page (`/reports`) | Built 2026-11-30 |
 | 4 | Full map page (`/map`) with the reference map's filter panel; layers without data shown as not loaded | Built 2026-11-30 |
-| 5 | Admin screens: users with switches, agents, connected apps, activity log | Not started |
+| 5 | Admin screens: users with switches (cards on phones), agents, connected apps, activity log | Built 2026-11-30 |
 
 ## Not built
 

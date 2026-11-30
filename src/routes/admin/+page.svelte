@@ -1,171 +1,312 @@
 <script lang="ts">
+	import '$lib/components/ops/ops.css';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
-	import { fly, fade } from 'svelte/transition';
-	import TabBar from '$lib/components/ui/TabBar.svelte';
-	import StatCard from '$lib/components/ui/StatCard.svelte';
-	import { pressable } from '$lib/actions/pressable.svelte';
-	import { screenEnter, screenExit, revealProgress } from '$lib/motion';
 	import { appConfig } from '$lib/appConfig';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
 
-	// Admin is one route with four client-side screens — mirrors Schools/Finance.
-	// Only /admin/users/[id] is a real route, since it needs a user's id.
+	// Admin is one route with four client-side screens (?screen=). Only /admin/users/[id] is a
+	// separate route. Direction A phase 5: Users first; access shown as switches. Every action
+	// and form field is unchanged; the server is the same.
 	const SCREENS = [
+		{ key: 'users', label: 'Users' },
 		{ key: 'agents', label: 'Agents' },
-		{ key: 'clients', label: 'Connected Apps' },
-		{ key: 'activity', label: 'Activity Log' },
-		{ key: 'users', label: 'Users' }
+		{ key: 'clients', label: 'Connected apps' },
+		{ key: 'activity', label: 'Activity log' }
 	] as const;
 	type Screen = (typeof SCREENS)[number]['key'];
+	const DEFAULT: Screen = 'users';
+	const isScreen = (s: string | null | undefined): s is Screen => SCREENS.some((x) => x.key === s);
 
-	let activeScreen = $state<Screen>((page.url.searchParams.get('screen') as Screen) || 'agents');
+	let activeScreen = $state<Screen>(isScreen(page.url.searchParams.get('screen')) ? (page.url.searchParams.get('screen') as Screen) : DEFAULT);
 
-	function setScreen(next: string) {
-		activeScreen = next as Screen;
+	// After an action, show the screen it came from.
+	$effect(() => {
+		const s = form && 'screen' in form ? (form.screen as string) : null;
+		if (isScreen(s)) activeScreen = s;
+	});
+
+	function setScreen(next: Screen) {
+		activeScreen = next;
 		const url = new URL(page.url);
-		if (next === 'agents') url.searchParams.delete('screen');
+		if (next === DEFAULT) url.searchParams.delete('screen');
 		else url.searchParams.set('screen', next);
 		replaceState(url, page.state);
 	}
 
-	function formatDate(value: Date | string | null) {
-		return value ? new Date(value).toLocaleString() : '—';
-	}
+	const counts = $derived<Record<Screen, number | null>>({
+		users: data.users.length,
+		agents: data.agents.filter((a) => !a.revokedAt).length,
+		clients: data.clients.filter((c) => !c.disabledAt).length,
+		activity: null
+	});
+
+	/** What each scope lets a person (or agent) read in AI clients. */
+	const SCOPE_HELP: Record<string, string> = {
+		DATA_READ: 'Amplified well and lease data in Claude. Given on first sign-in.',
+		REPORTS_READ: 'Reserved; no tool uses it yet.',
+		DOCUMENTS_READ: 'The Dropbox folder, including contracts and correspondence. Never on by default.'
+	};
+
+	const formatDate = (value: Date | string | null) => (value ? new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
+	const formatDay = (value: Date | string | null) => (value ? new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'never');
 
 	function agentStatus(agent: (typeof data.agents)[number]) {
-		if (agent.revokedAt) return { label: 'Revoked', cls: 'badge badge--off' };
-		if (agent.expiresAt && new Date(agent.expiresAt) < new Date()) return { label: 'Expired', cls: 'badge badge--off' };
-		return { label: 'Active', cls: 'badge badge--on' };
+		if (agent.revokedAt) return { label: 'Revoked', tone: 'off' };
+		if (agent.expiresAt && new Date(agent.expiresAt) < new Date()) return { label: 'Expired', tone: 'off' };
+		return { label: 'Active', tone: 'on' };
 	}
 
-	// Mirrors deriveAccountStatus in src/lib/server/userStatus.ts — Active/Inactive
-	// reflect whether the user is logged in right now (has a live session), not
-	// just whether their account is enabled.
-	function userStatusBadge(status: (typeof data.users)[number]['status']) {
+	// Mirrors deriveAccountStatus in src/lib/server/userStatus.ts: Active/Inactive reflect whether
+	// the user has a live session right now.
+	function userStatus(status: (typeof data.users)[number]['status']) {
 		switch (status) {
 			case 'active':
-				return { label: 'Active', cls: 'badge badge--on' };
+				return { label: 'Active', tone: 'on' };
 			case 'inactive':
-				return { label: 'Inactive', cls: 'badge badge--off' };
+				return { label: 'Inactive', tone: 'neutral' };
 			case 'disabled':
-				return { label: 'Disabled', cls: 'badge badge--warn' };
+				return { label: 'Disabled', tone: 'warn' };
 			default:
-				return { label: 'Invited', cls: 'badge' };
+				return { label: 'Invited', tone: 'info' };
 		}
 	}
 
-	const rangeOptions = [
+	/** Audit action names as the server writes them (grep `action: '` in src). Unknown ones fall back to their name. */
+	const ACTION_LABEL: Record<string, string> = {
+		login: 'Signed in',
+		login_rejected_domain: 'Sign-in refused (domain not approved)',
+		logout: 'Signed out',
+		bootstrap_initial_admin: 'First admin set up',
+		agent_token_created: 'Agent token created',
+		agent_token_revoked: 'Agent token revoked',
+		mcp_agent_token_rejected: 'Agent token refused',
+		mcp_client_disabled: 'App disabled',
+		mcp_client_enabled: 'App re-enabled',
+		mcp_authorization_granted: 'App connected',
+		mcp_token_rejected: 'App token refused',
+		mcp_token_revoked: 'App token revoked',
+		mcp_all_tokens_revoked: 'All app tokens revoked',
+		grant_scope: 'Access granted',
+		revoke_scope: 'Access removed',
+		default_scope_granted: 'Default access given',
+		grant_admin_role: 'Admin granted',
+		revoke_admin_role: 'Admin removed',
+		user_invited: 'Person invited',
+		admin_access_denied: 'Admin page refused',
+		issue_contractor_sent: 'Issue: contractor sent',
+		issue_archived: 'Issue archived',
+		issue_brought_back: 'Issue brought back',
+		issue_returned: 'Issue returned on its date',
+		issue_resolved: 'Issue resolved',
+		issue_rule_changed: 'Issue rule changed'
+	};
+	const actionLabel = (a: string) => ACTION_LABEL[a] ?? a.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+
+	const RANGES = [
 		{ key: '24h', label: 'Last 24 hours' },
 		{ key: '7d', label: 'Last 7 days' },
 		{ key: '30d', label: 'Last 30 days' },
 		{ key: 'all', label: 'All time' }
 	];
-
 	const maxCount = $derived(Math.max(1, ...data.activity.byAction.map((row) => row.count)));
-	const activityReveal = revealProgress();
+	let query = $state('');
+	const users = $derived(
+		query.trim() ? data.users.filter((u) => `${u.displayName ?? ''} ${u.email}`.toLowerCase().includes(query.trim().toLowerCase())) : data.users
+	);
 </script>
 
 <svelte:head>
-	<title>Admin — {appConfig.displayName}</title>
+	<title>Admin · {appConfig.displayName}</title>
 </svelte:head>
 
-<div class="page">
-	<span class="eyebrow">Admin</span>
-	<h1>Admin</h1>
-	<p class="muted">Agent tokens, connected AI clients, activity, and user access — every change here writes to the audit log.</p>
+<div class="ops admin">
+	<main class="body">
+		<div class="title">
+			<h1>Admin</h1>
+			<p>Who can sign in, and what each person and AI agent can read. Every change here goes in the activity log.</p>
+		</div>
 
-	<TabBar screens={SCREENS} active={activeScreen} onchange={setScreen} />
+		<nav class="tabs" aria-label="Admin screens">
+			{#each SCREENS as s (s.key)}
+				<button type="button" aria-current={activeScreen === s.key ? 'page' : undefined} onclick={() => setScreen(s.key)}>
+					{s.label}{#if counts[s.key] !== null}<span class="ops-num">{counts[s.key]}</span>{/if}
+				</button>
+			{/each}
+		</nav>
 
-	{#key activeScreen}
-		<div class="screen" in:fly={screenEnter} out:fade={screenExit}>
-			{#if activeScreen === 'agents'}
-				<p class="muted">
-					Machine credentials for automations and agents with no human user behind them. Each token is
-					individually named, scoped, revocable, and attributable in the audit log — prefer these over the
-					legacy shared <code>MCP_SERVER_TOKEN</code>.
-				</p>
+		{#if activeScreen === 'users'}
+			{#if form?.screen === 'users' && 'invitedEmail' in form && form.invitedEmail}
+				<div class="banner ok" role="status">
+					<b>Invited {form.invitedEmail}.</b>
+					{#if form.emailSent}
+						Invitation email sent.
+					{:else}
+						Email sending isn’t set up yet; share this sign-in link with them:
+						<pre class="token">{form.signInUrl}</pre>
+					{/if}
+				</div>
+			{/if}
+			{#if form?.screen === 'users' && 'message' in form && form.message}<div class="banner bad" role="alert">{form.message}</div>{/if}
 
-				{#if form?.screen === 'agents' && 'createdToken' in form && form.createdToken}
-					<div class="alert alert--info">
-						<strong>Token for “{form.createdName}” created.</strong>
-						<p class="muted">
-							Copy it now — it's stored only as a hash and can never be shown again. If you lose it,
-							revoke this agent and create a new one.
-						</p>
-						<pre class="token">{form.createdToken}</pre>
+			<div class="cols">
+				<section class="card list" aria-labelledby="users-title">
+					<div class="lhead">
+						<h2 id="users-title">Users</h2>
+						<label class="search">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+							<input type="search" placeholder="Find a person" aria-label="Find a person" bind:value={query} />
+						</label>
 					</div>
-				{:else if form?.screen === 'agents' && 'message' in form && form.message}
-					<div class="alert alert--error">{form.message}</div>
-				{/if}
+					{#snippet adminSwitch(user: (typeof data.users)[number])}
+						<form method="POST" action={user.isAdmin ? '?/revokeAdmin' : '?/grantAdmin'} use:enhance>
+							<input type="hidden" name="userId" value={user.id} />
+							<button type="submit" class="switch" role="switch" aria-checked={user.isAdmin} aria-label="Admin for {user.displayName ?? user.email}">
+								<span class="track" aria-hidden="true"><span class="knob"></span></span>{user.isAdmin ? 'On' : 'Off'}
+							</button>
+						</form>
+					{/snippet}
+					{#snippet scopeSwitch(user: (typeof data.users)[number], scope: (typeof data.scopeOptions)[number])}
+						{@const on = user.scopes.includes(scope.value)}
+						<form method="POST" action={on ? '?/revokeScope' : '?/grantScope'} use:enhance>
+							<input type="hidden" name="userId" value={user.id} />
+							<input type="hidden" name="scope" value={scope.value} />
+							<button type="submit" class="switch" role="switch" aria-checked={on} aria-label="{scope.label} for {user.displayName ?? user.email}">
+								<span class="track" aria-hidden="true"><span class="knob"></span></span>{on ? 'On' : 'Off'}
+							</button>
+						</form>
+					{/snippet}
 
-				<section class="card">
-					<div class="card__title"><h2>Create an agent token</h2></div>
-					<form method="POST" action="?/create" use:enhance class="form-grid">
-						<label>
-							<span>Name</span>
-							<input name="name" required placeholder="Nightly reporting job" />
-						</label>
-						<label>
-							<span>Description <span class="muted">(optional)</span></span>
-							<input name="description" placeholder="What this agent does" />
-						</label>
-						<fieldset>
-							<legend>Scopes</legend>
+					<ul class="ucards">
+						{#each users as user (user.id)}
+							{@const st = userStatus(user.status)}
+							<li>
+								<div class="uhead">
+									<span><a href={`/admin/users/${user.id}`}>{user.displayName ?? user.email}</a>{#if user.displayName}<span class="sub">{user.email}</span>{/if}</span>
+									<span class="pill {st.tone}">{st.label}</span>
+								</div>
+								<span class="sub">Last sign-in {formatDay(user.lastLoginAt)}</span>
+								<dl class="urows">
+									<div><dt>Admin</dt><dd>{@render adminSwitch(user)}</dd></div>
+									{#each data.scopeOptions as scope (scope.value)}
+										<div><dt class="mono">{scope.label}</dt><dd>{@render scopeSwitch(user, scope)}</dd></div>
+									{/each}
+								</dl>
+							</li>
+						{/each}
+					</ul>
+
+					<div class="scroll utable">
+						<table>
+							<thead>
+								<tr>
+									<th scope="col">Person</th>
+									<th scope="col">Status</th>
+									<th scope="col">Last sign-in</th>
+									<th scope="col">Admin</th>
+									{#each data.scopeOptions as scope (scope.value)}<th scope="col" class="mono">{scope.label}</th>{/each}
+								</tr>
+							</thead>
+							<tbody>
+								{#each users as user (user.id)}
+									{@const st = userStatus(user.status)}
+									<tr>
+										<th scope="row">
+											<a href={`/admin/users/${user.id}`}>{user.displayName ?? user.email}</a>
+											{#if user.displayName}<span class="sub">{user.email}</span>{/if}
+										</th>
+										<td><span class="pill {st.tone}">{st.label}</span></td>
+										<td class="muted">{formatDay(user.lastLoginAt)}</td>
+										<td>{@render adminSwitch(user)}</td>
+										{#each data.scopeOptions as scope (scope.value)}
+											<td>{@render scopeSwitch(user, scope)}</td>
+										{/each}
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+					<p class="foot">Changes apply on the person’s next request. Removing access also stops their connected AI apps reading it.</p>
+				</section>
+
+				<aside class="side">
+					<section class="card" aria-labelledby="invite-title">
+						<h2 id="invite-title">Invite someone</h2>
+						<form method="POST" action="?/inviteUser" use:enhance class="invite">
+							<label for="invite-email">Work email</label>
+							<input id="invite-email" type="email" name="email" required placeholder="name@example.org" />
+							<button type="submit" class="btn primary">Send invite</button>
+						</form>
+						<p class="muted small">They sign in with Google. Anyone from an allowed domain can already sign in; an invite just gives them a nudge.</p>
+					</section>
+					<section class="card" aria-labelledby="scopes-title">
+						<h2 id="scopes-title">What each access means</h2>
+						<dl class="scopes">
+							<div><dt>Admin</dt><dd>Can open this page and change issues and issue rules.</dd></div>
 							{#each data.scopeOptions as scope (scope.value)}
-								<label class="checkbox"><input type="checkbox" name={scope.value} /> {scope.label}</label>
+								<div><dt class="mono">{scope.label}</dt><dd>{SCOPE_HELP[scope.value] ?? 'Data access through AI apps.'}</dd></div>
+							{/each}
+						</dl>
+						<p class="muted small">New people get {data.scopeOptions[0]?.label} on their first sign-in, nothing else.</p>
+					</section>
+				</aside>
+			</div>
+		{:else if activeScreen === 'agents'}
+			<p class="lede">An agent token lets a script or service read LeaCo data through the MCP server with no person signed in. Give each one only the access it needs, and an end date. Prefer these over the shared <code>MCP_SERVER_TOKEN</code>.</p>
+
+			{#if form?.screen === 'agents' && 'createdToken' in form && form.createdToken}
+				<div class="banner ok" role="status">
+					<b>Token for “{form.createdName}” created. Copy it now: it won’t be shown again.</b>
+					<pre class="token">{form.createdToken}</pre>
+					<span class="small">It’s stored only as a hash. If it’s lost, revoke this agent and create a new one.</span>
+				</div>
+			{:else if form?.screen === 'agents' && 'message' in form && form.message}
+				<div class="banner bad" role="alert">{form.message}</div>
+			{/if}
+
+			<div class="cols agents">
+				<section class="card" aria-labelledby="new-agent">
+					<h2 id="new-agent">New agent token</h2>
+					<form method="POST" action="?/create" use:enhance class="stack">
+						<label>Name<input name="name" required placeholder="What will use it?" /></label>
+						<label>Description <span class="muted">(optional)</span><input name="description" placeholder="What this agent does" /></label>
+						<fieldset>
+							<legend>Can read</legend>
+							{#each data.scopeOptions as scope (scope.value)}
+								<label class="check"><input type="checkbox" name={scope.value} /> <span class="mono">{scope.label}</span></label>
 							{/each}
 						</fieldset>
-						<label>
-							<span>Expires in days <span class="muted">(blank = never)</span></span>
-							<input name="expiresInDays" type="number" min="1" placeholder="90" />
-						</label>
-						<div><button type="submit" use:pressable>Create token</button></div>
+						<label>Expires in days <span class="muted">(blank = never; 90 recommended)</span><input name="expiresInDays" type="number" min="1" placeholder="90" /></label>
+						<button type="submit" class="btn primary">Create token</button>
 					</form>
 				</section>
 
-				<section class="card">
-					<div class="card__title"><h2>Registered agents</h2></div>
+				<section class="card list" aria-labelledby="agents-title">
+					<h2 id="agents-title" class="pad">Agent tokens</h2>
 					{#if data.agents.length === 0}
-						<p class="muted">No agent tokens yet.</p>
+						<p class="muted pad">No agent tokens yet.</p>
 					{:else}
-						<div class="table-scroll">
+						<div class="scroll">
 							<table>
-								<thead>
-									<tr>
-										<th>Agent</th>
-										<th>Token</th>
-										<th>Scopes</th>
-										<th>Status</th>
-										<th>Last used</th>
-										<th>Expires</th>
-										<th></th>
-									</tr>
-								</thead>
+								<thead><tr><th scope="col">Agent</th><th scope="col">Token</th><th scope="col">Can read</th><th scope="col">Status</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="ops-sr">Actions</span></th></tr></thead>
 								<tbody>
 									{#each data.agents as agent (agent.id)}
-										<tr>
-											<td>
-												{agent.name}
-												{#if agent.description}<div class="muted">{agent.description}</div>{/if}
-											</td>
-											<td><code>{agent.tokenPrefix}…</code></td>
-											<td>
-												{#each agent.scope as scope (scope)}
-													<span class="badge badge--on">{scope}</span>
-												{/each}
-											</td>
-											<td><span class={agentStatus(agent).cls}>{agentStatus(agent).label}</span></td>
+										{@const st = agentStatus(agent)}
+										<tr class:dim={st.tone === 'off'}>
+											<th scope="row">{agent.name}{#if agent.description}<span class="sub">{agent.description}</span>{/if}</th>
+											<td class="mono">{agent.tokenPrefix}…</td>
+											<td>{#each agent.scope as scope (scope)}<span class="chip">{scope}</span>{/each}</td>
+											<td><span class="pill {st.tone}">{st.label}</span></td>
 											<td class="muted">{formatDate(agent.lastUsedAt)}</td>
 											<td class="muted">{formatDate(agent.expiresAt)}</td>
 											<td>
 												{#if !agent.revokedAt}
 													<form method="POST" action="?/revoke" use:enhance>
 														<input type="hidden" name="agentId" value={agent.id} />
-														<button class="button--danger" use:pressable type="submit">Revoke</button>
+														<button class="btn danger" type="submit">Revoke</button>
 													</form>
 												{/if}
 											</td>
@@ -174,399 +315,714 @@
 								</tbody>
 							</table>
 						</div>
+						<p class="foot">Revoking takes effect on the agent’s next request.</p>
 					{/if}
 				</section>
-			{:else if activeScreen === 'clients'}
-				<p class="muted">
-					AI clients that registered themselves against this server's MCP OAuth endpoint. Disabling a
-					client immediately revokes every token it holds.
-				</p>
-
-				<section class="card">
-					{#if data.clients.length === 0}
-						<p class="muted">No clients have registered yet.</p>
-					{:else}
-						<div class="table-scroll">
-							<table>
-								<thead>
-									<tr>
-										<th>Name</th>
-										<th>Status</th>
-										<th>Active tokens</th>
-										<th>Registered</th>
-										<th></th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each data.clients as client (client.id)}
-										<tr>
-											<td>
-												{client.clientName ?? 'Unnamed client'}
-												<div class="muted">{client.redirectUris.join(', ')}</div>
-											</td>
-											<td>
-												{#if client.disabledAt}
-													<span class="badge badge--off">Disabled</span>
-												{:else}
-													<span class="badge badge--on">Active</span>
-												{/if}
-											</td>
-											<td>{client.activeTokens}</td>
-											<td>{new Date(client.createdAt).toLocaleDateString()}</td>
-											<td>
-												<form method="POST" action={client.disabledAt ? '?/enable' : '?/disable'} use:enhance>
-													<input type="hidden" name="clientId" value={client.clientId} />
-													<button
-														class={client.disabledAt ? 'button--secondary' : 'button--danger'}
-														use:pressable
-														type="submit"
-													>
-														{client.disabledAt ? 'Enable' : 'Disable'}
-													</button>
-												</form>
-											</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
-					{/if}
-				</section>
-			{:else if activeScreen === 'activity'}
-				<p class="muted">Every login, scope change, token issuance, and denied access attempt recorded by the platform.</p>
-
-				<nav class="range-nav">
-					{#each rangeOptions as option (option.key)}
-						<a
-							class="button {data.activity.range === option.key ? '' : 'button--secondary'}"
-							href={`/admin?screen=activity&range=${option.key}`}
-						>
-							{option.label}
-						</a>
-					{/each}
-				</nav>
-
-				<div class="grid">
-					<StatCard value={data.activity.totals.events} label="events in range" />
-					<StatCard
-						value={data.activity.totals.securityEvents}
-						tone={data.activity.totals.securityEvents > 0 ? 'warn' : 'default'}
-						label="denied / rejected attempts"
-					/>
-					<StatCard value={data.activity.totals.activeAgents} label="active agent tokens" />
-					<StatCard value={data.activity.totals.activeUserTokens} label="active user tokens" />
-					<StatCard value={data.activity.totals.activeClients} label="enabled AI clients" />
-					<StatCard value={data.activity.totals.usersWithScopes} label="users with data scopes" />
-				</div>
-
-				<section class="card">
-					<div class="card__title"><h2>Activity by type</h2></div>
-					{#if data.activity.byAction.length === 0}
-						<p class="muted">No events recorded in this range.</p>
-					{:else}
-						<ul class="bars">
-							{#each data.activity.byAction as row (row.action)}
-								<li>
-									<span class="bars__label">{row.action}</span>
-									<span class="bars__track">
-										<span class="bars__fill" style:width="{(row.count / maxCount) * 100 * activityReveal.current}%"
-										></span>
-									</span>
-									<span class="bars__count">{row.count}</span>
-								</li>
-							{/each}
-						</ul>
-					{/if}
-				</section>
-
-				<section class="card">
-					<div class="card__title"><h2>Security events</h2></div>
-					{#if data.activity.securityEvents.length === 0}
-						<p class="muted">No denied or rejected access attempts in this range.</p>
-					{:else}
-						<div class="table-scroll">
-							<table>
-								<thead>
-									<tr><th>Action</th><th>Who</th><th>Details</th><th>When</th></tr>
-								</thead>
-								<tbody>
-									{#each data.activity.securityEvents as event (event.id)}
-										<tr>
-											<td><span class="badge badge--off">{event.action}</span></td>
-											<td>{event.actorEmail ?? '—'}</td>
-											<td class="muted">{event.metadata ?? '—'}</td>
-											<td class="muted">{formatDate(event.createdAt)}</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
-					{/if}
-				</section>
-
-				<section class="card">
-					<div class="card__title"><h2>Recent activity</h2></div>
-					{#if data.activity.recentEvents.length === 0}
-						<p class="muted">No events recorded in this range.</p>
-					{:else}
-						<div class="table-scroll">
-							<table>
-								<thead>
-									<tr><th>Action</th><th>Resource</th><th>Who</th><th>When</th></tr>
-								</thead>
-								<tbody>
-									{#each data.activity.recentEvents as event (event.id)}
-										<tr>
-											<td>{event.action}</td>
-											<td class="muted">{event.resource}</td>
-											<td>{event.actorEmail ?? '—'}</td>
-											<td class="muted">{formatDate(event.createdAt)}</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
-					{/if}
-				</section>
-			{:else}
-				<p class="muted">
-					New users get the default scope ({data.scopeOptions[0]?.label}) automatically on their first
-					sign-in — nothing else. Every other scope and admin access require an explicit grant here.
-					Every change is written to the audit log.
-				</p>
-
-				{#if form?.screen === 'users' && 'invitedEmail' in form && form.invitedEmail}
-					<div class="alert alert--info">
-						<strong>Invited {form.invitedEmail}.</strong>
-						{#if form.emailSent}
-							<p class="muted">Invitation email sent.</p>
-						{:else}
-							<p class="muted">
-								Email sending isn't configured yet — share this sign-in link with them directly:
-							</p>
-							<pre class="token">{form.signInUrl}</pre>
-						{/if}
-					</div>
-				{/if}
-
-				<section class="card">
-					<div class="card__title"><h2>Invite a user</h2></div>
-					<p class="muted">
-						Creates their account as "Invited" and sends a sign-in invitation. They aren't required
-						to be invited first — anyone from an allowed Workspace domain can already sign in
-						directly — this is just a proactive nudge.
-					</p>
-					<form method="POST" action="?/inviteUser" use:enhance class="invite-row">
-						<input type="email" name="email" required placeholder="name@example.org" aria-label="Email to invite" />
-						<button type="submit" use:pressable>Send invite</button>
-					</form>
-				</section>
-
-				<section class="card">
-					<div class="table-scroll">
+			</div>
+		{:else if activeScreen === 'clients'}
+			<p class="lede">AI apps people have connected to LeaCo, such as Claude. Each reads only what the signed-in person may read. Disabling an app immediately revokes every token it holds.</p>
+			<section class="card list" aria-label="Connected apps">
+				{#if data.clients.length === 0}
+					<p class="muted pad">No apps have connected yet. Someone connects one by adding LeaCo as a custom connector in Claude and signing in.</p>
+				{:else}
+					<div class="scroll">
 						<table>
-							<thead>
-								<tr>
-									<th>User</th>
-									<th>Status</th>
-									<th>Last login</th>
-									<th>Admin</th>
-									{#each data.scopeOptions as scope (scope.value)}
-										<th>{scope.label}</th>
-									{/each}
-								</tr>
-							</thead>
+							<thead><tr><th scope="col">App</th><th scope="col">Status</th><th scope="col">Active tokens</th><th scope="col">Connected</th><th scope="col"><span class="ops-sr">Actions</span></th></tr></thead>
 							<tbody>
-								{#each data.users as user (user.id)}
-									<tr>
+								{#each data.clients as client (client.id)}
+									<tr class:dim={!!client.disabledAt}>
+										<th scope="row">
+											<span class="app"><span class="appmark" aria-hidden="true">{(client.clientName ?? '?').slice(0, 1).toUpperCase()}</span>{client.clientName ?? 'Unnamed app'}</span>
+											<span class="sub">{client.redirectUris.join(', ')}</span>
+										</th>
+										<td><span class="pill {client.disabledAt ? 'off' : 'on'}">{client.disabledAt ? 'Disabled' : 'Active'}</span></td>
+										<td class="ops-num">{client.activeTokens}</td>
+										<td class="muted">{formatDay(client.createdAt)}</td>
 										<td>
-											<a href={`/admin/users/${user.id}`}>{user.displayName ?? user.email}</a>
-											{#if user.displayName}<div class="muted">{user.email}</div>{/if}
-										</td>
-										<td><span class={userStatusBadge(user.status).cls}>{userStatusBadge(user.status).label}</span></td>
-										<td class="muted">{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : 'never'}</td>
-										<td>
-											<form method="POST" action={user.isAdmin ? '?/revokeAdmin' : '?/grantAdmin'} use:enhance>
-												<input type="hidden" name="userId" value={user.id} />
-												<button class={user.isAdmin ? 'button--danger' : 'button--secondary'} use:pressable type="submit">
-													{user.isAdmin ? 'Revoke' : 'Grant'}
-												</button>
+											<form method="POST" action={client.disabledAt ? '?/enable' : '?/disable'} use:enhance>
+												<input type="hidden" name="clientId" value={client.clientId} />
+												<button type="submit" class="btn {client.disabledAt ? '' : 'danger'}">{client.disabledAt ? 'Enable' : 'Disable for everyone'}</button>
 											</form>
 										</td>
-										{#each data.scopeOptions as scope (scope.value)}
-											<td>
-												<form
-													method="POST"
-													action={user.scopes.includes(scope.value) ? '?/revokeScope' : '?/grantScope'}
-													use:enhance
-												>
-													<input type="hidden" name="userId" value={user.id} />
-													<input type="hidden" name="scope" value={scope.value} />
-													<button
-														class={user.scopes.includes(scope.value) ? 'button--danger' : 'button--secondary'}
-														use:pressable
-														type="submit"
-													>
-														{user.scopes.includes(scope.value) ? 'Revoke' : 'Grant'}
-													</button>
-												</form>
-											</td>
-										{/each}
 									</tr>
 								{/each}
 							</tbody>
 						</table>
 					</div>
+				{/if}
+			</section>
+			<section class="card how" aria-labelledby="how-title">
+				<h2 id="how-title">How someone connects an app</h2>
+				<ol>
+					<li>In Claude, add LeaCo as a custom connector.</li>
+					<li>Claude sends them here to sign in with Google and approve what it can read.</li>
+					<li>It can only read what’s switched on for them on the Users screen.</li>
+				</ol>
+			</section>
+		{:else}
+			<p class="lede">Every sign-in, access change, token, issue change and refused attempt.</p>
+			<nav class="ranges" aria-label="Period">
+				{#each RANGES as r (r.key)}
+					<a href={`/admin?screen=activity&range=${r.key}`} aria-current={data.activity.range === r.key ? 'page' : undefined}>{r.label}</a>
+				{/each}
+			</nav>
+			<div class="tiles">
+				<div class="tile"><span class="lbl">Events</span><span class="ops-num val">{data.activity.totals.events}</span></div>
+				<div class="tile"><span class="lbl">Refused attempts</span><span class="ops-num val" class:bad={data.activity.totals.securityEvents > 0}>{data.activity.totals.securityEvents}</span></div>
+				<div class="tile"><span class="lbl">Active agent tokens</span><span class="ops-num val">{data.activity.totals.activeAgents}</span></div>
+				<div class="tile"><span class="lbl">Active user tokens</span><span class="ops-num val">{data.activity.totals.activeUserTokens}</span></div>
+				<div class="tile"><span class="lbl">Enabled apps</span><span class="ops-num val">{data.activity.totals.activeClients}</span></div>
+				<div class="tile"><span class="lbl">People with data access</span><span class="ops-num val">{data.activity.totals.usersWithScopes}</span></div>
+			</div>
+
+			<div class="cols">
+				<section class="card list" aria-labelledby="recent-title">
+					<h2 id="recent-title" class="pad">Activity</h2>
+					{#if data.activity.recentEvents.length === 0}
+						<p class="muted pad">Nothing recorded in this period.</p>
+					{:else}
+						<div class="scroll">
+							<table>
+								<thead><tr><th scope="col">When</th><th scope="col">What happened</th><th scope="col">On</th><th scope="col">Who</th></tr></thead>
+								<tbody>
+									{#each data.activity.recentEvents as event (event.id)}
+										<tr>
+											<td class="muted mono nowrap">{formatDate(event.createdAt)}</td>
+											<th scope="row">{actionLabel(event.action)}</th>
+											<td class="muted">{event.resource}</td>
+											<td>{event.actorEmail ?? (event.action.startsWith('issue_') ? 'Automatic' : '—')}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+					<p class="foot">The log never shows tokens, passwords or raw data, only what happened and who did it.</p>
 				</section>
 
-				{#if form?.screen === 'users' && 'message' in form && form.message}
-					<div class="alert alert--error">{form.message}</div>
-				{/if}
-			{/if}
-		</div>
-	{/key}
+				<aside class="side">
+					<section class="card" aria-labelledby="bytype-title">
+						<h2 id="bytype-title">By type</h2>
+						{#if data.activity.byAction.length === 0}
+							<p class="muted">Nothing in this period.</p>
+						{:else}
+							<ul class="bars">
+								{#each data.activity.byAction as row (row.action)}
+									<li>
+										<span class="bl">{actionLabel(row.action)}</span>
+										<span class="bt" aria-hidden="true"><span class="bf" style:width="{(row.count / maxCount) * 100}%"></span></span>
+										<span class="ops-num bc">{row.count}</span>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</section>
+					<section class="card" aria-labelledby="sec-title">
+						<h2 id="sec-title">Refused attempts</h2>
+						{#if data.activity.securityEvents.length === 0}
+							<p class="muted">None in this period.</p>
+						{:else}
+							<ul class="sec">
+								{#each data.activity.securityEvents as event (event.id)}
+									<li>
+										<b>{actionLabel(event.action)}</b>
+										<span class="sub">{event.actorEmail ?? 'Unknown'} · {formatDate(event.createdAt)}</span>
+										{#if event.metadata}<span class="sub mono">{event.metadata}</span>{/if}
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</section>
+				</aside>
+			</div>
+		{/if}
+	</main>
 </div>
 
 <style>
-	.screen {
-		margin-top: 1.5rem;
+	.admin {
+		min-height: auto;
 	}
 
-	.form-grid {
+	.body {
+		max-width: 1360px;
+		margin: 0 auto;
+		padding: 24px clamp(16px, 2.5vw, 28px) 40px;
 		display: grid;
-		gap: 1rem;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-		align-items: end;
+		gap: 18px;
 	}
 
-	label {
+	.title h1 {
+		font-size: 28px;
+		font-weight: 700;
+		letter-spacing: -0.02em;
+	}
+
+	.title p,
+	.lede {
+		color: var(--ops-muted);
+		max-width: 860px;
+	}
+
+	a {
+		color: var(--ops-accent);
+		font-weight: 600;
+	}
+
+	code,
+	.mono {
+		font-family: var(--ops-mono);
+		font-size: 0.92em;
+	}
+
+	.tabs {
 		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-		font-weight: 550;
-		font-size: 0.925rem;
+		gap: 4px;
+		border-bottom: 1px solid var(--ops-line);
+		overflow-x: auto;
 	}
 
-	input[type='number'],
-	input[type='email'],
-	input:not([type]) {
-		font: inherit;
-		padding: 0.5rem 0.7rem;
-		border: 1px solid var(--border);
+	.tabs button {
+		padding: 10px 14px !important;
+		margin-bottom: -1px;
+		border-bottom: 2px solid transparent !important;
+		color: var(--ops-ink-2);
+		font-weight: 500;
+		white-space: nowrap;
+		display: inline-flex;
+		gap: 6px;
+		min-height: 44px;
+		align-items: center;
+	}
+
+	.tabs button[aria-current='page'] {
+		color: var(--ops-ink);
+		font-weight: 600;
+		border-bottom-color: var(--ops-accent) !important;
+	}
+
+	.tabs .ops-num {
+		color: var(--ops-muted);
+		font-size: 13px;
+	}
+
+	.banner {
+		display: grid;
+		gap: 6px;
+		padding: 12px 16px;
+		border-radius: 10px;
+		font-size: 14px;
+	}
+
+	.banner.ok {
+		background: var(--ops-good-soft);
+		color: #1a5c2d;
+	}
+
+	.banner.bad {
+		background: var(--ops-danger-soft);
+		color: var(--ops-danger-ink);
+	}
+
+	.token {
+		margin: 0;
+		padding: 10px 12px;
 		border-radius: 8px;
-		background: var(--warm-50);
-		color: var(--ink-900);
+		background: #fff;
+		border: 1px solid #bfdcc7;
+		font-family: var(--ops-mono);
+		font-size: 13px;
+		white-space: pre-wrap;
+		word-break: break-all;
+		color: var(--ops-ink);
 	}
 
-	input:focus-visible {
-		outline: none;
-		box-shadow: var(--focus);
+	.cols {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 340px;
+		gap: 18px;
+		align-items: start;
 	}
 
-	.invite-row {
+	.cols.agents {
+		grid-template-columns: 340px minmax(0, 1fr);
+	}
+
+	.side {
+		display: grid;
+		gap: 16px;
+	}
+
+	.card {
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		padding: 18px;
+		display: grid;
+		gap: 10px;
+		align-content: start;
+		min-width: 0;
+	}
+
+	.card.list {
+		padding: 0;
+		overflow: hidden;
+	}
+
+	.card h2 {
+		font-size: 17px;
+		font-weight: 650;
+	}
+
+	.pad {
+		padding: 16px 16px 0;
+	}
+
+	.lhead {
 		display: flex;
-		gap: 0.6rem;
+		justify-content: space-between;
+		align-items: center;
+		gap: 12px;
 		flex-wrap: wrap;
+		padding: 16px 16px 4px;
 	}
 
-	.invite-row input {
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 40px;
+		min-width: 220px;
+		padding: 0 10px;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		color: var(--ops-muted);
+	}
+
+	.search input {
+		border: 0;
+		outline: 0;
 		flex: 1;
-		min-width: 14rem;
+		background: transparent;
+		min-width: 0;
+		color: var(--ops-ink);
+	}
+
+	.scroll {
+		overflow-x: auto;
+	}
+
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 14px;
+		min-width: 720px;
+	}
+
+	th,
+	td {
+		text-align: left;
+		padding: 11px 14px;
+		border-top: 1px solid var(--ops-divider);
+		vertical-align: middle;
+		font-weight: 400;
+	}
+
+	tbody th {
+		font-weight: 600;
+	}
+
+	thead th {
+		border-top: 0;
+		font-size: 12px;
+		font-weight: 600;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--ops-muted);
+	}
+
+	thead th.mono {
+		text-transform: none;
+		letter-spacing: 0;
+	}
+
+	tr.dim {
+		color: var(--ops-muted);
+	}
+
+	.sub {
+		display: block;
+		font-size: 13px;
+		font-weight: 400;
+		color: var(--ops-muted);
+		overflow-wrap: anywhere;
+	}
+
+	.muted {
+		color: var(--ops-muted);
+	}
+
+	.small {
+		font-size: 13px;
+	}
+
+	.nowrap {
+		white-space: nowrap;
+	}
+
+	.foot {
+		padding: 12px 16px;
+		border-top: 1px solid var(--ops-divider);
+		font-size: 13px;
+		color: var(--ops-muted);
+	}
+
+	.pill {
+		font-size: 12.5px;
+		font-weight: 600;
+		padding: 3px 9px;
+		border-radius: 999px;
+		white-space: nowrap;
+	}
+
+	.pill.on {
+		background: var(--ops-good-soft);
+		color: #1a5c2d;
+	}
+
+	.pill.off,
+	.pill.neutral {
+		background: #ecebe4;
+		color: var(--ops-ink-2);
+	}
+
+	.pill.warn {
+		background: var(--ops-warn-soft);
+		color: #6b4600;
+	}
+
+	.pill.info {
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+	}
+
+	.chip {
+		display: inline-block;
+		margin: 2px 4px 2px 0;
+		font-family: var(--ops-mono);
+		font-size: 12px;
+		padding: 3px 8px;
+		border-radius: 999px;
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+	}
+
+	.switch {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 40px;
+		font-size: 13px;
+		color: var(--ops-ink-2);
+	}
+
+	.track {
+		position: relative;
+		display: inline-block;
+		width: 36px;
+		height: 20px;
+		border-radius: 999px;
+		background: #c9c4b8;
+		transition: background 0.15s;
+	}
+
+	.knob {
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: #fff;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+		transition: left 0.15s;
+	}
+
+	.switch[aria-checked='true'] .track {
+		background: var(--ops-accent);
+	}
+
+	.switch[aria-checked='true'] .knob {
+		left: 18px;
+	}
+
+	.btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 40px;
+		padding: 0 14px !important;
+		border: 1px solid var(--ops-line) !important;
+		border-radius: 8px;
+		background: var(--ops-panel) !important;
+		font-size: 14px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.btn.primary {
+		min-height: 46px;
+		background: var(--ops-accent) !important;
+		border-color: var(--ops-accent) !important;
+		color: #fff;
+	}
+
+	.btn.danger {
+		border-color: #e8b4ad !important;
+		color: var(--ops-danger);
+	}
+
+	.invite,
+	.stack {
+		display: grid;
+		gap: 10px;
+	}
+
+	.invite label,
+	.stack > label {
+		display: grid;
+		gap: 6px;
+		font-size: 14px;
+		font-weight: 600;
+	}
+
+	.invite input,
+	.stack input:not([type='checkbox']) {
+		min-height: 44px;
+		padding: 0 12px;
+		border: 1px solid #c9c4b8;
+		border-radius: 8px;
+		font-weight: 400;
+		background: #fff;
 	}
 
 	fieldset {
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		padding: 0.6rem 0.8rem;
-		margin: 0;
-	}
-
-	legend {
-		font-size: 0.925rem;
-		font-weight: 550;
-		padding: 0 0.35rem;
-	}
-
-	.checkbox {
-		flex-direction: row;
-		align-items: center;
-		gap: 0.45rem;
-		font-weight: 450;
-	}
-
-
-
-
-
-
-
-
-	.token {
-		background: var(--ink-900);
-		color: var(--warm-100);
-		padding: 0.8rem 1rem;
-		border-radius: 8px;
-		overflow-x: auto;
-		font-size: 0.9rem;
-		margin: 0;
-	}
-
-	.range-nav {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		margin-bottom: 1.5rem;
-	}
-
-	.bars {
-		list-style: none;
+		border: 0;
 		margin: 0;
 		padding: 0;
 		display: grid;
-		gap: 0.55rem;
+		gap: 4px;
+	}
+
+	legend {
+		font-size: 14px;
+		font-weight: 600;
+		margin-bottom: 6px;
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 36px;
+		font-size: 14px;
+	}
+
+	.check input {
+		width: 18px;
+		height: 18px;
+		accent-color: var(--ops-accent);
+	}
+
+	.scopes div {
+		display: grid;
+		gap: 2px;
+		padding: 8px 0;
+		border-top: 1px solid var(--ops-divider);
+		font-size: 14px;
+	}
+
+	.scopes dt {
+		font-weight: 600;
+	}
+
+	.scopes dd {
+		margin: 0;
+		color: var(--ops-ink-2);
+	}
+
+	.app {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.appmark {
+		display: grid;
+		place-items: center;
+		width: 30px;
+		height: 30px;
+		border-radius: 8px;
+		background: #ecebe4;
+		font-weight: 700;
+	}
+
+	.how ol {
+		margin: 0;
+		padding-left: 20px;
+		list-style: decimal;
+		display: grid;
+		gap: 4px;
+		color: var(--ops-ink-2);
+		font-size: 14px;
+	}
+
+	.ranges {
+		display: flex;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.ranges a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 40px;
+		padding: 0 14px;
+		border: 1px solid var(--ops-line);
+		border-radius: 999px;
+		background: var(--ops-panel);
+		color: var(--ops-ink-2);
+		font-weight: 500;
+		text-decoration: none;
+	}
+
+	.ranges a[aria-current='page'] {
+		background: var(--ops-accent);
+		border-color: var(--ops-accent);
+		color: #fff;
+		font-weight: 600;
+	}
+
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+		gap: 12px;
+	}
+
+	.tile {
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		padding: 14px;
+		display: grid;
+		gap: 2px;
+	}
+
+	.lbl {
+		font-size: 13px;
+		color: var(--ops-muted);
+	}
+
+	.val {
+		font-size: 24px;
+		font-weight: 600;
+	}
+
+	.val.bad {
+		color: var(--ops-danger);
+	}
+
+	.bars,
+	.sec {
+		display: grid;
+		gap: 8px;
 	}
 
 	.bars li {
 		display: grid;
-		grid-template-columns: minmax(9rem, 14rem) 1fr auto;
-		gap: 0.75rem;
+		grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+		gap: 8px;
 		align-items: center;
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 
-	.bars__label {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.bars__track {
-		background: var(--warm-100);
-		border-radius: 999px;
-		height: 0.55rem;
+	.bt {
+		height: 8px;
+		border-radius: 4px;
+		background: #ecebe4;
 		overflow: hidden;
 	}
 
-	.bars__fill {
+	.bf {
 		display: block;
 		height: 100%;
-		background: var(--warm-500);
-		border-radius: 999px;
-		transition: width var(--motion-fast) var(--ease-standard);
+		background: var(--ops-accent);
+		border-radius: 4px;
 	}
 
-	.bars__count {
-		font-variant-numeric: tabular-nums;
-		color: var(--ink-500);
+	.sec li {
+		display: grid;
+		gap: 1px;
+		font-size: 14px;
+		padding-top: 8px;
+		border-top: 1px solid var(--ops-divider);
 	}
 
-	@media (max-width: 34rem) {
-		.bars li {
-			grid-template-columns: 1fr auto;
+	@media (max-width: 1000px) {
+		.cols,
+		.cols.agents {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	.ucards {
+		display: none;
+	}
+
+	@media (max-width: 640px) {
+		.utable {
+			display: none;
 		}
 
-		.bars__track {
-			grid-column: 1 / -1;
+		.ucards {
+			display: grid;
+		}
+
+		.ucards li {
+			display: grid;
+			gap: 6px;
+			padding: 14px 16px;
+			border-top: 1px solid var(--ops-divider);
+		}
+
+		.uhead {
+			display: flex;
+			justify-content: space-between;
+			align-items: flex-start;
+			gap: 10px;
+		}
+
+		.urows div {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			gap: 12px;
+			border-top: 1px solid var(--ops-divider);
+			font-size: 14px;
+		}
+
+		.urows dd {
+			margin: 0;
+		}
+
+		.search {
+			min-width: 0;
+			width: 100%;
+		}
+
+		.switch,
+		.btn {
+			min-height: 44px;
 		}
 	}
 </style>
