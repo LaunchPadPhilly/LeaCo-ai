@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { fmt } from '$lib/leaco/ops/format';
-	import { shortDay, type Period } from '$lib/leaco/ops/period';
+	import { longDay, shortDay, type Period } from '$lib/leaco/ops/period';
 
 	/**
 	 * One period card on the Overview (direction A): the period's value, the change against the
@@ -21,6 +21,7 @@
 		decimals = 0,
 		mode = 'average',
 		total = null,
+		onpick,
 		today = null
 	}: {
 		title: string;
@@ -35,6 +36,8 @@
 		mode?: 'average' | 'last';
 		/** For "last" mode: shown as "of N". */
 		total?: number | null;
+		/** Click a day's bar: show that day everywhere on the page. */
+		onpick?: (i: number) => void;
 		/** A line about today's partial UTC day, kept apart from the complete days above. */
 		today?: string | null;
 	} = $props();
@@ -74,9 +77,16 @@
 		return { text: `${p > 0 ? '▲' : '▼'} ${Math.round(Math.abs(p))}% ${compareText}`, dir: p > 0 ? 1 : -1 };
 	});
 
-	/** The period plus the same span before it, at least 14 days when there are that many. */
-	const start = $derived(Math.max(0, Math.min(period.s - len, period.e - 13)));
-	const bars = $derived(values.slice(start, period.e + 1).map((v, j) => ({ v, i: start + j })));
+	/**
+	 * The period plus the same span before it, at least 14 days when there are that many, always
+	 * running to the latest day so a later day can still be picked after choosing an earlier one.
+	 */
+	const last = $derived(Math.max(period.e, dates.length - 1));
+	const start = $derived(Math.max(0, Math.min(period.s - len, last - 13)));
+	const bars = $derived(values.slice(start, last + 1).map((v, j) => ({ v, i: start + j })));
+	const inPeriod = (i: number) => i >= period.s && i <= period.e;
+	const barLabel = (b: { v: number | null; i: number }) =>
+		`${longDay(dates[b.i])}: ${b.v === null ? 'no data' : `${fmt(b.v, decimals)} ${unit}`}. Show this day.`;
 	const max = $derived(Math.max(1, ...bars.map((b) => b.v ?? 0)));
 </script>
 
@@ -88,16 +98,27 @@
 	<div class="delta" class:up={delta?.dir === 1} class:down={delta?.dir === -1}>{delta?.text ?? 'Nothing earlier to compare'}</div>
 	<!-- Always present, so every card in a row keeps its bars on the same line. -->
 	<p class="today">{today ?? ''}</p>
-	<div class="bars" aria-hidden="true">
+	<div class="bars" role="group" aria-label="{title}, one bar per day">
 		{#each bars as b (b.i)}
-			{#if b.v === null}
-				<span class="nodata"></span>
-			{:else}
-				<span style:height="{Math.max(4, Math.round((b.v / max) * 100))}%" style:background={b.i >= period.s ? color : `${color}55`}></span>
-			{/if}
+			<button
+				type="button"
+				class="bar"
+				class:sel={len === 1 && b.i === period.e}
+				aria-label={barLabel(b)}
+				aria-pressed={len === 1 && b.i === period.e}
+				title="{shortDay(dates[b.i])}: {b.v === null ? 'No data' : fmt(b.v, decimals)}"
+				disabled={!onpick}
+				onclick={() => onpick?.(b.i)}
+			>
+				{#if b.v === null}
+					<span class="nodata"></span>
+				{:else}
+					<span style:height="{Math.max(4, Math.round((b.v / max) * 100))}%" style:background={inPeriod(b.i) ? color : `${color}55`}></span>
+				{/if}
+			</button>
 		{/each}
 	</div>
-	<div class="axis"><span>{shortDay(dates[start])}</span><span>{note}</span><span>{shortDay(dates[period.e])}</span></div>
+	<div class="axis"><span>{shortDay(dates[start])}</span><span>{note}</span><span>{shortDay(dates[last])}</span></div>
 </article>
 
 <style>
@@ -170,9 +191,40 @@
 		border-bottom: 1px solid var(--ops-line);
 	}
 
-	.bars span {
+	/* Each day is a full-height button, so the whole column is the target, not just the bar. */
+	.bar {
 		flex: 1;
+		min-width: 0;
+		height: 100%;
+		display: flex;
+		align-items: flex-end;
+		padding: 0;
+		border: 0;
+		background: transparent;
 		border-radius: 2px 2px 0 0;
+		cursor: pointer;
+	}
+
+	.bar:disabled {
+		cursor: default;
+	}
+
+	.bar:not(:disabled):hover {
+		background: var(--ops-bg);
+	}
+
+	.bar:focus-visible {
+		outline: 2px solid var(--ops-accent);
+		outline-offset: 1px;
+	}
+
+	.bar span {
+		width: 100%;
+		border-radius: 2px 2px 0 0;
+	}
+
+	.bar.sel span {
+		box-shadow: 0 0 0 2px var(--ops-ink);
 	}
 
 	.bars .nodata {

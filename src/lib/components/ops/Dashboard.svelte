@@ -143,13 +143,16 @@
 			const q = presetPeriod(id, dates.length);
 			return q.s === period.s && q.e === period.e;
 		};
-		const name = period.s === period.e && period.e === dates.length - 1 ? 'Latest day' : is('7') ? 'Last 7 days' : is('30') ? 'Last 30 days' : 'Selected days';
+		const name = period.s === period.e && period.e === dates.length - 1 ? 'Latest day' : is('7') ? 'Last 7 days' : is('30') ? 'Last 30 days' : period.s === period.e ? 'Selected day' : 'Selected days';
 		return period.s === period.e ? `${name} · ${shortDay(dates[period.e])}` : `${name} · ${shortDay(dates[period.s])} to ${shortDay(dates[period.e])}`;
 	});
 
 	const issuesOn = (name: string) => needs.filter((n) => n.property === name).length;
 
 	/** The map is below the fold: bring it into view when something on top points at it. */
+	/** Clicking a day on a chart shows that day everywhere: issues, cards, properties, map. */
+	const pickDay = (i: number) => (period = { s: i, e: i });
+
 	function showMap() {
 		mapSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
@@ -201,14 +204,14 @@
 		<section aria-labelledby="period-title" class="block">
 			<h2 id="period-title" class="eyebrow">{periodHeading}</h2>
 			<div class="charts">
-				<ChartCard title="Water injected" unit="bbl/day" values={ops.totals.map((t) => t.water)} {dates} {period} color="#1F5FBF" note={amplifiedMode ? 'Amplified injectors' : 'Daily reports'} today={todayWater} />
-				<ChartCard title="Oil produced" unit="bbl/day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="#7A5A1E" decimals={1} note={amplifiedMode ? 'Amplified lease ledger' : 'Daily reports'} today={todayOil} />
+				<ChartCard onpick={pickDay} title="Water injected" unit="bbl/day" values={ops.totals.map((t) => t.water)} {dates} {period} color="#1F5FBF" note={amplifiedMode ? 'Amplified injectors' : 'Daily reports'} today={todayWater} />
+				<ChartCard onpick={pickDay} title="Oil produced" unit="bbl/day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="#7A5A1E" decimals={1} note={amplifiedMode ? 'Amplified lease ledger' : 'Daily reports'} today={todayOil} />
 				{#if amplifiedMode}
-					<ChartCard title="Produced water" unit="bbl/day" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="#4A6A86" note="Amplified lease ledger" />
+					<ChartCard onpick={pickDay} title="Produced water" unit="bbl/day" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="#4A6A86" note="Amplified lease ledger" />
 				{:else}
-					<ChartCard title="Injectors taking water" unit="injectors" values={injectors} {dates} {period} color="#1F5FBF" mode="last" total={ops.totals[period.e]?.injectorsTaking?.[1] ?? null} note="Report header" />
+					<ChartCard onpick={pickDay} title="Injectors taking water" unit="injectors" values={injectors} {dates} {period} color="#1F5FBF" mode="last" total={ops.totals[period.e]?.injectorsTaking?.[1] ?? null} note="Report header" />
 				{/if}
-				<ChartCard title="Wells running" unit="wells" values={wells} {dates} {period} color="#23733A" mode="last" total={ops.totals[period.e]?.wellsRunning?.[1] ?? null} note={amplifiedMode ? 'Amplified runtime' : 'Report header'} />
+				<ChartCard onpick={pickDay} title="Wells running" unit="wells" values={wells} {dates} {period} color="#23733A" mode="last" total={ops.totals[period.e]?.wellsRunning?.[1] ?? null} note={amplifiedMode ? 'Amplified runtime' : 'Report header'} />
 			</div>
 			{#if check === 'mismatch'}
 				<p class="check bad" role="alert">The {endLabel} report’s rows don’t add up to its total. Its numbers need checking with LeaCo.</p>

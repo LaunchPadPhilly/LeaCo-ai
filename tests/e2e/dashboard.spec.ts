@@ -49,6 +49,14 @@ test('home page shows the dashboard under the app header, without console errors
 	await page.getByRole('button', { name: 'Working yesterday' }).click();
 	await expect(page.getByRole('button', { name: 'Working yesterday' })).toHaveAttribute('aria-pressed', 'true');
 
+	// Clicking a day's bar on a chart shows that day across the page.
+	const waterBars = page.getByRole('group', { name: 'Water injected, one bar per day' }).getByRole('button');
+	const earlier = waterBars.nth(Math.max(0, (await waterBars.count()) - 4));
+	await earlier.click();
+	await expect(earlier).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Latest day' })).toHaveAttribute('aria-pressed', 'false');
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-03-picked-day.png` });
+
 	// Ignore the favicon 404 the app shell already has; anything else is a failure.
 	expect(errors.filter((e) => !/favicon/i.test(e))).toEqual([]);
 });
