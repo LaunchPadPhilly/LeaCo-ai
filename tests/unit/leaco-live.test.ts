@@ -20,6 +20,11 @@ describe('live helpers', () => {
 		expect(leaseArea('Myers_Langlie_Mattix_Unit')).toBe('mlmu');
 		expect(leaseArea('East_Eumont_Unit')).toBe('eeu');
 		expect(leaseArea('Mary_E_Wills_A_Federal')).toBe('rw');
+		// Amplified's lease codes since Nov 2026
+		expect(leaseArea('MLM')).toBe('mlmu');
+		expect(leaseArea('EU')).toBe('eeu');
+		expect(leaseArea('MEWAF')).toBe('rw');
+		expect(leaseArea('RHODES')).toBe('rw');
 	});
 	it('says how old the sync is in words', () => {
 		expect(agoText('2026-11-20T21:14:40Z', NOW)).toBe('just now');
@@ -34,12 +39,15 @@ describe.skipIf(!existsSync(SNAP))(`saved Amplified snapshot (${SNAP})`, () => {
 	it('pulls every Amplified well, and links to state records only through reviewed links', () => {
 		const wells = Object.values(s!.wells);
 		expect(wells.length).toBeGreaterThan(100);
-		// The ID/name conflict stays unlinked: the Amplified asset is shown on its own, our WHRB-20 says why.
-		expect(s!.wells['WHRB-20']).toBeUndefined();
-		expect(s!.notLinked['WHRB-20']).toMatch(/#24/);
-		expect(s!.wells['AMP-W_H_Rhodes_B_Federal_NCT-1_24']?.link).toBeNull();
-		// An injector Amplified labels as a well: linked as "probable", with the reason kept.
-		expect(s!.wells['EEU-18']).toMatchObject({ link: 'probable', linkNote: expect.stringMatching(/injector/) });
+		// Links follow amplified_id, so renaming customer_asset_ids can't drop them all.
+		expect(wells.filter((w) => w.link !== null).length).toBeGreaterThanOrEqual(100);
+		// Settled 2026-11-30 from the IDs LeaCo set in Amplified: asset 6851 is WHRB #20 …
+		expect(s!.wells['WHRB-20']).toMatchObject({ amplifiedId: 6851, link: 'confirmed' });
+		expect(s!.notLinked['WHRB-20']).toBeUndefined();
+		// … the wells Amplified used to label as plain wells are injectors …
+		expect(s!.wells['EEU-18']).toMatchObject({ link: 'confirmed', linkNote: null });
+		// … and MLMU 204 Injector is asset 5964.
+		expect(s!.wells['MLMU-204']).toMatchObject({ amplifiedId: 5964, link: 'confirmed' });
 		// Every pulled well is either linked or marked Amplified-only.
 		for (const w of wells) expect(w.link === null ? w.key.startsWith('AMP-') : !w.key.startsWith('AMP-')).toBe(true);
 	});

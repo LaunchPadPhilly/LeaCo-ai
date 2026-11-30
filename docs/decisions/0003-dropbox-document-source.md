@@ -17,9 +17,11 @@ Before this change the repository had no document code at all, despite CLAUDE.md
 describing `documents:ingest` and document tools. ADR 0001's Drive connector was designed
 but never built here.
 
-The Daily Reports are the source of the data the Amplified API does not return (injection
-volumes, pumper notes, the problem list). The other four folders are contracts and
-correspondence with counterparties.
+When this was written, the Daily Reports were the only source of injection volumes, pumper
+notes and the problem list. Amplified's Nov 30, 2026 API release added all three (the
+`amplified_water_injection`, `amplified_notes` and `amplified_problem_wells` MCP tools); the
+reports remain the record of what was sent to LeaCo each day. The other four folders are
+contracts and correspondence with counterparties.
 
 ## Decision
 
@@ -89,7 +91,8 @@ page) and a verbatim quote under every claim taken from a document.
   cannot request the new scope. Until then the tools return `NOT_CONFIGURED` or no results.
 - **Running the sync deployed:** as a one-off ECS task on the MCP image (command override
   `node_modules/.bin/tsx scripts/ingest-documents.ts`), since only in-VPC tasks reach RDS.
-  An hourly EventBridge schedule is a follow-up.
+  It also runs hourly from EventBridge Scheduler (`infra/modules/environment/ingest-schedule.tf`,
+  Play 14 section L), with email alarms on failed, partial and missed runs.
 - **Memory:** pdf.js holds the whole PDF in memory while reading it. The 156 MB file needs
   the MCP task to have enough memory headroom for the one-off sync task.
 - **Not covered:** OCR for scanned PDFs, structured numbers from the Daily Reports

@@ -2,19 +2,14 @@
 	import './ops.css';
 	import type { DashboardLoad } from '$lib/leaco/ops/live';
 	import Dashboard from './Dashboard.svelte';
+	import type { SetAside } from '$lib/leaco/ops/needs';
 
 	/** The dashboard, or an honest empty state, for the signed-in home page (under the app header). */
-	let { dashboard }: { dashboard: DashboardLoad } = $props();
+	let { dashboard, setAside }: { dashboard: DashboardLoad; setAside?: SetAside } = $props();
 </script>
 
-<svelte:head>
-	<link rel="preconnect" href="https://fonts.googleapis.com" />
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-</svelte:head>
-
 {#if dashboard.state === 'ok' && dashboard.ops}
-	<Dashboard ops={dashboard.ops} live={dashboard.live} reports={dashboard.reports} reportsNote={dashboard.reportsNote} />
+	<Dashboard ops={dashboard.ops} live={dashboard.live} reports={dashboard.reports} reportsNote={dashboard.reportsNote} {setAside} />
 {:else}
 	<div class="ops ops-empty">
 		<div class="empty-card">

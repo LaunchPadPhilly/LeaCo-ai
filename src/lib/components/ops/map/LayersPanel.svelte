@@ -1,24 +1,29 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { LAYER_GROUPS, VIEWS, allLayers, viewsOf, viewState, type LayerId, type LayerState, type LayerView } from '$lib/leaco/ops/layers';
-	import { BASEMAPS, BASEMAP_IDS, type BasemapId } from '$lib/leaco/ops/basemap';
 	import { INJECTOR_STATUS, WELL_STATUS } from '$lib/leaco/ops/status';
 	import AssetGlyph from './AssetGlyph.svelte';
 
 	/**
 	 * Turn map layers on and off (brief §3 "Layers panel"): quick sets, all on/off, and one
-	 * checkbox per layer with its count, legend and source.
+	 * checkbox per layer with its count, legend and source. The background map (Topo by
+	 * default) is chosen in Settings → Map, not here.
 	 */
 	let {
 		layers = $bindable(),
-		basemap = $bindable(),
-		counts
+		counts,
+		unavailable = {},
+		startOpen = false
 	}: {
 		layers: LayerState;
-		basemap: BasemapId;
 		counts: Partial<Record<LayerId, number>>;
+		/** Drawable layers with no data in this environment, and why (e.g. Winkler Ranch deployed). */
+		unavailable?: Partial<Record<LayerId, string>>;
+		/** Open on load (the Map page on desktop, like the reference map). */
+		startOpen?: boolean;
 	} = $props();
 
-	let open = $state(false);
+	let open = $state(untrack(() => startOpen));
 	const activeViews = $derived(viewsOf(layers));
 	const onCount = $derived(Object.values(layers).filter(Boolean).length);
 
@@ -46,19 +51,6 @@
 
 	{#if open}
 		<div class="panel" id="ops-layers-panel" role="region" aria-label="Map layers">
-			<fieldset class="bm">
-				<legend>Background map</legend>
-				<div class="seg">
-					{#each BASEMAP_IDS as id (id)}
-						<label class:on={basemap === id}>
-							<input type="radio" name="ops-basemap" value={id} checked={basemap === id} onchange={() => (basemap = id)} />
-							{BASEMAPS[id].label}
-						</label>
-					{/each}
-				</div>
-				<small>{basemap === 'none' ? 'Plain background: only LeaCo and public-record layers.' : `USGS The National Map · free U.S. government data · doesn’t show most lease roads accurately`}</small>
-			</fieldset>
-
 			<p class="hint">Quick sets</p>
 			<div class="seg" role="group" aria-label="Quick sets">
 				{#each Object.entries(VIEWS) as [id, v] (id)}
@@ -97,7 +89,7 @@
 							</span>
 							<span class="nm">
 								{l.name}
-								<small>{l.source}{#if l.confidence}<em> · {l.confidence}</em>{/if}</small>
+								<small>{#if unavailable[l.id]}<em class="na">{unavailable[l.id]}</em>{:else}{l.source}{#if l.confidence}<em> · {l.confidence}</em>{/if}{/if}</small>
 							</span>
 							<span class="ct">
 								{counts[l.id] ?? ''}
@@ -121,8 +113,19 @@
 							</ul>
 						{/if}
 					{/each}
+					{#each group.pending ?? [] as p (p.key)}
+						<!-- Reference-map layer whose data isn't loaded here yet (decision A4). Static SVG from layers.ts. -->
+						<label class="layer pending" title="Not loaded in this environment yet">
+							<input type="checkbox" disabled aria-describedby="pending-note" />
+							<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+							<span class="sw" aria-hidden="true">{@html p.swatch}</span>
+							<span class="nm">{p.name}<small><em class="na">Not loaded yet</em> · {p.source}</small></span>
+							<span class="ct"></span>
+						</label>
+					{/each}
 				</fieldset>
 			{/each}
+			<p class="note" id="pending-note">Greyed-out layers are on the LeaCo Map but their data isn’t loaded here yet.</p>
 		</div>
 	{/if}
 </div>
@@ -224,44 +227,11 @@
 		box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
 	}
 
-	.bm {
-		border-top: 0;
-		padding-top: 0;
-		gap: 6px;
-	}
 
-	.bm small {
-		font-size: 10.5px;
-		color: var(--ops-muted);
-	}
 
-	.bm label {
-		display: grid;
-		place-items: center;
-		min-height: 32px;
-		border-radius: 6px;
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--ops-muted);
-		cursor: pointer;
-	}
 
-	.bm label.on {
-		background: var(--ops-panel);
-		color: var(--ops-accent);
-		box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
-	}
 
-	.bm label:has(input:focus-visible) {
-		outline: 2.5px solid var(--ops-accent);
-		outline-offset: 1px;
-	}
 
-	.bm input {
-		position: absolute;
-		opacity: 0;
-		pointer-events: none;
-	}
 
 	.acts {
 		display: flex;
@@ -342,6 +312,27 @@
 
 	.ct {
 		font-size: 11px;
+		color: var(--ops-muted);
+	}
+
+	.layer.pending {
+		color: var(--ops-muted);
+		cursor: default;
+	}
+
+	.layer.pending .sw {
+		opacity: 0.55;
+	}
+
+	.na {
+		font-style: normal;
+		font-weight: 600;
+		color: var(--ops-warn);
+	}
+
+	.note {
+		margin-top: 8px;
+		font-size: 11.5px;
 		color: var(--ops-muted);
 	}
 

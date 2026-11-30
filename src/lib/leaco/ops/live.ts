@@ -99,10 +99,14 @@ export function agoText(iso: string, now = Date.now()): string {
 	return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
-/** Lease → area: MLMU and EEU are their own leases; everything else is the Rhodes & Wills group. */
+/**
+ * Lease → area: MLMU and EEU are their own leases; everything else is the Rhodes & Wills group.
+ * Accepts a lease's customer_asset_id (`MLM`, `EU` since Amplified's Nov 2026 ID scheme; the
+ * older `Myers_Langlie_Mattix_Unit` style still works) or its name with spaces as underscores.
+ */
 export function leaseArea(customerAssetId: string): AreaKey {
-	if (/^Myers_Langlie_Mattix/i.test(customerAssetId)) return 'mlmu';
-	if (/^East_Eumont/i.test(customerAssetId)) return 'eeu';
+	if (/^MLM$/i.test(customerAssetId) || /^Myers_Langlie_Mattix/i.test(customerAssetId)) return 'mlmu';
+	if (/^EU$/i.test(customerAssetId) || /^East_Eumont/i.test(customerAssetId)) return 'eeu';
 	return 'rw';
 }
 

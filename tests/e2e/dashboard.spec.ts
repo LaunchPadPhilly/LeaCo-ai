@@ -15,22 +15,32 @@ test('home page shows the dashboard under the app header, without console errors
 	expect(page.url(), 'redirected to sign-in: run `pnpm run dev:session` first').not.toContain('/api/auth/google');
 	// The dashboard is the signed-in home page, under the normal app header.
 	await expect(page.locator('header.site-header')).toBeVisible();
-	await expect(page.locator('header.site-header').getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/');
+	// Phones fold the menu behind a button (DESIGN.md → Layout).
+	await page.waitForLoadState('networkidle'); // hydrated, so the menu button responds
+	const menu = page.getByRole('button', { name: 'Open menu' });
+	if (info.project.name === 'phone') {
+		await expect(menu).toBeVisible();
+		await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-00-menu-closed.png` });
+		await menu.click();
+		await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-00-menu-open.png` });
+	}
+	await expect(page.locator('header.site-header').getByRole('link', { name: 'Overview' })).toHaveAttribute('href', '/');
+	if (await page.getByRole('button', { name: 'Close menu' }).isVisible()) await page.getByRole('button', { name: 'Close menu' }).click();
 	expect(res?.status()).toBe(200);
 
-	await expect(page.getByRole('heading', { name: 'Field sheet' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 	await expect(page.getByRole('list', { name: 'Headline numbers' })).toContainText('Water injected');
 	await expect(page.getByRole('application')).toBeVisible();
 	await page.waitForTimeout(800); // let the initial fit settle
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-01-overview.png` });
 
-	// Select a property, then open an injector from the attention list.
+	// Select a property, then open an asset from "Needs a contractor".
 	await page.getByRole('button', { name: 'Show Myers Langlie Mattix on the map' }).click();
 	await page.waitForTimeout(900);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-02-mlmu.png` });
 
 	await page.getByRole('button', { name: 'All reports' }).click();
-	const firstAlert = page.locator('section[aria-labelledby="attention-title"] li button').first();
+	const firstAlert = page.locator('section[aria-labelledby="needs-title"] li button', { hasText: 'Details' }).first();
 	if (await firstAlert.count()) {
 		await firstAlert.scrollIntoViewIfNeeded();
 		await firstAlert.click();
@@ -211,23 +221,34 @@ test('background map fills the view at any zoom and can be switched', async ({ p
 	await page.waitForTimeout(1500);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-10-zoomed-out-topo.png` });
 
-	await page.getByRole('button', { name: /Layers/ }).click();
-	await page.locator('label', { hasText: 'Aerial photo' }).click();
-	await expect(page.getByRole('radio', { name: 'Aerial photo' })).toBeChecked();
+	// The background is chosen in Settings → Map (owner decision A5), not on the map.
+	await expect(page.getByRole('radio', { name: 'Aerial photo' })).toHaveCount(0);
+	await page.goto('/settings');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('tab', { name: 'Topo', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await page.getByRole('tab', { name: 'Aerial photo' }).click();
+	await page.goto('/');
+	await page.getByRole('application').scrollIntoViewIfNeeded();
 	await expect.poll(async () => (await tiles.first().getAttribute('href')) ?? '').toContain('USGSImageryOnly');
-	await page.getByRole('button', { name: /Layers/ }).click();
 	await page.getByRole('button', { name: 'Show all areas' }).click();
 	await page.waitForTimeout(1500);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-11-aerial.png` });
 
-	await page.getByRole('button', { name: /Layers/ }).click();
-	await page.locator('label').filter({ has: page.getByRole('radio', { name: 'None' }) }).click();
-	await expect(tiles).toHaveCount(0);
+	await page.goto('/settings');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('tab', { name: 'None', exact: true }).click();
+	await expect(page.getByRole('tab', { name: 'None', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-12-settings-map.png`, fullPage: true });
 
-	// The choice is remembered on reload.
-	await page.reload();
+	// The choice is remembered on the map.
+	await page.goto('/');
 	await page.waitForLoadState('networkidle');
 	await expect(page.locator('svg.canvas image')).toHaveCount(0);
+
+	// Back to the default for the other tests.
+	await page.goto('/settings');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('tab', { name: 'Topo', exact: true }).click();
 
 	expect(tileStatus.filter((s) => s >= 400)).toEqual([]);
 	expect(errors).toEqual([]);
@@ -255,18 +276,13 @@ test('live Amplified panel shows current well status, and a linked well shows it
 	await search.press('Enter');
 	const box = page.getByRole('region', { name: /Live from Amplified ·/ });
 	await expect(box).toContainText(/Right now: (Running|Idle|Shutdown|No reading)/);
-	await expect(box).toContainText('Amplified asset East_Eumont_Unit_21');
+	await expect(box).toContainText('Amplified asset EU-021-PRD');
 
-	// East Eumont 18 Injector: Amplified labels it a plain well, so it's linked as "probable" and says so.
-	await search.fill('East Eumont Unit 18 Injector');
-	await search.press('Enter');
-	await expect(page.getByRole('region', { name: /Live from Amplified ·/ })).toContainText('Linked as probable, not confirmed');
-
-	// WHRB #20 is the ID/name conflict: not linked, and it says why instead of guessing.
+	// WHRB #20, the old ID/name conflict, settled 2026-11-30: linked to asset 6851.
 	await search.fill('W H Rhodes B Federal NCT-1 20');
 	await search.press('Enter');
-	await expect(page.getByRole('region', { name: /Live from Amplified ·/ })).toContainText('Not linked to Amplified yet');
-	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-14-not-linked.png` });
+	await expect(page.getByRole('region', { name: /Live from Amplified ·/ })).toContainText('Amplified asset WHRB-020-PRD (#6851)');
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-14-whrb-20.png` });
 
 	expect(errors).toEqual([]);
 });
@@ -274,5 +290,5 @@ test('live Amplified panel shows current well status, and a linked well shows it
 test('old /dashboard links land on the home page', async ({ page }) => {
 	await page.goto('/dashboard');
 	await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
-	await expect(page.getByRole('heading', { name: 'Field sheet' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 });

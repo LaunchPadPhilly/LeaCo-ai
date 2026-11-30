@@ -33,9 +33,10 @@ gate → `<AGENT> COMPLETE`. The same protocol governs the plays under `playbook
 ## Agents and skills
 
 Six agents (`architect`, `developer`, `reviewer`, `test-engineer`, `security-reviewer`,
-`devops-engineer`) and nine skills (`activation-gate`, `implement-feature`,
+`devops-engineer`) and eleven skills (`activation-gate`, `implement-feature`,
 `create-api-endpoint`, `database-change`, `debug-issue`, `write-tests`, `review-pr`,
-`security-review`, `deploy-check`). Agents are *who*; skills are *how*. There is no
+`security-review`, `deploy-check`, plus the third-party `impeccable` (UI design, pinned in
+`skills-lock.json`) and `playwright-cli` (browser automation)). Agents are *who*; skills are *how*. There is no
 orchestrator agent by design. Use a subagent when work can run independently, isolated
 context is valuable, specialist expertise is needed, or workstreams run in parallel. Do not
 use one for trivial edits, single-file changes, simple searches, or tightly sequential work
@@ -49,6 +50,8 @@ required PR review enforce policy.
   improvising, and paste the evidence each play asks for.
 - `infra/README.md` — Terraform runbook. **Read before touching any AWS resource.**
 - `SECURITY.md` — non-negotiables.
+- `PRODUCT.md` (who LeaCo AI is for and what it must do) and `DESIGN.md` (the visual system,
+  direction A "Overview") — read both before any UI change.
 
 ## Environments
 
@@ -70,11 +73,11 @@ promoted from one to the other.
 - `pnpm run check` — svelte-check. **The primary correctness gate.** There is no linter.
 - `pnpm run test:unit` — vitest, `tests/unit/`. Covers the LeaCo data rules (`src/lib/leaco/`) only; there are no route, auth or UI tests yet. The known-good-figures suite needs gitignored `data/private/daily_parsed.json` and skips without it (including in CI). Use `pnpm run test:unit`, not `pnpm exec vitest`, which fails to load in this repo.
 - The LeaCo dashboard is the **signed-in home page** (`/`, under the normal app header; `/dashboard` redirects there). It has two modes. **Report mode** (local, when gitignored `data/private/` exists): the daily reports plus a live Amplified panel. **Amplified mode** (UAT/production, or locally with `LEACO_KIT=off`): built from the Amplified API, with public NM OCD fields from `src/lib/leaco/reference/` filling locations, and the LeaCo Daily Reports synced from Dropbox (`documents:ingest`, "Daily Reports" folder) filling water injected, wells running and injectors taking water for the days they cover; anything none of them provides is shown as missing, never estimated (`src/lib/leaco/ops/fromAmplified.ts`). The reports are read from the `Document` tables, not from Dropbox (`src/lib/server/leaco/dropboxReports.ts`, parser `src/lib/leaco/reportText.ts`), so the web container needs no Dropbox keys. The connector (`src/lib/server/leaco/amplifiedSync.ts`) pulls all Amplified wells and leases (~8 GET requests), keeps them in server memory and refreshes them on a 15-min server timer started from the `init` hook in `src/hooks.server.ts`; it needs `AMPLIFIED_API_KEY` in **`web_secret_keys`**.
-- `pnpm run amplified:sync` pulls the same data locally (cached in `data/private/amplified/live.json`). `pnpm run reference:build` regenerates the committed public reference (`wells.json`, `layers.json`) from `data/private/`; it copies only public state-record fields and public map layers. `pnpm run amplified:probe` saves raw sample responses. Amplified has no injected-water data: that only comes from the daily reports.
+- `pnpm run amplified:sync` pulls the same data locally (cached in `data/private/amplified/live.json`). `pnpm run reference:build` regenerates the committed public reference (`wells.json`, `layers.json`) from `data/private/`; it copies only public state-record fields and public map layers. `pnpm run amplified:probe` saves raw sample responses. Since Nov 2026 the Amplified API also returns injected water (per injector and per lease), run/stop history, timer settings, pumper notes, the problem-well list, meters and coordinates, and uses LeaCo's ID scheme (`MLM-204-INJ`): the dashboard links wells to `wells.json` by the permanent numeric `amplifiedId`, and the MCP tools take names, leases and fields from response metadata (`src/lib/server/amplified/catalog.ts`), never from the ID text. The dashboard does not yet use the new data; it still takes injected water from the daily reports.
 - `pnpm run dev:session` then `pnpm run test:e2e` — Playwright screenshots of the dashboard (home page) at 1440 px and 380 px, failing on console errors (`tests/e2e/`, output in gitignored `.playwright/`). `dev:session` signs in a role-less test user by writing a session row to the **local** database; it refuses any non-localhost `DATABASE_URL`. Local only; not in CI.
 - `BUILD_TARGET=docker pnpm run build` — the `adapter-node` output ECS runs. A plain build only exercises `adapter-auto`. Keep both paths.
 - `pnpm run test` — **not a test suite**: environment/DB diagnostic. Validates `DATABASE_URL`'s structure (shared rules with `scripts/fix-secret-database-url.sh`) before connecting.
-- `pnpm run db:deploy` — apply committed migrations. `db:migrate` is `prisma migrate dev`, only for authoring against a database you own. After schema edits: `db:format`, `db:validate`, `db:generate`.
+- `pnpm run db:deploy` — apply committed migrations. `db:migrate` is `prisma migrate dev`, only for authoring against a database you own. After schema edits: `db:format`, `db:validate`, `db:generate`. **Read every generated migration:** `prisma migrate dev` misreads the generated `DocumentPage.searchVector` column and adds `DROP INDEX "DocumentPage_searchVector_idx"` plus an `ALTER COLUMN ... DROP DEFAULT` that fails. Delete both statements before applying (see `20261125215236_add_leaco_issues`).
 - `pnpm run mcp:dev` — standalone MCP server on port 3001, matching the deployed two-service shape.
 - `pnpm run documents:ingest [-- --dry-run | --force] [--verbose]` — incremental sync of the Dropbox folder (Play 03b, ADR 0003) into the `Document*` tables: new and changed files by content hash, renames/moves update the path only, vanished files marked `REMOVED`. Reads PDF, DOCX, MSG (plus PDF/DOCX/KMZ/MSG attachments) and KMZ; scanned PDFs are `NO_TEXT`. Deployed, run it by hand as a one-off ECS task on the MCP image (`scripts/ingest-documents.ts`); no schedule exists yet. Runs never overlap (`ALREADY_RUNNING`, exit 3). The `document_source_changes` MCP tool does the same diff read-only. In Git Bash, run `scripts/dropbox-auth.sh` as-is (it sets `MSYS_NO_PATHCONV=1`).
 - `pnpm run template:check` — zero-hit gate for placeholders, stray identifiers and email addresses.
@@ -122,7 +125,9 @@ contract).
   irrevocable, never left with zero active members — guarded both in
   `src/routes/admin/+page.server.ts` and by two Postgres triggers created in the
   `add_group_permissions` migration). See `docs/decisions/0002-group-based-access-control.md`.
-- Admin is one `/admin` route with `?screen=agents|clients|activity|users|groups`; only
+- **Issues** (`/issues`, `/issues/rules`; direction A phase 2): `LeacoIssue` rows are opened, refreshed and resolved from the data by `refreshIssues` (`src/lib/server/leaco/issues.ts`), on the 15-min schedule from `init` and on Overview/Issues loads (throttled to once a minute). Pure logic is in `src/lib/leaco/issues/`; an issue is only resolved when its source was read in that run. Everyone signed in can see issues; only admins (ADMIN role) change status or rules, and every change is an `AuditEvent` (resource `LeacoIssue` / `LeacoIssueRule`). The Overview hides archived and contractor-sent issues.
+- **Well page** (`/wells/[key]`) and **Daily reports** (`/reports`), direction A phase 3. Well status history is `LeacoStatusEvent`: one row per *change* in a well's Amplified status, written by `recordStatuses` (`src/lib/server/leaco/statusHistory.ts`) from `refreshIssues` with fresh snapshots only; history starts when recording began. The reports calendar is `src/lib/leaco/reportsCalendar.ts` (local kit file in report mode, Dropbox documents otherwise).
+- Admin is one `/admin` route with `?screen=users|agents|clients|activity` (Users is the default; access is shown as switches that post the same grant/revoke actions); only
   `/admin/users/[id]` is a separate route. `/admin` itself admits any user holding at least
   one `SitePermission`; each screen and action checks its own.
 - Svelte 5 runes mode is forced in `vite.config.ts` (there is no `svelte.config.js`):

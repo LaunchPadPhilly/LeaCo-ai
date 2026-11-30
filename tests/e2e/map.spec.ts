@@ -1,0 +1,37 @@
+import { expect, test } from '@playwright/test';
+
+/** Full Map page (direction A phase 4): the reference LeaCo Map's filter panel and the sidebar. */
+test('Map page has the reference filter groups, with layers not loaded yet shown greyed out', async ({ page }, info) => {
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	page.on('console', (m) => {
+		if (m.type() === 'error' && !/favicon/i.test(m.text())) errors.push(m.text());
+	});
+	await page.goto('/map');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('application')).toBeVisible();
+
+	const panel = page.getByRole('region', { name: 'Map layers' });
+	if (!(await panel.isVisible())) await page.getByRole('button', { name: /^Layers/ }).click();
+	for (const group of ['Reference', 'LeaCo operations (selected period)', 'LeaCo land', 'Roads', 'Easements & third parties', 'Public records (~5 mi)']) {
+		await expect(panel.getByText(group, { exact: true })).toBeVisible();
+	}
+	await expect(panel.getByRole('button', { name: 'Land & rights' })).toBeVisible();
+	await expect(panel.getByLabel(/TX survey sections/)).toBeDisabled();
+	await expect(panel.getByText('Public roads (U.S. Census)')).toHaveCount(0); // decision A6
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-40-map.png` });
+
+	if (info.project.name === 'phone') {
+		await page.getByRole('button', { name: /^Layers/ }).click(); // close the panel
+		await page.getByRole('button', { name: /Filters & list/ }).click();
+		await expect(page.getByRole('heading', { name: 'Map', exact: true })).toBeInViewport();
+		await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-41-map-sheet.png` });
+	}
+
+	const first = page.locator('ul.needs li button').first();
+	if (await first.count()) {
+		await first.click();
+		await expect(page.getByRole('link', { name: /Open (well|injector) page/ })).toBeVisible();
+	}
+	expect(errors).toEqual([]);
+});

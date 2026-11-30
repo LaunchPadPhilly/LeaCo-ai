@@ -22,7 +22,9 @@ import reference from '../../leaco/reference/wells.json' with { type: 'json' };
  * 100/minute limit) and keeps the result in this server process's memory, so it works in any
  * container. Wells are tied to public state records (src/lib/leaco/reference/wells.json) only
  * through reviewed links: "confirmed", or "probable" (same lease and number, kind labelled
- * differently). The one conflicting asset is shown on its own, unlinked. Nothing is guessed.
+ * differently). An asset with no reviewed link is shown on its own, unlinked. Nothing is guessed.
+ * Links match on Amplified's numeric asset id, which is permanent: the customer_asset_id
+ * text changed when Amplified moved to LeaCo's code scheme (Nov 2026, e.g. `EU-021-PRD`).
  *
  * Locally, where data/private/ exists, the snapshot is also cached there so a dev-server
  * restart doesn't need a fresh pull. Deployed, it lives in memory and a server timer
@@ -42,11 +44,11 @@ type RefWell = (typeof reference.wells)[number];
 // ---------- links from the committed public reference
 
 function links() {
-	const byAmplifiedId = new Map<string, RefWell>();
+	const byAmplifiedId = new Map<number, RefWell>();
 	const notLinked: Record<string, string> = {};
 	for (const w of reference.wells) {
 		const link = w.amplified;
-		if (link && (link.status === 'confirmed' || link.status === 'probable')) byAmplifiedId.set(link.customerAssetId, w);
+		if (link && link.amplifiedId !== null && (link.status === 'confirmed' || link.status === 'probable')) byAmplifiedId.set(link.amplifiedId, w);
 		else notLinked[w.key] = link?.note ?? 'No Amplified asset has an ID for this well yet.';
 	}
 	return { byAmplifiedId, notLinked };
@@ -139,12 +141,14 @@ async function runSync(): Promise<LiveState> {
 		const wellResults = await getData({ assets: assets.wells.map((id) => ({ type: 'well' as const, customer_asset_id: id, tags: WELL_TAGS })) });
 		const wells: Record<string, LiveWell> = {};
 		for (const r of wellResults) {
-			const w = toWell(r, byAmplifiedId.get(r.metadata.customer_asset_id ?? ''));
+			const amplifiedId = r.metadata.amplified_id;
+			const w = toWell(r, amplifiedId == null ? undefined : byAmplifiedId.get(amplifiedId));
 			wells[w.key] = w;
 			for (const e of r.errors) warnings.push(`${w.customerAssetId}: ${e}`);
 		}
 		// Linked in the reference but no longer listed by Amplified.
-		for (const [id, ref] of byAmplifiedId) if (!assets.wells.includes(id)) notLinked[ref.key] = `Amplified no longer lists ${id}.`;
+		const listed = new Set(wellResults.map((r) => r.metadata.amplified_id));
+		for (const [id, ref] of byAmplifiedId) if (!listed.has(id)) notLinked[ref.key] = `Amplified no longer lists asset ${id}.`;
 
 		const now = Date.now();
 		const leaseResults = await getData({

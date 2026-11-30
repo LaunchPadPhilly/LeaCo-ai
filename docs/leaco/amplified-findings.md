@@ -52,6 +52,8 @@ No new ID is used twice.
 
 ### Needing a decision
 
+Items 1, 2 and 5 were settled on 2026-11-30 (see the last section). Items 3 and 4 are still open.
+
 1. **Amplified asset 6851:** its ID says `W_H_Rhodes_B_Federal_NCT-1_24` but its name says **#20**,
    and asset 6362 is also `..._24`. Likely the WHRB #20/#21 problem. **Which well is 6851?**
 2. **12 wells Amplified names as plain wells but LeaCo's list calls injectors:** EEU 9, 11, 14, 18,
@@ -82,15 +84,39 @@ have it; report everything else as missing.**
   works in UAT and production containers. Locally it's also cached in `data/private/amplified/live.json`.
 - Wells are tied to public state records through `src/lib/leaco/reference/wells.json` (committed,
   public fields only, built by `pnpm run reference:build`):
-  - 90 "confirmed" links;
-  - 12 "probable" (same lease and number, Amplified labels the kind differently);
-  - 1 "conflict" (asset 6851), left unlinked;
-  - MLMU 204 has no Amplified ID.
-- Amplified-only assets (6851, WHRB #30, Coop Fed Com 4 #2, the MLMU battery) are listed with
-  location "missing" and aren't drawn on the map.
+  - at first: 90 "confirmed", 12 "probable" (same lease and number, Amplified labels the kind
+    differently), 1 "conflict" (asset 6851) left unlinked, and MLMU 204 with no Amplified ID;
+  - since 2026-11-30: all 104 "confirmed" (see the last section).
+- Amplified-only assets (WHRB #30, Coop Fed Com 4 #2, the MLMU battery) are listed with location
+  "missing" and aren't drawn on the map.
 - **UAT needs `AMPLIFIED_API_KEY` in `web_secret_keys`** (`infra/environments/uat/variables.tf`) and a
   `terraform apply` **before** the deploy. CI builds each new task definition from the latest
   registered one, so the apply has to come first. Until then `/dashboard` on UAT says it isn't connected.
+
+## LeaCo set its own IDs in Amplified (2026-11-30)
+
+As of the 2026-11-30 sync every `customer_asset_id` has changed to a coded form: wells
+`MLM-098-PRD`, `EU-203-PRD`, `WHRB-005-INJ`; tanks `EU-003-OT`, `MLM-001-WT`; leases `MLM`, `EU`,
+`WHRB`, `RHODES`. The codes are **not** the ones the worksheet proposed (`MLM`, not `MLMU`; `EU`, not
+`EEU`). The sync matched on the old IDs, so all 107 wells dropped their links.
+
+- **Links now go by `amplified_id`** (Amplified's own number, which never changes), not by
+  `customer_asset_id`. Every one of the 102 reviewed links (90 confirmed, 12 probable) resolves again,
+  and each well's new `-PRD`/`-INJ` suffix agrees with its kind in the reference.
+- **Lease areas** (`leaseArea`) read both the old IDs and the lease codes; **MCP fields** come
+  from the lease *name* (`src/lib/server/amplified/catalog.ts`), not the ID prefix.
+- **Their IDs settle decisions 1, 2 and 5 above** (owner-confirmed 2026-11-30, applied to the
+  worksheet and `wells.json`): asset 6851 is `WHRB-020-PRD`, so it is WHRB #20; the 12 "probable"
+  wells are all `-INJ`, so they are injectors; MLMU 204 Injector is asset 5964 (`MLM-204-INJ`). All
+  104 reference wells are now "confirmed". In the worksheet, `current_customer_asset_id` now holds
+  the coded IDs and the hand-typed ones moved to `previous_customer_asset_id` (backup of the
+  2026-11-20 sheet: `customer-id-worksheet.2026-11-20.csv`).
+- **Still open (decisions 3 and 4):** WHRB #30 (`WHRB-030-PRD`), Coop Fed Com 4 #2
+  (`RYCF4-002-PRD`) and the MLMU battery (old ID kept) are still Amplified-only, and the lease
+  question is unchanged.
+- **New `meters` list** from `/customer_api/assets`: `EU-001-FM` and nine `MLM-…-CHP` meters on
+  injectors. The MCP tools list them (as `flow_meter` / `pressure_sensor`); the dashboard doesn't
+  read them yet. Possibly relevant to question 1 below.
 
 ## Other open questions
 
