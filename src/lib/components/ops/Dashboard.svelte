@@ -192,7 +192,7 @@
 		{/if}
 		<section aria-labelledby="kpi-title" class="block">
 			<h2 id="kpi-title" class="ops-eyebrow">{amplifiedMode ? 'From Amplified' : 'From the daily reports'} · {pText}</h2>
-			<KpiStrip {h} {endLabel} priorLabel={h.single ? priorLabel : null} amplified={amplifiedMode} />
+			<KpiStrip {h} {endLabel} priorLabel={h.single ? priorLabel : null} amplified={amplifiedMode} today={amplifiedMode ? (liveSnap?.today ?? null) : null} />
 			{#if check === 'mismatch'}
 				<p class="check bad" role="alert">The {endLabel} report’s rows don’t add up to its total. Its numbers need checking with LeaCo.</p>
 			{:else if check === 'rounding'}

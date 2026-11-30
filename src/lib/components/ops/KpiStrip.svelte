@@ -1,13 +1,18 @@
 <script lang="ts">
 	import { changeWords, fmt } from '$lib/leaco/ops/format';
+	import type { LiveToday } from '$lib/leaco/ops/live';
 	import type { Headline } from '$lib/leaco/ops/summary';
 
 	let {
 		h,
 		endLabel,
 		priorLabel,
-		amplified = false
-	}: { h: Headline; endLabel: string; priorLabel: string | null; amplified?: boolean } = $props();
+		amplified = false,
+		today = null
+	}: { h: Headline; endLabel: string; priorLabel: string | null; amplified?: boolean; today?: LiveToday | null } = $props();
+
+	/** "20:26 UTC": the days on this page are UTC days, so the time is too. */
+	const utcTime = (iso: string) => `${iso.slice(11, 16)} UTC`;
 
 	type Tile = { label: string; help: string; value: string; unit?: string; sub: string | null; delta: number | null; note?: string };
 
@@ -17,6 +22,13 @@
 			!amplified && h.injectors && h.injectorRowsTaking !== h.injectors[0]
 				? `Report header. The injector table shows ${h.injectorRowsTaking} with water going in.`
 				: undefined;
+		const todayInjected =
+			today && today.injected !== null
+				? `Today so far: ${fmt(today.injected)} bbl (running total at ${utcTime(today.asOf)}; the day closes at midnight UTC)`
+				: undefined;
+		const todayTaking =
+			today && today.injectorsTaking ? `Today so far: ${today.injectorsTaking[0]} / ${today.injectorsTaking[1]} at ${utcTime(today.asOf)}` : undefined;
+		const todayOil = today ? 'Today’s oil appears once Amplified closes the day (midnight UTC).' : undefined;
 		return [
 			{
 				label: 'Water injected',
@@ -24,7 +36,8 @@
 				value: fmt(h.water.value),
 				unit: 'bbl',
 				sub: h.single ? vsPrior(h.water.change) : `${fmt(h.water.perDay)} bbl/day average`,
-				delta: h.single ? h.water.change : null
+				delta: h.single ? h.water.change : null,
+				note: todayInjected
 			},
 			{
 				label: 'Oil produced',
@@ -32,7 +45,8 @@
 				value: fmt(h.oil.value, 1),
 				unit: 'bbl',
 				sub: h.single ? vsPrior(h.oil.change, 1) : `${fmt(h.oil.perDay, 1)} bbl/day average`,
-				delta: h.single ? h.oil.change : null
+				delta: h.single ? h.oil.change : null,
+				note: todayOil
 			},
 			{
 				label: 'Wells running',
@@ -51,7 +65,7 @@
 				value: h.injectors ? `${h.injectors[0]} / ${h.injectors[1]}` : 'No data',
 				sub: h.single ? vsPrior(h.injectorsChange) : `on ${endLabel}`,
 				delta: h.single ? h.injectorsChange : null,
-				note: injNote
+				note: injNote ?? todayTaking
 			}
 		];
 	});

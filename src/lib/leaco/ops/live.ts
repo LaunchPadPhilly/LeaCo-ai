@@ -64,10 +64,28 @@ export type LiveLease = {
 	days: LiveLeaseDay[];
 };
 
+/**
+ * Today's UTC day so far. Amplified keeps a running total of water injected through the day
+ * (it closes at UTC midnight); oil, produced water and runtime only exist once a day closes,
+ * so they are not here. Never mixed into the complete days above.
+ */
+export type LiveToday = {
+	day: string;
+	/** When these totals were read (the sync time). */
+	asOf: string;
+	/** Sum over leases of today's running total; null when no lease reported today yet. */
+	injected: number | null;
+	injectedByArea: Record<AreaKey, number | null>;
+	/** [injectors above zero so far today, injectors with a reading today], or null. */
+	injectorsTaking: [number, number] | null;
+};
+
 export type LiveSnapshot = {
 	syncedAt: string;
 	wells: Record<string, LiveWell>;
 	leases: LiveLease[];
+	/** Optional because snapshots saved before this field existed lack it. */
+	today?: LiveToday | null;
 	/** State-record wells with no usable Amplified link, and why. */
 	notLinked: Record<string, string>;
 	/** Requests that failed for part of the data; the rest is still shown. */
@@ -110,6 +128,35 @@ export function leaseArea(customerAssetId: string): AreaKey {
 	if (/^MLM$/i.test(customerAssetId) || /^Myers_Langlie_Mattix/i.test(customerAssetId)) return 'mlmu';
 	if (/^EU$/i.test(customerAssetId) || /^East_Eumont/i.test(customerAssetId)) return 'eeu';
 	return 'rw';
+}
+
+/**
+ * Today's running totals from the same responses the sync already reads: each lease's
+ * `daily_water_injected` and each injector's `daily_injected_volume` point stamped today.
+ */
+export function todaySoFar(
+	todayUtc: string,
+	asOf: string,
+	leases: { area: AreaKey; points: { day: string; value: number | null }[] }[],
+	injectors: { day: string; value: number | null }[][]
+): LiveToday {
+	const injectedByArea = { mlmu: null, eeu: null, rw: null } as Record<AreaKey, number | null>;
+	let total: number | null = null;
+	for (const l of leases) {
+		const v = l.points.find((p) => p.day === todayUtc)?.value;
+		if (v === null || v === undefined) continue;
+		total = (total ?? 0) + v;
+		injectedByArea[l.area] = (injectedByArea[l.area] ?? 0) + v;
+	}
+	let on = 0;
+	let read = 0;
+	for (const days of injectors) {
+		const v = days.find((d) => d.day === todayUtc)?.value;
+		if (v === null || v === undefined) continue;
+		read++;
+		if (v > 0) on++;
+	}
+	return { day: todayUtc, asOf, injected: total, injectedByArea, injectorsTaking: read ? [on, read] : null };
 }
 
 /** A device that hasn't checked in for this long is reporting an old status. */
