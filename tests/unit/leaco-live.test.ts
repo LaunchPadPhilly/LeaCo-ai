@@ -39,15 +39,15 @@ describe.skipIf(!existsSync(SNAP))(`saved Amplified snapshot (${SNAP})`, () => {
 	it('pulls every Amplified well, and links to state records only through reviewed links', () => {
 		const wells = Object.values(s!.wells);
 		expect(wells.length).toBeGreaterThan(100);
-		// The ID/name conflict stays unlinked: the Amplified asset is shown on its own, our WHRB-20 says why.
-		expect(s!.wells['WHRB-20']).toBeUndefined();
-		expect(s!.notLinked['WHRB-20']).toMatch(/#24/);
-		// Found by Amplified's own number: its customer_asset_id is a label LeaCo can rename.
-		expect(wells.find((w) => w.amplifiedId === 6851)?.link).toBeNull();
 		// Links follow amplified_id, so renaming customer_asset_ids can't drop them all.
 		expect(wells.filter((w) => w.link !== null).length).toBeGreaterThanOrEqual(100);
-		// An injector Amplified labels as a well: linked as "probable", with the reason kept.
-		expect(s!.wells['EEU-18']).toMatchObject({ link: 'probable', linkNote: expect.stringMatching(/injector/) });
+		// Settled 2026-11-30 from the IDs LeaCo set in Amplified: asset 6851 is WHRB #20 …
+		expect(s!.wells['WHRB-20']).toMatchObject({ amplifiedId: 6851, link: 'confirmed' });
+		expect(s!.notLinked['WHRB-20']).toBeUndefined();
+		// … the wells Amplified used to label as plain wells are injectors …
+		expect(s!.wells['EEU-18']).toMatchObject({ link: 'confirmed', linkNote: null });
+		// … and MLMU 204 Injector is asset 5964.
+		expect(s!.wells['MLMU-204']).toMatchObject({ amplifiedId: 5964, link: 'confirmed' });
 		// Every pulled well is either linked or marked Amplified-only.
 		for (const w of wells) expect(w.link === null ? w.key.startsWith('AMP-') : !w.key.startsWith('AMP-')).toBe(true);
 	});

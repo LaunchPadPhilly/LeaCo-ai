@@ -276,18 +276,13 @@ test('live Amplified panel shows current well status, and a linked well shows it
 	await search.press('Enter');
 	const box = page.getByRole('region', { name: /Live from Amplified ·/ });
 	await expect(box).toContainText(/Right now: (Running|Idle|Shutdown|No reading)/);
-	await expect(box).toContainText('Amplified asset East_Eumont_Unit_21');
+	await expect(box).toContainText('Amplified asset EU-021-PRD');
 
-	// East Eumont 18 Injector: Amplified labels it a plain well, so it's linked as "probable" and says so.
-	await search.fill('East Eumont Unit 18 Injector');
-	await search.press('Enter');
-	await expect(page.getByRole('region', { name: /Live from Amplified ·/ })).toContainText('Linked as probable, not confirmed');
-
-	// WHRB #20 is the ID/name conflict: not linked, and it says why instead of guessing.
+	// WHRB #20, the old ID/name conflict, settled 2026-11-30: linked to asset 6851.
 	await search.fill('W H Rhodes B Federal NCT-1 20');
 	await search.press('Enter');
-	await expect(page.getByRole('region', { name: /Live from Amplified ·/ })).toContainText('Not linked to Amplified yet');
-	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-14-not-linked.png` });
+	await expect(page.getByRole('region', { name: /Live from Amplified ·/ })).toContainText('Amplified asset WHRB-020-PRD (#6851)');
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-14-whrb-20.png` });
 
 	expect(errors).toEqual([]);
 });

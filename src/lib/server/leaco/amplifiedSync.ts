@@ -22,7 +22,7 @@ import reference from '../../leaco/reference/wells.json' with { type: 'json' };
  * 100/minute limit) and keeps the result in this server process's memory, so it works in any
  * container. Wells are tied to public state records (src/lib/leaco/reference/wells.json) only
  * through reviewed links: "confirmed", or "probable" (same lease and number, kind labelled
- * differently). The one conflicting asset is shown on its own, unlinked. Nothing is guessed.
+ * differently). An asset with no reviewed link is shown on its own, unlinked. Nothing is guessed.
  * Links match on Amplified's numeric asset id, which is permanent: the customer_asset_id
  * text changed when Amplified moved to LeaCo's code scheme (Nov 2026, e.g. `EU-021-PRD`).
  *
