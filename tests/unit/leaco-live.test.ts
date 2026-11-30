@@ -21,6 +21,14 @@ describe('live helpers', () => {
 		expect(leaseArea('East_Eumont_Unit')).toBe('eeu');
 		expect(leaseArea('Mary_E_Wills_A_Federal')).toBe('rw');
 	});
+	it('maps leases to areas by the coded IDs LeaCo set in Amplified, or by name', () => {
+		expect(leaseArea('MLM')).toBe('mlmu');
+		expect(leaseArea('EU')).toBe('eeu');
+		expect(leaseArea('MEWAF')).toBe('rw');
+		expect(leaseArea('RHODES')).toBe('rw');
+		expect(leaseArea('XYZ', 'Myers Langlie Mattix Unit')).toBe('mlmu');
+		expect(leaseArea('XYZ', 'East Eumont Unit')).toBe('eeu');
+	});
 	it('says how old the sync is in words', () => {
 		expect(agoText('2026-11-20T21:14:40Z', NOW)).toBe('just now');
 		expect(agoText('2026-11-20T21:03:00Z', NOW)).toBe('12 min ago');
@@ -37,7 +45,10 @@ describe.skipIf(!existsSync(SNAP))(`saved Amplified snapshot (${SNAP})`, () => {
 		// The ID/name conflict stays unlinked: the Amplified asset is shown on its own, our WHRB-20 says why.
 		expect(s!.wells['WHRB-20']).toBeUndefined();
 		expect(s!.notLinked['WHRB-20']).toMatch(/#24/);
-		expect(s!.wells['AMP-W_H_Rhodes_B_Federal_NCT-1_24']?.link).toBeNull();
+		// Found by Amplified's own number: its customer_asset_id is a label LeaCo can rename.
+		expect(wells.find((w) => w.amplifiedId === 6851)?.link).toBeNull();
+		// Links follow amplified_id, so renaming customer_asset_ids can't drop them all.
+		expect(wells.filter((w) => w.link !== null).length).toBeGreaterThanOrEqual(100);
 		// An injector Amplified labels as a well: linked as "probable", with the reason kept.
 		expect(s!.wells['EEU-18']).toMatchObject({ link: 'probable', linkNote: expect.stringMatching(/injector/) });
 		// Every pulled well is either linked or marked Amplified-only.

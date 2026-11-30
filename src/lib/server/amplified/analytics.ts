@@ -57,13 +57,15 @@ function byId(results: AssetResult[]) {
  * Field ("lease group") of an asset id, matching how LeaCo's daily report groups leases.
  * Order matters: the more specific Wills names are tested before plain Wills Federal.
  */
+// Each field matches both the hand-typed IDs Amplified used until 2026-11-30
+// (Myers_Langlie_Mattix_Unit_98) and LeaCo's coded IDs since then (MLM-098-PRD, MLM, EU-003-OT).
 const FIELDS: [RegExp, string][] = [
-	[/Myers_Langlie_Mattix/i, 'Myers Langlie Mattix'],
-	[/East_Eumont/i, 'East Eumont'],
-	[/Mr_Wills/i, 'Mr Wills Federal'],
-	[/Mary_E_Wills/i, 'Mary E Wills A Federal'],
-	[/Wills_Federal/i, 'Wills Federal'],
-	[/Rhodes/i, 'Rhodes']
+	[/Myers_Langlie_Mattix|^MLMU?(?![A-Z0-9])/i, 'Myers Langlie Mattix'],
+	[/East_Eumont|^E?EU(?![A-Z0-9])/i, 'East Eumont'],
+	[/Mr_Wills|^MRWF(?![A-Z0-9])/i, 'Mr Wills Federal'],
+	[/Mary_E_Wills|^MEWAF(?![A-Z0-9])/i, 'Mary E Wills A Federal'],
+	[/Wills_Federal|^WF(?![A-Z0-9])/i, 'Wills Federal'],
+	[/Rhodes|^(?:WHR[AB]|RYCF\d*|RNCF\d*|RYU)(?![A-Z0-9])/i, 'Rhodes']
 ];
 
 export function fieldOf(id: string): string {

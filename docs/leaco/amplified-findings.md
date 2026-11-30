@@ -92,6 +92,25 @@ have it; report everything else as missing.**
   `terraform apply` **before** the deploy. CI builds each new task definition from the latest
   registered one, so the apply has to come first. Until then `/dashboard` on UAT says it isn't connected.
 
+## LeaCo set its own IDs in Amplified (2026-11-30)
+
+As of the 2026-11-30 sync every `customer_asset_id` has changed to a coded form: wells
+`MLM-098-PRD`, `EU-203-PRD`, `WHRB-005-INJ`; tanks `EU-003-OT`, `MLM-001-WT`; leases `MLM`, `EU`,
+`WHRB`, `RHODES`. The codes are **not** the ones the worksheet proposed (`MLM`, not `MLMU`; `EU`, not
+`EEU`). The sync matched on the old IDs, so all 107 wells dropped their links.
+
+- **Links now go by `amplified_id`** (Amplified's own number, which never changes), not by
+  `customer_asset_id`. Every one of the 102 reviewed links (90 confirmed, 12 probable) resolves again,
+  and each well's new `-PRD`/`-INJ` suffix agrees with its kind in the reference. The worksheet's
+  `current_customer_asset_id` column is now history only.
+- **Lease areas and MCP fields** (`leaseArea`, `fieldOf`) read both the old and the coded IDs.
+- **Their IDs answer some of the decisions above** (not yet applied to the reference):
+  asset 6851 is now `WHRB-020-PRD`, so it is #20; the 12 "probable" wells are all `-INJ`;
+  MLMU 204 now appears as `MLM-204-INJ` (asset 5964); WHRB #30 is `WHRB-030-PRD`; Coop Fed Com 4 #2
+  is `RYCF4-002-PRD`. The MLMU battery kept its old ID.
+- **New `meters` list** from `/customer_api/assets`: `EU-001-FM` and nine `MLM-…-CHP` meters on
+  injectors. Not read by the dashboard yet; possibly relevant to question 1 below.
+
 ## Other open questions
 
 1. **Where does "water injected" come from?** The daily report's ~27,000 bbl/day and per-injector

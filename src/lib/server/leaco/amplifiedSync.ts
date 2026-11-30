@@ -41,12 +41,18 @@ type RefWell = (typeof reference.wells)[number];
 
 // ---------- links from the committed public reference
 
+/**
+ * Reviewed links are keyed by Amplified's own numeric `amplified_id`, which Amplified assigns
+ * and never changes. `customer_asset_id` is a label LeaCo edits in Amplified's dashboard (it
+ * was renamed wholesale on 2026-11-30, e.g. Myers_Langlie_Mattix_Unit_98 → MLM-098-PRD), so
+ * it is shown, never matched on.
+ */
 function links() {
-	const byAmplifiedId = new Map<string, RefWell>();
+	const byAmplifiedId = new Map<number, RefWell>();
 	const notLinked: Record<string, string> = {};
 	for (const w of reference.wells) {
 		const link = w.amplified;
-		if (link && (link.status === 'confirmed' || link.status === 'probable')) byAmplifiedId.set(link.customerAssetId, w);
+		if (link && link.amplifiedId !== null && (link.status === 'confirmed' || link.status === 'probable')) byAmplifiedId.set(link.amplifiedId, w);
 		else notLinked[w.key] = link?.note ?? 'No Amplified asset has an ID for this well yet.';
 	}
 	return { byAmplifiedId, notLinked };
@@ -112,7 +118,7 @@ function toLease(r: AssetResult, todayUtc: string): LiveLease {
 	return {
 		customerAssetId: id,
 		name: r.metadata.asset_name ?? id.replace(/_/g, ' '),
-		area: leaseArea(id),
+		area: leaseArea(id, r.metadata.asset_name),
 		days: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, v]) => ({ day, ...v }))
 	};
 }
@@ -138,13 +144,16 @@ async function runSync(): Promise<LiveState> {
 
 		const wellResults = await getData({ assets: assets.wells.map((id) => ({ type: 'well' as const, customer_asset_id: id, tags: WELL_TAGS })) });
 		const wells: Record<string, LiveWell> = {};
+		const seen = new Set<number>();
 		for (const r of wellResults) {
-			const w = toWell(r, byAmplifiedId.get(r.metadata.customer_asset_id ?? ''));
+			const amplifiedId = r.metadata.amplified_id ?? null;
+			if (amplifiedId !== null) seen.add(amplifiedId);
+			const w = toWell(r, amplifiedId !== null ? byAmplifiedId.get(amplifiedId) : undefined);
 			wells[w.key] = w;
 			for (const e of r.errors) warnings.push(`${w.customerAssetId}: ${e}`);
 		}
 		// Linked in the reference but no longer listed by Amplified.
-		for (const [id, ref] of byAmplifiedId) if (!assets.wells.includes(id)) notLinked[ref.key] = `Amplified no longer lists ${id}.`;
+		for (const [id, ref] of byAmplifiedId) if (!seen.has(id)) notLinked[ref.key] = `Amplified no longer lists asset #${id}.`;
 
 		const now = Date.now();
 		const leaseResults = await getData({

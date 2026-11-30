@@ -99,10 +99,17 @@ export function agoText(iso: string, now = Date.now()): string {
 	return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
-/** Lease → area: MLMU and EEU are their own leases; everything else is the Rhodes & Wills group. */
-export function leaseArea(customerAssetId: string): AreaKey {
-	if (/^Myers_Langlie_Mattix/i.test(customerAssetId)) return 'mlmu';
-	if (/^East_Eumont/i.test(customerAssetId)) return 'eeu';
+/**
+ * Lease → area: MLMU and EEU are their own leases; everything else is the Rhodes & Wills group.
+ * Accepts the lease's name ("Myers Langlie Mattix Unit"), the hand-typed IDs Amplified used
+ * until 2026-11-30 ("Myers_Langlie_Mattix_Unit") or LeaCo's codes since then ("MLM", "EU").
+ */
+export function leaseArea(...labels: (string | null | undefined)[]): AreaKey {
+	for (const label of labels) {
+		const s = (label ?? '').trim();
+		if (/^Myers[\s_]Langlie[\s_]Mattix/i.test(s) || /^MLMU?(?![A-Z0-9])/i.test(s)) return 'mlmu';
+		if (/^East[\s_]Eumont/i.test(s) || /^E?EU(?![A-Z0-9])/i.test(s)) return 'eeu';
+	}
 	return 'rw';
 }
 
