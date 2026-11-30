@@ -1,88 +1,39 @@
 <script lang="ts">
-	import { changeWords, fmt } from '$lib/leaco/ops/format';
 	import { agoText, isOffline, type LiveSnapshot, type LiveState, type LiveWell } from '$lib/leaco/ops/live';
-	import { shortDay } from '$lib/leaco/ops/period';
-	import { WELL_STATUS } from '$lib/leaco/ops/status';
-	import StatusBar from './StatusBar.svelte';
+	import { INJECTOR_STATUS, WELL_STATUS } from '$lib/leaco/ops/status';
 
 	/**
-	 * The most current picture, straight from Amplified: live well status, the lease ledger's last
-	 * complete day, and open tickets. Labelled with its source and age; nothing here is mixed into
-	 * the daily-report numbers below.
+	 * "Right now" beside "Needs a contractor" (direction A): producing wells live from Amplified,
+	 * injectors taking water on the latest day, and open Amplified tickets. Each card says where
+	 * its number comes from; a missing number shows as missing.
 	 */
+	type InjectorCounts = { take: number; stuck: number; idle: number; nodata: number; total: number };
 	let {
 		live,
-		refreshing,
 		now,
 		nameOf,
-		onrefresh,
-		onpick
+		injectors,
+		injectorSource
 	}: {
 		live: LiveState;
-		refreshing: boolean;
 		now: number;
 		nameOf: (key: string) => string;
-		onrefresh: () => void;
-		onpick: (key: string) => void;
+		injectors: InjectorCounts | null;
+		/** e.g. "from Amplified, Nov 29" or "from the Nov 24 report". */
+		injectorSource: string;
 	} = $props();
 
 	const snap = $derived<LiveSnapshot | null>(live.status === 'ok' ? live.snapshot : live.status === 'error' ? live.snapshot : null);
 
 	const wells = $derived(snap ? Object.values(snap.wells) : []);
 	const count = (s: LiveWell['status']) => wells.filter((w) => w.status === s).length;
-	const shutdown = $derived(wells.filter((w) => w.status === 'Shutdown').sort((a, b) => nameOf(a.key).localeCompare(nameOf(b.key))));
 	const offline = $derived(wells.filter((w) => w.status !== null && isOffline(w, now)));
 	const ticketRows = $derived(wells.flatMap((w) => w.tickets.map((t) => ({ w, t }))));
-
-	/** Totals for the last complete UTC day any lease reported, and the day before. */
-	const ledger = $derived.by(() => {
-		if (!snap) return null;
-		const days = [...new Set(snap.leases.flatMap((l) => l.days.map((d) => d.day)))].sort();
-		const total = (day: string | undefined, f: 'oil' | 'water') => {
-			if (!day) return { sum: null as number | null, reporting: 0 };
-			let sum = 0;
-			let reporting = 0;
-			for (const l of snap.leases) {
-				const v = l.days.find((d) => d.day === day)?.[f];
-				if (v === null || v === undefined) continue;
-				sum += v;
-				reporting++;
-			}
-			return { sum: reporting ? sum : null, reporting };
-		};
-		const day = days.at(-1);
-		const prev = days.at(-2);
-		const oil = total(day, 'oil');
-		const water = total(day, 'water');
-		const oilPrev = total(prev, 'oil').sum;
-		const waterPrev = total(prev, 'water').sum;
-		return {
-			day,
-			prev,
-			oil,
-			water,
-			oilChange: oil.sum !== null && oilPrev !== null ? oil.sum - oilPrev : null,
-			waterChange: water.sum !== null && waterPrev !== null ? water.sum - waterPrev : null,
-			leases: snap.leases.length
-		};
-	});
+	const pct = (n: number, total: number) => `${(n / Math.max(total, 1)) * 100}%`;
 </script>
 
-<section class="live" aria-labelledby="live-title">
-	<div class="head">
-		<div>
-			<h2 id="live-title" class="ops-eyebrow"><span class="dot" class:on={live.status === 'ok'} aria-hidden="true"></span>Live from Amplified</h2>
-			{#if snap}
-				<p class="when">
-					Synced <b>{agoText(snap.syncedAt, now)}</b>
-					({new Date(snap.syncedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}). Refreshes automatically every 15 minutes.
-				</p>
-			{/if}
-		</div>
-		<button type="button" class="refresh" onclick={onrefresh} disabled={refreshing || live.status === 'none'} aria-busy={refreshing}>
-			{refreshing ? 'Refreshing…' : 'Refresh now'}
-		</button>
-	</div>
+<section class="now" aria-labelledby="now-title">
+	<h2 id="now-title" class="ops-eyebrow">Right now · live from Amplified</h2>
 
 	{#if live.status === 'error'}
 		<p class="msg bad" role="alert">Couldn’t refresh from Amplified: {live.reason}{snap ? ` Showing data from ${agoText(snap.syncedAt, now)}.` : ''}</p>
@@ -91,70 +42,59 @@
 	{/if}
 
 	{#if snap}
-		<div class="tiles">
-			<div class="tile">
-				<span class="label">Wells right now</span>
-				<span class="value">{count('Running')} <small>running</small></span>
-				<StatusBar
-					label="Wells right now"
-					total={wells.length}
-					parts={[
-						{ count: count('Running'), color: WELL_STATUS.run.color, name: 'running' },
-						{ count: count('Idle'), color: '#D99A1E', name: 'idle' },
-						{ count: count('Shutdown'), color: WELL_STATUS.down.color, name: 'shut down' },
-						{ count: count(null), color: WELL_STATUS.nodata.color, name: 'no reading' }
-					]}
-				/>
-				<span class="sub">{count('Idle')} idle · <b class:bad={count('Shutdown') > 0}>{count('Shutdown')} shut down</b> · {count(null)} no reading · of {wells.length} in Amplified</span>
-				{#if offline.length}<span class="sub bad">{offline.length} of these haven’t checked in for over a day, so their status may be out of date.</span>{/if}
-				<span class="note">Idle can be normal for wells on timers. {#if Object.keys(snap.notLinked).length}{Object.keys(snap.notLinked).length} state-record well{Object.keys(snap.notLinked).length > 1 ? 's aren’t' : ' isn’t'} matched in Amplified.{/if}</span>
+		<div class="card">
+			<div class="row">
+				<span class="label">Producing wells</span>
+				<span class="value ops-num">{count('Running')}<small>{' / '}{wells.length} running</small></span>
 			</div>
-
-			{#if ledger}
-				<div class="tile">
-					<span class="label">Oil produced{ledger.day ? `, ${shortDay(ledger.day)}` : ''}</span>
-					<span class="value">{fmt(ledger.oil.sum, 1)}{#if ledger.oil.sum !== null}<small>{' bbl'}</small>{/if}</span>
-					{#if ledger.oilChange !== null && ledger.prev}<span class="sub" class:up={ledger.oilChange > 0} class:down={ledger.oilChange < 0}>{changeWords(ledger.oilChange, 1)} from {shortDay(ledger.prev)}</span>{/if}
-					<span class="note">Amplified lease ledger, UTC day · {ledger.oil.reporting} of {ledger.leases} leases reported</span>
-				</div>
-				<div class="tile">
-					<span class="label">Produced water{ledger.day ? `, ${shortDay(ledger.day)}` : ''}</span>
-					<span class="value">{fmt(ledger.water.sum)}{#if ledger.water.sum !== null}<small>{' bbl'}</small>{/if}</span>
-					{#if ledger.waterChange !== null && ledger.prev}<span class="sub">{changeWords(ledger.waterChange)} from {shortDay(ledger.prev)}</span>{/if}
-					<span class="note">LeaCo’s own produced water, not water injected (water injected is under Day by day)</span>
-				</div>
-			{/if}
-
-			<div class="tile">
-				<span class="label">Open tickets</span>
-				<span class="value">{ticketRows.length}</span>
-				{#if ticketRows.length}
-					<ul class="tickets">
-						{#each ticketRows.slice(0, 4) as { w, t }, i (i)}
-							<li><button type="button" onclick={() => onpick(w.key)}><b>{t.title}</b> · {nameOf(w.key)}{t.priority ? ` · ${t.priority}` : ''}</button></li>
-						{/each}
-					</ul>
-				{:else}
-					<span class="note">No open tickets in Amplified.</span>
-				{/if}
+			<div class="bar" role="img" aria-label="{count('Running')} running, {count('Idle')} idle, {count('Shutdown')} shut down, {count(null)} no reading, of {wells.length}">
+				{#if count('Running')}<i style:width={pct(count('Running'), wells.length)} style:background={WELL_STATUS.run.color}></i>{/if}
+				{#if count('Idle')}<i style:width={pct(count('Idle'), wells.length)} style:background="var(--ops-warn-fill)"></i>{/if}
+				{#if count('Shutdown')}<i style:width={pct(count('Shutdown'), wells.length)} style:background={WELL_STATUS.down.color}></i>{/if}
+				{#if count(null)}<i class="hatch" style:width={pct(count(null), wells.length)}></i>{/if}
 			</div>
+			<p class="legend">
+				● {count('Running')} running · ◐ {count('Idle')} idle · <b class:bad={count('Shutdown') > 0}>✕ {count('Shutdown')} shut down</b> · ○ {count(null)} no reading
+			</p>
+			{#if offline.length}<p class="note bad">? {offline.length} haven’t checked in for over a day, so their status may be out of date.</p>{/if}
 		</div>
+	{/if}
 
-		{#if shutdown.length}
-			<details class="shut">
-				<summary>Shut down right now ({shutdown.length})</summary>
-				<ul>
-					{#each shutdown as w (w.key)}
-						<li>
-							<button type="button" onclick={() => onpick(w.key)}>
-								<span>{nameOf(w.key)}</span>
-								<small class:bad={isOffline(w, now)}>{w.runtimeYesterday === null ? 'runtime n/a' : `ran ${fmt(w.runtimeYesterday, 0)}% yesterday`} · {isOffline(w, now) ? (w.lastConnection ? `device offline since ${w.lastConnection.slice(5, 16)} UTC; status may be old` : 'device has never checked in; status may be old') : `checked in ${w.lastConnection?.slice(11, 16)} UTC`}</small>
-							</button>
-						</li>
+	<div class="card">
+		<div class="row">
+			<span class="label">Injectors taking water</span>
+			<span class="value ops-num">{#if injectors}{injectors.take}<small>{' / '}{injectors.total}</small>{:else}<span class="none">No data</span>{/if}</span>
+		</div>
+		{#if injectors && injectors.total}
+			<div class="bar" role="img" aria-label="{injectors.take} taking water, {injectors.stuck} stuck, {injectors.idle} idle, {injectors.nodata} no reading, of {injectors.total}">
+				{#if injectors.take}<i style:width={pct(injectors.take, injectors.total)} style:background={INJECTOR_STATUS.take.color}></i>{/if}
+				{#if injectors.stuck}<i style:width={pct(injectors.stuck, injectors.total)} style:background={INJECTOR_STATUS.stuck.color}></i>{/if}
+				{#if injectors.idle}<i style:width={pct(injectors.idle, injectors.total)} style:background="#A9C4EA"></i>{/if}
+				{#if injectors.nodata}<i class="hatch" style:width={pct(injectors.nodata, injectors.total)}></i>{/if}
+			</div>
+			<p class="legend">
+				▲ {injectors.take} taking · <b class:bad={injectors.stuck > 0}>✕ {injectors.stuck} stuck</b> · △ {injectors.idle} idle{#if injectors.nodata} · {injectors.nodata} no reading{/if} · {injectorSource}
+			</p>
+		{:else}
+			<p class="legend">{injectorSource}</p>
+		{/if}
+	</div>
+
+	{#if snap}
+		<div class="card">
+			<div class="row">
+				<span class="label">Open Amplified tickets</span>
+				<span class="value ops-num">{ticketRows.length}</span>
+			</div>
+			{#if ticketRows.length}
+				<ul class="tickets">
+					{#each ticketRows.slice(0, 3) as { w, t }, i (i)}
+						<li><a href="/wells/{encodeURIComponent(w.key)}"><b>{t.title}</b></a> · {nameOf(w.key)}{t.priority ? ` · ${t.priority}` : ''}</li>
 					{/each}
 				</ul>
-			</details>
-		{/if}
+				{#if ticketRows.length > 3}<a class="more" href="/issues">All {ticketRows.length} on Issues</a>{/if}
+			{/if}
+		</div>
 		{#if snap.warnings.length}
 			<p class="msg">Some Amplified data came back with errors ({snap.warnings.length}); those values show as “No data”.</p>
 		{/if}
@@ -162,182 +102,117 @@
 </section>
 
 <style>
-	.live {
-		display: grid;
-		gap: 10px;
-		background: var(--ops-panel);
-		border: 1px solid var(--ops-line);
-		border-left: 4px solid var(--ops-accent);
-		border-radius: var(--ops-radius);
-		padding: 12px 14px;
-	}
-
-	.head {
+	.now {
 		display: flex;
-		justify-content: space-between;
-		align-items: flex-start;
-		gap: 12px;
-		flex-wrap: wrap;
-	}
-
-	.dot {
-		display: inline-block;
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: #6B7280;
-		margin-right: 6px;
-		vertical-align: 1px;
-	}
-
-	.dot.on {
-		background: var(--ops-good);
-	}
-
-	.when {
-		font-size: 12.5px;
-		color: var(--ops-muted);
-	}
-
-	.when b {
-		color: var(--ops-ink);
-	}
-
-	.refresh {
-		min-height: 36px;
-		padding: 0 14px;
-		border: 1px solid var(--ops-accent);
-		border-radius: 9px;
-		color: var(--ops-accent);
-		font-weight: 600;
-		font-size: 13px;
-	}
-
-	.refresh:hover:not(:disabled) {
-		background: var(--ops-accent-soft);
-	}
-
-	.refresh:disabled {
-		opacity: 0.6;
-		cursor: default;
-	}
-
-	.msg {
-		font-size: 12.5px;
-		color: var(--ops-muted);
-	}
-
-	.msg.bad {
-		color: var(--ops-danger);
-	}
-
-	.tiles {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-		gap: 10px;
-	}
-
-	.tile {
-		display: grid;
-		align-content: start;
-		gap: 4px;
-		background: var(--ops-sunken);
-		border-radius: 8px;
-		padding: 10px 12px;
+		flex-direction: column;
+		gap: 16px;
 		min-width: 0;
 	}
 
-	.label {
-		font-size: 12px;
+	.now h2 {
+		font-size: 13px;
 		font-weight: 600;
-		color: var(--ops-muted);
+		letter-spacing: 0.06em;
+	}
+
+	.card {
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		padding: 18px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.row {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+	}
+
+	.label {
+		font-size: 15px;
+		font-weight: 600;
 	}
 
 	.value {
 		font-size: 26px;
-		font-weight: 700;
+		font-weight: 600;
 		line-height: 1.1;
+		white-space: nowrap;
 	}
 
 	.value small {
-		font-size: 13px;
-		font-weight: 600;
+		font-size: 15px;
+		font-weight: 500;
 		color: var(--ops-muted);
 	}
 
-	.sub {
-		font-size: 12px;
+	.none {
+		font-size: 15px;
 		color: var(--ops-muted);
 	}
 
-	.sub b {
+	.bar {
+		display: flex;
+		height: 12px;
+		gap: 2px;
+		border-radius: 3px;
+		overflow: hidden;
+	}
+
+	.bar i {
+		display: block;
+		height: 100%;
+	}
+
+	.bar i.hatch {
+		background: repeating-linear-gradient(45deg, #9ca3af 0 3px, #e5e7eb 3px 6px);
+	}
+
+	.legend {
+		font-size: 14px;
+		color: var(--ops-ink-2);
+	}
+
+	.legend b {
 		font-weight: 600;
 	}
 
-	.sub .bad,
-	.sub.down {
+	.bad {
 		color: var(--ops-danger);
 	}
 
-	.sub.up {
-		color: var(--ops-good);
+	.note {
+		font-size: 13px;
 	}
 
-	.note {
-		font-size: 11px;
+	.msg {
+		font-size: 13px;
 		color: var(--ops-muted);
 	}
 
 	.tickets {
 		display: grid;
-		gap: 2px;
-		font-size: 12px;
+		gap: 4px;
+		font-size: 14px;
+		color: var(--ops-ink-2);
 	}
 
-	.tickets button,
-	.shut button {
-		text-align: left;
-		width: 100%;
-		padding: 4px 6px;
-		border-radius: 6px;
+	.tickets a,
+	.more {
+		color: var(--ops-accent);
 	}
 
-	.tickets button:hover,
-	.shut button:hover {
-		background: var(--ops-panel);
+	.tickets a:hover,
+	.more:hover {
+		color: var(--ops-accent-hover);
 	}
 
-	.shut summary {
-		cursor: pointer;
-		font-size: 12.5px;
+	.more {
+		font-size: 14px;
 		font-weight: 600;
-		color: var(--ops-danger);
-		width: fit-content;
-	}
-
-	.shut ul {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
-		gap: 2px 12px;
-		margin-top: 6px;
-	}
-
-	.shut button {
-		display: grid;
-		min-height: 40px;
-	}
-
-	.shut span {
-		font-size: 13px;
-		font-weight: 600;
-	}
-
-	.shut small {
-		font-size: 11.5px;
-		color: var(--ops-muted);
-	}
-
-	.shut small.bad {
-		color: var(--ops-danger);
 	}
 </style>

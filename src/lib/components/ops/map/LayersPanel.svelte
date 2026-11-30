@@ -284,10 +284,11 @@
 		background: var(--ops-sunken);
 	}
 
+	/* Direction A's layer list ticks in ink, not the accent (canvas "Map with status key"). */
 	.layer input {
-		width: 16px;
-		height: 16px;
-		accent-color: var(--ops-accent);
+		--control-on: var(--ops-ink);
+		width: 18px;
+		height: 18px;
 	}
 
 	.sw {

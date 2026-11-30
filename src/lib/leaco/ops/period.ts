@@ -3,11 +3,12 @@
  * every number, card, map symbol and popup on the dashboard (brief §3).
  */
 export type Period = { s: number; e: number };
-export type PeriodPreset = 'day' | '7' | 'all';
+export type PeriodPreset = 'day' | '7' | '30' | 'all';
 
 export function presetPeriod(preset: PeriodPreset, dayCount: number): Period {
 	const last = dayCount - 1;
-	return { s: preset === 'day' ? last : preset === '7' ? Math.max(0, last - 6) : 0, e: last };
+	const back = preset === 'day' ? 0 : preset === '7' ? 6 : preset === '30' ? 29 : last;
+	return { s: Math.max(0, last - back), e: last };
 }
 
 /** Which preset the period matches, if any (for highlighting the preset buttons). */

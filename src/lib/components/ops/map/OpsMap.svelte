@@ -855,7 +855,8 @@
 
 	.goto select {
 		border: 0;
-		background: transparent;
+		background-color: transparent;
+		padding-left: 0;
 		font-weight: 600;
 		color: var(--ops-ink);
 		min-height: 36px;

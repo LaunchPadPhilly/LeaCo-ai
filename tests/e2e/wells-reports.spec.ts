@@ -14,6 +14,7 @@ test('a well page opens from Needs a contractor and shows status, history and ID
 	const errors = watchErrors(page);
 	await page.goto('/');
 	await page.waitForLoadState('networkidle');
+	// The well's name opens its page (on phones too, where "Details" folds away).
 	const first = page.locator('section[aria-labelledby="needs-title"] li a.name').first();
 	const name = (await first.textContent())?.trim() ?? '';
 	await first.click();
