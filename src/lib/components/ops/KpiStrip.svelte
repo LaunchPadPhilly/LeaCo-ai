@@ -27,7 +27,9 @@
 				? `Today so far: ${fmt(today.injected)} bbl (running total at ${utcTime(today.asOf)}; the day closes at midnight UTC)`
 				: undefined;
 		const todayTaking =
-			today && today.injectorsTaking ? `Today so far: ${today.injectorsTaking[0]} / ${today.injectorsTaking[1]} at ${utcTime(today.asOf)}` : undefined;
+			today && today.injectorsTaking
+				? `Today so far: ${today.injectorsTaking[0]} of ${today.injectorsTaking[1]} reporting injectors have taken water (at ${utcTime(today.asOf)})`
+				: undefined;
 		const todayOil = today ? 'Today’s oil appears once Amplified closes the day (midnight UTC).' : undefined;
 		return [
 			{

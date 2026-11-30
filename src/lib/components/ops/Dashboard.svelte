@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { LIVE_STALE_MS, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
+	import { LIVE_STALE_MS, todayToShow, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
 	import { opsFromAmplified, referenceNotInAmplified } from '$lib/leaco/ops/fromAmplified';
 	import LivePanel from './LivePanel.svelte';
 	import type { FeatureInfo } from '$lib/leaco/ops/feature';
@@ -192,7 +192,7 @@
 		{/if}
 		<section aria-labelledby="kpi-title" class="block">
 			<h2 id="kpi-title" class="ops-eyebrow">{amplifiedMode ? 'From Amplified' : 'From the daily reports'} · {pText}</h2>
-			<KpiStrip {h} {endLabel} priorLabel={h.single ? priorLabel : null} amplified={amplifiedMode} today={amplifiedMode ? (liveSnap?.today ?? null) : null} />
+			<KpiStrip {h} {endLabel} priorLabel={h.single ? priorLabel : null} amplified={amplifiedMode} today={amplifiedMode ? todayToShow(liveSnap?.today, now, period.e === dates.length - 1) : null} />
 			{#if check === 'mismatch'}
 				<p class="check bad" role="alert">The {endLabel} report’s rows don’t add up to its total. Its numbers need checking with LeaCo.</p>
 			{:else if check === 'rounding'}

@@ -13,6 +13,7 @@ import {
 	type LiveTicket,
 	type LiveWell,
 	type LiveWellDay,
+	dayPoints,
 	todaySoFar
 } from '../../leaco/ops/live.ts';
 import reference from '../../leaco/reference/wells.json' with { type: 'json' };
@@ -204,12 +205,10 @@ async function runSync(): Promise<LiveState> {
 
 		// Today so far: the partial day the complete-day series above leave out.
 		const syncedAt = new Date(now).toISOString();
-		const dayPoints = (values: { timestamp?: string | null; value?: unknown; quality?: string }[] | undefined) =>
-			(values ?? []).map((p) => ({ day: String(p.timestamp ?? '').slice(0, 10), value: p.quality === 'Bad' ? null : num(p.value) }));
 		const today = todaySoFar(
 			todayUtc,
 			syncedAt,
-			leaseResults.map((r) => ({ area: leaseArea(r.metadata.customer_asset_id ?? ''), points: dayPoints(r.data.daily_water_injected?.values) })),
+			leaseResults.map((r) => dayPoints(r.data.daily_water_injected?.values)),
 			[...kinds].filter(([, injector]) => injector).map(([id]) => dayPoints(dailyById.get(id)?.data[INJECTOR_DAILY_TAG]?.values))
 		);
 
