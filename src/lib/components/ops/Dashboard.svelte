@@ -191,7 +191,7 @@
 		</header>
 
 		<div class="lead">
-			<RecentIssues items={needs} live={liveSnap} />
+			<RecentIssues items={needs} live={liveSnap} asOf={dates[period.e] ?? null} {ops} />
 			<LivePanel
 				{live}
 				{now}

@@ -91,7 +91,8 @@ Circles are producing wells, triangles are injectors. The status key (`StatusKey
   stops, Working yesterday · Working last 7 days, and "See all … issues by location" to Issues)
   beside "Right now · live from Amplified"; headline numbers with 14-day bars, each card with a
   three-line note area so the bars line up along the bottom of a row; clicking a day's bar
-  shows that day across the page (the period picker switches to that date); property cards; map.
+  shows that day across the page (the period picker switches to that date, and "Recent issues"
+  shows what had stopped by then, from Amplified's daily values); property cards; map.
 - **Issues:** a Locations list (property, then each Amplified lease under it, with counts; a
   select on narrow screens), a kind filter (wells · injectors · tickets), and one card per
   property with its issues under lease headings.
