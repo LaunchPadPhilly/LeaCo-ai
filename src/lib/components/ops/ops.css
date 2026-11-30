@@ -65,7 +65,8 @@
 	color: inherit;
 }
 
-.ops ul {
+.ops ul,
+.ops ol {
 	list-style: none;
 }
 

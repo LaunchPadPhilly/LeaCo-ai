@@ -126,6 +126,7 @@ contract).
   `src/routes/admin/+page.server.ts` and by two Postgres triggers created in the
   `add_group_permissions` migration). See `docs/decisions/0002-group-based-access-control.md`.
 - **Issues** (`/issues`, `/issues/rules`; direction A phase 2): `LeacoIssue` rows are opened, refreshed and resolved from the data by `refreshIssues` (`src/lib/server/leaco/issues.ts`), on the 15-min schedule from `init` and on Overview/Issues loads (throttled to once a minute). Pure logic is in `src/lib/leaco/issues/`; an issue is only resolved when its source was read in that run. Everyone signed in can see issues; only admins (ADMIN role) change status or rules, and every change is an `AuditEvent` (resource `LeacoIssue` / `LeacoIssueRule`). The Overview hides archived and contractor-sent issues.
+- **Well page** (`/wells/[key]`) and **Daily reports** (`/reports`), direction A phase 3. Well status history is `LeacoStatusEvent`: one row per *change* in a well's Amplified status, written by `recordStatuses` (`src/lib/server/leaco/statusHistory.ts`) from `refreshIssues` with fresh snapshots only; history starts when recording began. The reports calendar is `src/lib/leaco/reportsCalendar.ts` (local kit file in report mode, Dropbox documents otherwise).
 - Admin is one `/admin` route with `?screen=agents|clients|activity|users|groups`; only
   `/admin/users/[id]` is a separate route. `/admin` itself admits any user holding at least
   one `SitePermission`; each screen and action checks its own.

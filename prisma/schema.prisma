@@ -444,3 +444,17 @@ model LeacoIssueRule {
   option    String?
   updatedAt DateTime @updatedAt
 }
+
+/// A well's Amplified run status, recorded only when it changes (direction A phase 3). The
+/// well page's day-by-day strip is built from these; history starts when this shipped,
+/// because Amplified keeps only the current status. Written by refreshIssues each sync.
+model LeacoStatusEvent {
+  id         String   @id @default(cuid())
+  /// Dashboard asset key (e.g. EEU-21) or AMP-<customer_asset_id>.
+  assetKey   String
+  /// "Running", "Shutdown", "Idle", or "None" when Amplified gave no status.
+  status     String   @db.VarChar(16)
+  observedAt DateTime @default(now())
+
+  @@index([assetKey, observedAt])
+}

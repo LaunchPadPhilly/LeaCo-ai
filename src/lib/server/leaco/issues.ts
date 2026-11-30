@@ -5,6 +5,7 @@ import { mergeRules, RULE_DEFS, RULE_KEYS, type Rules } from '$lib/leaco/issues/
 import type { DashboardLoad } from '$lib/leaco/ops/live';
 import { prisma } from '$lib/server/prisma';
 import { loadDashboard } from './dashboardLoad';
+import { recordStatuses } from './statusHistory';
 
 /**
  * Issues (direction A phase 2): the dashboard's problems, kept so people can act on them.
@@ -66,6 +67,7 @@ async function reconcile(dashboard: DashboardLoad): Promise<void> {
 	// A saved snapshot that failed to refresh is old: don't resolve or open live issues from it.
 	const freshLive = dashboard.live.status === 'ok' ? live : null;
 	if (!dashboard.ops && !freshLive) return;
+	if (freshLive) await recordStatuses(freshLive);
 	const rules = await loadRules();
 	const now = Date.now();
 	const run = findConditions(dashboard.ops, freshLive, rules, now);
@@ -128,6 +130,33 @@ export async function listIssues(): Promise<{ issues: IssueRow[]; rules: Rules }
 	}));
 	// Resolved issues that never showed (cleared while waiting) don't belong in the list.
 	return { issues: issues.filter((i) => i.visible || i.status !== 'OPEN'), rules };
+}
+
+/** One asset's issues, newest first, for the well page. */
+export async function issuesForAsset(assetKey: string, limit = 20): Promise<IssueRow[]> {
+	const rules = await loadRules();
+	const now = Date.now();
+	const rows = await prisma.leacoIssue.findMany({ where: { assetKey }, orderBy: { firstSeenAt: 'desc' }, take: limit });
+	return rows
+		.map((r) => ({
+			id: r.id,
+			assetKey: r.assetKey,
+			kind: r.kind,
+			status: r.status,
+			assetName: r.assetName,
+			property: r.property,
+			detail: r.detail,
+			source: r.source,
+			firstSeenAt: r.firstSeenAt.toISOString(),
+			lastSeenAt: r.lastSeenAt.toISOString(),
+			resolvedAt: r.resolvedAt?.toISOString() ?? null,
+			archiveReason: r.archiveReason,
+			returnOn: r.returnOn ? r.returnOn.toISOString().slice(0, 10) : null,
+			note: r.note,
+			updatedAt: r.updatedAt.toISOString(),
+			visible: isVisible(r, rules, now)
+		}))
+		.filter((i) => i.visible || i.status !== 'OPEN');
 }
 
 // ---------- changes made by people (admins only; the routes check)

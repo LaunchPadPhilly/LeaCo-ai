@@ -48,7 +48,7 @@
 						{#if item.kind === 'offline'}?{:else if item.kind === 'ticket'}!{:else}✕{/if}
 					</span>
 					<span class="who">
-						<b>{item.name}</b>
+						<a class="name" href="/wells/{encodeURIComponent(item.key)}">{item.name}</a>
 						{#if item.property}<span class="small">{item.property}</span>{/if}
 					</span>
 					<span class="what">
@@ -157,6 +157,17 @@
 		gap: 1px;
 		min-width: 0;
 		font-size: 14.5px;
+	}
+
+	.name {
+		font-weight: 600;
+		color: var(--ops-ink);
+		text-decoration: none;
+	}
+
+	.name:hover {
+		color: var(--ops-accent);
+		text-decoration: underline;
 	}
 
 	.small {
