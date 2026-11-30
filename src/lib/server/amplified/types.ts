@@ -7,7 +7,7 @@ import { z } from 'zod';
  * so new tags or fields must not break parsing.
  */
 
-export const assetTypes = ['well', 'tank', 'lease'] as const;
+export const assetTypes = ['well', 'tank', 'lease', 'meter'] as const;
 export type AssetType = (typeof assetTypes)[number];
 
 /** Documented upstream limits. */
@@ -19,7 +19,8 @@ export const assetsResponseSchema = z
 	.object({
 		wells: z.array(z.string()).default([]),
 		tanks: z.array(z.string()).default([]),
-		leases: z.array(z.string()).default([])
+		leases: z.array(z.string()).default([]),
+		meters: z.array(z.string()).default([])
 	})
 	.passthrough();
 export type AssetsResponse = z.infer<typeof assetsResponseSchema>;
@@ -36,6 +37,7 @@ export const tagsResponseSchema = z
 		well_tags: z.array(z.string()).default([]),
 		tank_tags: z.array(z.string()).default([]),
 		lease_tags: z.array(z.string()).default([]),
+		meter_tags: z.array(z.string()).default([]),
 		tag_limits: z.record(z.string(), z.record(z.string(), tagLimitSchema)).default({})
 	})
 	.passthrough();
@@ -63,7 +65,10 @@ const assetResultSchema = z
 				customer_asset_id: z.string().nullable().optional(),
 				amplified_id: z.number().nullable().optional(),
 				asset_name: z.string().nullable().optional(),
-				lease_name: z.string().nullable().optional()
+				lease_name: z.string().nullable().optional(),
+				/** Decimal degrees, as on the Amplified dashboard map. null when none entered, and for leases. */
+				latitude: z.number().nullable().optional(),
+				longitude: z.number().nullable().optional()
 			})
 			.passthrough(),
 		data: z.record(z.string(), tagDataSchema).default({}),
