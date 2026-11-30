@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { DailyReport } from '../../src/lib/leaco/dailyReport';
-import { opsFromAmplified } from '../../src/lib/leaco/ops/fromAmplified';
-import type { LiveSnapshot } from '../../src/lib/leaco/ops/live';
 import { assetMentions, parseReportText, reportDateFromName } from '../../src/lib/leaco/reportText';
 
 // Made-up figures, laid out the way the document source stores a report PDF: pdf.js text with
@@ -81,41 +79,5 @@ describe('report dates from file names', () => {
 describe('asset mentions', () => {
 	it('carries a lease prefix to following bare numbers', () => {
 		expect(assetMentions('MLMU #141 and #142, then East Eumont #18')).toEqual(['MLMU-141', 'MLMU-142', 'EEU-18']);
-	});
-});
-
-describe('Amplified mode with Dropbox reports', () => {
-	const days = (n: number) => Array.from({ length: n }, (_, i) => ({ day: new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10), oil: 10, water: 50 }));
-	const snapshot: LiveSnapshot = {
-		syncedAt: '2026-11-24T16:00:00Z',
-		wells: {},
-		leases: [{ customerAssetId: 'Myers_Langlie_Mattix_Unit', name: 'Myers Langlie Mattix Unit', area: 'mlmu', days: days(23) }],
-		notLinked: {},
-		warnings: []
-	};
-	const report = (parseReportText([PAGE_1, PAGE_2], '2026-11-18') as { ok: true; report: DailyReport }).report;
-	const ops = opsFromAmplified(snapshot, [report, { ...report, date: '2026-10-01' }]);
-	const i = ops.dates.indexOf('2026-11-18');
-
-	it('fills water injected and the header counts on the report day only', () => {
-		expect(ops.totals[i]).toMatchObject({ water: 12480, injectorsTaking: [18, 26], wellsRunning: [41, 57], oil: 10 });
-		expect(ops.totals[i - 1]).toMatchObject({ water: null, injectorsTaking: null, wellsRunning: null });
-	});
-	it('splits water injected by area from the lease rows', () => {
-		expect(ops.areas.mlmu[i].water).toBe(12100);
-		expect(ops.areas.eeu[i].water).toBe(0);
-		expect(ops.areas.rw[i].water).toBe(380);
-		expect(ops.areas.mlmu[i - 1].water).toBeNull();
-	});
-	it('ignores reports outside the shown days and records the reconciliation', () => {
-		expect(ops.dates).not.toContain('2026-10-01');
-		expect(Object.keys(ops.reconciliation)).toEqual(['2026-11-18']);
-		expect(ops.reconciliation['2026-11-18']).toBe('exact');
-		expect(ops.source).toMatch(/Daily Reports from Dropbox/);
-	});
-	it('is unchanged without reports', () => {
-		const plain = opsFromAmplified(snapshot);
-		expect(plain.totals.every((t) => t.water === null && t.wellsRunning === null)).toBe(true);
-		expect(plain.reconciliation).toEqual({});
 	});
 });
