@@ -24,10 +24,10 @@ local e2e screenshots before its PR opens.
 | 1 | Design tokens; header renamed to Overview with a phone menu; Overview with "Needs a contractor" beside live Amplified; in-place status key; sign-in; Settings → Map background; states restyled | Built 2026-11-25 |
 | 2 | Issues page: open / contractor sent / archived / resolved, archive with reason and return date, issue rules; database tables and audit events | Built 2026-11-25 |
 | 3 | Well page (`/wells/[key]`) with saved status history; Daily reports page (`/reports`) | Built 2026-11-30 |
-| 4 | Full map page with the reference map's filter panel | Not started |
+| 4 | Full map page (`/map`) with the reference map's filter panel; layers without data shown as not loaded | Built 2026-11-30 |
 | 5 | Admin screens: users with switches, agents, connected apps, activity log | Not started |
 
 ## Not built
 
 - Revenue page (A1). The Overview has no revenue tile.
-- The map's Go to, rotation and north arrow are unchanged from today's map until phase 4.
+- Reference-map layers whose data isn't loaded yet (Winkler planned features, XRI supply area, Oncor, ONEOK, public records) appear greyed out as "Not loaded yet" (A4). Loading them is a separate task.
