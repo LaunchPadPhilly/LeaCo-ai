@@ -1,15 +1,31 @@
 <script lang="ts">
-	import { clampPeriod, presetOf, presetPeriod, shortDay, type Period, type PeriodPreset } from '$lib/leaco/ops/period';
+	import { clampPeriod, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
 
-	let { dates, period = $bindable() }: { dates: string[]; period: Period } = $props();
+	/**
+	 * Direction A's period control: one segmented group (Latest day · Last 7 days · 30 days ·
+	 * Dates…). "Dates…" opens a from/to pair; it also shows whenever the period isn't a preset.
+	 */
+	let { dates, period = $bindable(), compact = false }: { dates: string[]; period: Period; compact?: boolean } = $props();
 
-	const presets: { id: PeriodPreset; label: string }[] = [
+	const presets = [
 		{ id: 'day', label: 'Latest day' },
 		{ id: '7', label: 'Last 7 days' },
-		{ id: 'all', label: 'All reports' }
-	];
-	const active = $derived(presetOf(period, dates.length));
+		{ id: '30', label: '30 days' }
+	] as const;
 
+	const matches = (id: (typeof presets)[number]['id']) => {
+		const q = presetPeriod(id, dates.length);
+		return q.s === period.s && q.e === period.e;
+	};
+	// With fewer than 8 days, "Last 7 days" and "30 days" are the same span: light the shorter one.
+	const active = $derived(presets.find((p) => matches(p.id))?.id ?? null);
+	let custom = $state(false);
+	const showRange = $derived(custom || active === null);
+
+	function pick(id: (typeof presets)[number]['id']) {
+		custom = false;
+		period = presetPeriod(id, dates.length);
+	}
 	function setFrom(i: number) {
 		period = clampPeriod({ s: i, e: Math.max(i, period.e) }, dates.length);
 	}
@@ -18,67 +34,83 @@
 	}
 </script>
 
-<fieldset class="period">
-	<legend class="ops-eyebrow">Time period</legend>
-	<div class="seg" role="group" aria-label="Quick periods">
+<div class="period" class:compact>
+	<div class="seg" role="group" aria-label="Period">
 		{#each presets as p (p.id)}
-			<button type="button" aria-pressed={active === p.id} onclick={() => (period = presetPeriod(p.id, dates.length))}>
-				{p.label}
-			</button>
+			<button type="button" aria-pressed={!showRange && active === p.id} onclick={() => pick(p.id)}>{p.label}</button>
 		{/each}
+		<button type="button" aria-pressed={showRange} aria-expanded={showRange} onclick={() => (custom = !showRange)}>Dates…</button>
 	</div>
-	<div class="range">
-		<label>
-			<span>From</span>
-			<select value={period.s} onchange={(e) => setFrom(+e.currentTarget.value)}>
-				{#each dates as d, i (d)}<option value={i}>{shortDay(d)}</option>{/each}
-			</select>
-		</label>
-		<label>
-			<span>to</span>
-			<select value={period.e} onchange={(e) => setTo(+e.currentTarget.value)}>
-				{#each dates as d, i (d)}<option value={i}>{shortDay(d)}</option>{/each}
-			</select>
-		</label>
-	</div>
-</fieldset>
+	{#if showRange}
+		<div class="range">
+			<label>
+				<span>From</span>
+				<select aria-label="From" value={period.s} onchange={(e) => setFrom(+e.currentTarget.value)}>
+					{#each dates as d, i (d)}<option value={i}>{shortDay(d)}</option>{/each}
+				</select>
+			</label>
+			<label>
+				<span>to</span>
+				<select aria-label="To" value={period.e} onchange={(e) => setTo(+e.currentTarget.value)}>
+					{#each dates as d, i (d)}<option value={i}>{shortDay(d)}</option>{/each}
+				</select>
+			</label>
+		</div>
+	{/if}
+</div>
 
 <style>
 	.period {
-		border: 0;
-		padding: 0;
-		margin: 0;
 		display: grid;
 		gap: 8px;
+		justify-items: end;
+	}
+
+	/* Narrow homes (the Map page's sidebar): two by two, never a lone button on a second row. */
+	.compact {
+		justify-items: stretch;
+	}
+
+	.compact .seg {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+	}
+
+	.compact .range {
+		justify-content: flex-start;
 	}
 
 	.seg {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		background: var(--ops-sunken);
+		display: flex;
+		flex-wrap: wrap;
+		background: var(--ops-panel);
 		border: 1px solid var(--ops-line);
-		border-radius: 10px;
+		border-radius: 8px;
 		padding: 3px;
 	}
 
 	.seg button {
-		min-height: 36px;
-		border-radius: 7px;
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--ops-muted);
+		min-height: 40px;
+		padding: 0 14px;
+		border-radius: 6px;
+		color: var(--ops-ink-2);
+		white-space: nowrap;
+	}
+
+	.seg button:hover {
+		background: var(--ops-sunken);
 	}
 
 	.seg button[aria-pressed='true'] {
-		background: var(--ops-panel);
-		color: var(--ops-accent);
-		box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+		background: var(--ops-accent);
+		color: #fff;
+		font-weight: 600;
 	}
 
 	.range {
 		display: flex;
 		gap: 10px;
-		font-size: 13px;
+		font-size: 14px;
 		color: var(--ops-muted);
 	}
 
@@ -89,12 +121,24 @@
 	}
 
 	.range select {
-		min-height: 32px;
+		min-height: 40px;
 		border: 1px solid var(--ops-line);
-		border-radius: 7px;
-		background: var(--ops-panel);
-		padding: 2px 6px;
+		border-radius: 6px;
+		background-color: var(--ops-panel);
+		padding: 0 30px 0 8px;
 		color: var(--ops-ink);
 		font-weight: 600;
+	}
+
+	@media (max-width: 640px) {
+		.period {
+			justify-items: stretch;
+		}
+
+		.seg button {
+			flex: 1 1 auto;
+			min-height: 44px;
+			padding: 0 10px;
+		}
 	}
 </style>

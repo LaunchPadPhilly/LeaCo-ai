@@ -220,12 +220,13 @@
 		padding: 0 8px;
 		border: 1px solid #c9c4b8;
 		border-radius: 6px;
-		background: #fff;
+		background-color: #fff;
 		font-family: var(--ops-mono);
 	}
 
 	.sentence select {
 		width: auto;
+		padding-right: 30px;
 		font-family: inherit;
 	}
 

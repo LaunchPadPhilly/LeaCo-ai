@@ -92,11 +92,10 @@
 						style:width="{nav.indicator.current.width}px"
 					></span>
 					{#each navLinks as link (link.href)}
-						<NavLink href={link.href} label={link.label} register={nav.register} />
+						<NavLink href={link.href} label={link.label} exact={link.href === '/'} badge={link.href === '/issues' ? data.openIssues : null} register={nav.register} />
 					{/each}
 				</div>
-				<span class="muted">{data.user.displayName ?? data.user.email}</span>
-				<form method="POST" action="/api/auth/logout">
+				<form class="site-header__signout" method="POST" action="/api/auth/logout" title="Signed in as {data.user.displayName ?? data.user.email}">
 					<button class="button--secondary" type="submit">Sign out</button>
 				</form>
 			{:else}
@@ -136,6 +135,7 @@
 
 	@media (max-width: 640px) {
 		.site-header__menu {
+			margin-left: auto;
 			display: inline-grid;
 			place-items: center;
 			width: 44px;
@@ -158,6 +158,11 @@
 
 		.site-header__links {
 			flex-direction: column;
+		}
+
+		.site-header__signout {
+			margin-left: 0;
+			padding-bottom: var(--space-2);
 		}
 
 		.site-header__indicator {
