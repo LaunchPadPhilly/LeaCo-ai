@@ -132,3 +132,39 @@ export function needsSummary(items: NeedItem[]): string {
 	].filter(Boolean);
 	return parts.join(' · ');
 }
+
+/**
+ * "Recent issues" (top of the Overview): wells and injectors that were working and have
+ * stopped, newest stop first. Working means a reading above zero in Amplified's daily values
+ * (runtime % for a producer, barrels for an injector). Tickets are left out: the well may
+ * still be running. A row with no daily readings is left out, because nothing shows it
+ * was working.
+ */
+export type RecentWindow = 1 | 7;
+
+export type RecentIssue = NeedItem & {
+	lease: string | null;
+	/** Last UTC day (YYYY-MM-DD) with a reading above zero. */
+	lastWorking: string;
+	/** That day's reading, e.g. 96 (%) or 1240 (bbl). */
+	lastValue: number;
+};
+
+const DAY_MS = 86_400_000;
+
+export function recentIssues(items: NeedItem[], live: LiveSnapshot | null, window: RecentWindow): RecentIssue[] {
+	if (!live) return [];
+	const rows: RecentIssue[] = [];
+	for (const item of items) {
+		if (item.kind === 'ticket') continue;
+		const w = live.wells[item.key];
+		const days = w?.daily ?? [];
+		if (!days.length) continue;
+		const latest = days[days.length - 1].day;
+		const cutoff = new Date(Date.parse(`${latest}T00:00:00Z`) - window * DAY_MS).toISOString().slice(0, 10);
+		const worked = [...days].reverse().find((d) => d.value !== null && d.value > 0);
+		if (!worked || worked.day < cutoff) continue;
+		rows.push({ ...item, lease: w.leaseName, lastWorking: worked.day, lastValue: worked.value as number });
+	}
+	return rows.sort((a, b) => b.lastWorking.localeCompare(a.lastWorking) || ORDER[a.kind] - ORDER[b.kind] || a.name.localeCompare(b.name));
+}

@@ -10,12 +10,12 @@ const watchErrors = (page: import('@playwright/test').Page) => {
 	return errors;
 };
 
-test('a well page opens from Needs a contractor and shows status, history and IDs', async ({ page }, info) => {
+test('a well page opens from the Issues page and shows status, history and IDs', async ({ page }, info) => {
 	const errors = watchErrors(page);
-	await page.goto('/');
+	await page.goto('/issues');
 	await page.waitForLoadState('networkidle');
-	// The well's name opens its page (on phones too, where "Details" folds away).
-	const first = page.locator('section[aria-labelledby="needs-title"] li a.name').first();
+	// The well's name opens its page.
+	const first = page.locator('section.group li a.name').first();
 	const name = (await first.textContent())?.trim() ?? '';
 	await first.click();
 	await expect(page).toHaveURL(/\/wells\//);

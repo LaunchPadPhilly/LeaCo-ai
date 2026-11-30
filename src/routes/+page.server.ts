@@ -8,7 +8,7 @@ import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) return { signedIn: false as const };
 	const dashboard = await loadDashboard();
-	// Issues people archived or sent a contractor to stay off "Needs a contractor". If the issue
+	// Issues people archived or sent a contractor to stay off "Recent issues". If the issue
 	// tables can't be read, the Overview still works and simply hides nothing.
 	const setAside = await refreshIssues(dashboard)
 		.then(setAsideIssues)

@@ -13,7 +13,7 @@
 	const wells = [
 		{ style: WELL_STATUS.run, text: 'Running', note: 'Pumping. Nothing to do.' },
 		{ style: WELL_STATUS.idle, text: 'Idle', note: 'Not pumping right now; often a timer.' },
-		{ style: WELL_STATUS.down, text: 'Shut down', note: 'Stopped. Shows under “Needs a contractor”.' },
+		{ style: WELL_STATUS.down, text: 'Shut down', note: 'Stopped. Shows under Issues.' },
 		{ style: WELL_STATUS.nodata, text: 'No reading', note: 'Amplified has no status. Never guessed.' }
 	];
 	const injectors = [

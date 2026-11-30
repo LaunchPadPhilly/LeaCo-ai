@@ -13,7 +13,8 @@ broken, send a contractor, check a well). Ambition shows as precision and restra
 decoration. The look is calm, light and high-contrast, so it reads on a desk monitor and on a
 phone in sunlight.
 
-- **What needs action comes first.** The top of the Overview is "Needs a contractor".
+- **What needs action comes first.** The top of the Overview is "Recent issues": the wells and
+  injectors that stopped after working in the last day or week.
 - **Honest data is part of the look.** Missing values read "No data", gaps in charts are
   hatched, estimates carry an "Estimate" tag, and every map layer names its source.
 - **Status is never color alone.** It is always a shape and a word as well (see Status).
@@ -86,8 +87,13 @@ Circles are producing wells, triangles are injectors. The status key (`StatusKey
 - **App header:** white bar, 56px. Brand left; menu Overview · Issues · Map · Reports · Admin ·
   Settings (each shown only when the page exists and the person may open it); active item on
   the soft-accent pill. Phones collapse the menu behind a button.
-- **Overview:** date and data freshness with the period picker; "Needs a contractor" beside
-  "Right now · live from Amplified"; headline numbers with 14-day bars; property cards; map.
+- **Overview:** date and data freshness with the period picker; "Recent issues" (the five newest
+  stops, Working yesterday · Working last 7 days, and "See all … issues by location" to Issues)
+  beside "Right now · live from Amplified"; headline numbers with 14-day bars, each card with a
+  three-line note area so the bars line up along the bottom of a row; property cards; map.
+- **Issues:** a Locations list (property, then each Amplified lease under it, with counts; a
+  select on narrow screens), a kind filter (wells · injectors · tickets), and one card per
+  property with its issues under lease headings.
 - **Lists of problems** are rows: symbol · name and property · what's wrong and its source ·
   how long · actions (Directions, Details).
 - **Phones:** single column; wide tables become cards; filters and detail views open as
