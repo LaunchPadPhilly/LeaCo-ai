@@ -299,6 +299,13 @@ with an email set, an SNS topic plus three alarms. AWS emails a subscription con
 and no alert is delivered until someone clicks it. Cost is a minute or two of one task per
 hour, well under a dollar a month.
 
+The schedule's first run is one hour after the apply. Until a run has logged, the
+`<slug>-uat-ingest-missed` alarm has no data, counts that as missed, and goes to ALARM within a
+minute of the apply, so the first email after confirming is a false alert (the other two alarms
+report OK). It clears at the first run. To clear it at once, start one manual run (section E): it
+logs the same `ingest.run` line, and the alarm returns to OK within a few minutes. The same
+happens after a pause and resume.
+
 **Check it is running:**
 
 ```bash
