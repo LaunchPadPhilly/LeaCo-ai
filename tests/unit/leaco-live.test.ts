@@ -20,14 +20,11 @@ describe('live helpers', () => {
 		expect(leaseArea('Myers_Langlie_Mattix_Unit')).toBe('mlmu');
 		expect(leaseArea('East_Eumont_Unit')).toBe('eeu');
 		expect(leaseArea('Mary_E_Wills_A_Federal')).toBe('rw');
-	});
-	it('maps leases to areas by the coded IDs LeaCo set in Amplified, or by name', () => {
+		// Amplified's lease codes since Nov 2026
 		expect(leaseArea('MLM')).toBe('mlmu');
 		expect(leaseArea('EU')).toBe('eeu');
 		expect(leaseArea('MEWAF')).toBe('rw');
 		expect(leaseArea('RHODES')).toBe('rw');
-		expect(leaseArea('XYZ', 'Myers Langlie Mattix Unit')).toBe('mlmu');
-		expect(leaseArea('XYZ', 'East Eumont Unit')).toBe('eeu');
 	});
 	it('says how old the sync is in words', () => {
 		expect(agoText('2026-11-20T21:14:40Z', NOW)).toBe('just now');

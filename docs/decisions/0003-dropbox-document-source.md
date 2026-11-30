@@ -17,9 +17,11 @@ Before this change the repository had no document code at all, despite CLAUDE.md
 describing `documents:ingest` and document tools. ADR 0001's Drive connector was designed
 but never built here.
 
-The Daily Reports are the source of the data the Amplified API does not return (injection
-volumes, pumper notes, the problem list). The other four folders are contracts and
-correspondence with counterparties.
+When this was written, the Daily Reports were the only source of injection volumes, pumper
+notes and the problem list. Amplified's Nov 30, 2026 API release added all three (the
+`amplified_water_injection`, `amplified_notes` and `amplified_problem_wells` MCP tools); the
+reports remain the record of what was sent to LeaCo each day. The other four folders are
+contracts and correspondence with counterparties.
 
 ## Decision
 

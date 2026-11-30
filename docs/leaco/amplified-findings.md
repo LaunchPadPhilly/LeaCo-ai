@@ -103,13 +103,15 @@ As of the 2026-11-30 sync every `customer_asset_id` has changed to a coded form:
   `customer_asset_id`. Every one of the 102 reviewed links (90 confirmed, 12 probable) resolves again,
   and each well's new `-PRD`/`-INJ` suffix agrees with its kind in the reference. The worksheet's
   `current_customer_asset_id` column is now history only.
-- **Lease areas and MCP fields** (`leaseArea`, `fieldOf`) read both the old and the coded IDs.
+- **Lease areas** (`leaseArea`) read both the old IDs and the lease codes; **MCP fields** come
+  from the lease *name* (`src/lib/server/amplified/catalog.ts`), not the ID prefix.
 - **Their IDs answer some of the decisions above** (not yet applied to the reference):
   asset 6851 is now `WHRB-020-PRD`, so it is #20; the 12 "probable" wells are all `-INJ`;
   MLMU 204 now appears as `MLM-204-INJ` (asset 5964); WHRB #30 is `WHRB-030-PRD`; Coop Fed Com 4 #2
   is `RYCF4-002-PRD`. The MLMU battery kept its old ID.
 - **New `meters` list** from `/customer_api/assets`: `EU-001-FM` and nine `MLM-…-CHP` meters on
-  injectors. Not read by the dashboard yet; possibly relevant to question 1 below.
+  injectors. The MCP tools list them (as `flow_meter` / `pressure_sensor`); the dashboard doesn't
+  read them yet. Possibly relevant to question 1 below.
 
 ## Other open questions
 
