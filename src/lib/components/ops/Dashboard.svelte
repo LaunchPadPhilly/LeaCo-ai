@@ -1,22 +1,20 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { LIVE_STALE_MS, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
+	import { agoText, LIVE_STALE_MS, todayToShow, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
 	import { opsFromAmplified, referenceNotInAmplified } from '$lib/leaco/ops/fromAmplified';
 	import LivePanel from './LivePanel.svelte';
+	import ChartCard from './ChartCard.svelte';
 	import type { FeatureInfo } from '$lib/leaco/ops/feature';
 	import { fmt } from '$lib/leaco/ops/format';
-	import { clampPeriod, longDay, periodLabel, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
+	import { clampPeriod, periodLabel, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
 	import { AREA_KEYS, PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
-	import { areaSummary, attention, headline } from '$lib/leaco/ops/summary';
+	import { areaSummary, attention } from '$lib/leaco/ops/summary';
 	import type { AreaKey, OpsData, PropertyKey } from '$lib/leaco/ops/types';
 	import { needsContractor, withoutSetAside, type SetAside } from '$lib/leaco/ops/needs';
 	import AttentionList from './AttentionList.svelte';
 	import NeedsList from './NeedsList.svelte';
 	import StatusKey from './StatusKey.svelte';
-	import KpiStrip from './KpiStrip.svelte';
 	import PeriodPicker from './PeriodPicker.svelte';
-	import PropertyCard from './PropertyCard.svelte';
-	import TrendChart from './TrendChart.svelte';
 	import AssetDetail from './map/AssetDetail.svelte';
 	import FeatureDetail from './map/FeatureDetail.svelte';
 	import OpsMap from './map/OpsMap.svelte';
@@ -95,7 +93,6 @@
 	const pText = $derived(periodLabel(dates, period));
 	const endLabel = $derived(shortDay(dates[period.e]));
 	const priorLabel = $derived(period.e > 0 ? shortDay(dates[period.e - 1]) : null);
-	const h = $derived(headline(ops, period));
 	const summaries = $derived(Object.fromEntries(AREA_KEYS.map((k) => [k, areaSummary(ops, k, period)])) as Record<AreaKey, ReturnType<typeof areaSummary>>);
 	const focusArea = $derived(selectedProperty && PROPERTIES[selectedProperty].kind === 'operating' ? (selectedProperty as AreaKey) : null);
 	const items = $derived(selectedProperty && !focusArea ? [] : attention(ops, period, focusArea, (i) => shortDay(dates[i])));
@@ -108,8 +105,50 @@
 
 	const wells = $derived(ops.totals.map((t) => t.wellsRunning?.[0] ?? null));
 	const injectors = $derived(ops.totals.map((t) => t.injectorsTaking?.[0] ?? null));
-	const wellTotal = $derived(Math.max(...ops.totals.map((t) => t.wellsRunning?.[1] ?? 0)));
-	const injTotal = $derived(Math.max(...ops.totals.map((t) => t.injectorsTaking?.[1] ?? 0)));
+
+	/** Direction A's heading is today's date in LeaCo's time zone (the same on server and browser). */
+	/**
+	 * Today's UTC day so far (water injected is a running total until midnight UTC), only while it
+	 * is still that UTC day and the selection ends on the latest day; see todayToShow.
+	 */
+	const todaySoFar = $derived(amplifiedMode ? todayToShow(liveSnap?.today, now, period.e === dates.length - 1) : null);
+	const todayWater = $derived(
+		todaySoFar && todaySoFar.injected !== null
+			? `Today so far: ${fmt(todaySoFar.injected)} bbl at ${todaySoFar.asOf.slice(11, 16)} UTC` +
+					(todaySoFar.injectorsTaking ? `, ${todaySoFar.injectorsTaking[0]} of ${todaySoFar.injectorsTaking[1]} reporting injectors taking water` : '') +
+					' (running total; the UTC day closes at midnight)'
+			: null
+	);
+	const todayOil = $derived(todaySoFar ? 'Today’s oil appears once Amplified closes the UTC day.' : null);
+	const today = $derived(new Date(now).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/Denver' }));
+	const latestDay = $derived(shortDay(dates[dates.length - 1]));
+
+	/** Injector status on the latest day, all properties together, for "Right now". */
+	const injectorsNow = $derived.by(() => {
+		const latest = presetPeriod('day', dates.length);
+		const c = { take: 0, stuck: 0, idle: 0, nodata: 0, total: 0 };
+		for (const k of AREA_KEYS) {
+			const i = areaSummary(ops, k, latest).injectors;
+			c.take += i.take;
+			c.stuck += i.stuck;
+			c.idle += i.idle;
+			c.nodata += i.nodata;
+			c.total += i.total;
+		}
+		return c.total ? c : null;
+	});
+
+	/** "Last 7 days · Nov 23 to Nov 29": the period section's heading. */
+	const periodHeading = $derived.by(() => {
+		const is = (id: '7' | '30') => {
+			const q = presetPeriod(id, dates.length);
+			return q.s === period.s && q.e === period.e;
+		};
+		const name = period.s === period.e && period.e === dates.length - 1 ? 'Latest day' : is('7') ? 'Last 7 days' : is('30') ? 'Last 30 days' : 'Selected days';
+		return period.s === period.e ? `${name} · ${shortDay(dates[period.e])}` : `${name} · ${shortDay(dates[period.s])} to ${shortDay(dates[period.e])}`;
+	});
+
+	const issuesOn = (name: string) => needs.filter((n) => n.property === name).length;
 
 	/** The map is below the fold: bring it into view when something on top points at it. */
 	function showMap() {
@@ -128,112 +167,76 @@
 			showMap();
 		}
 	}
-	const pickDay = (i: number) => (period = { s: i, e: i });
 </script>
 
 <div class="ops dash">
-	<header class="top">
-		<div class="brand">
-			<p class="ops-eyebrow">LeaCo Operations</p>
-			<h1>Overview</h1>
-			<p class="asof">
-				{amplifiedMode ? 'Latest Amplified production day' : 'Latest report'} <b>{longDay(dates[dates.length - 1])}</b> · showing <b>{pText}</b> ({period.e - period.s + 1} day{period.e > period.s ? 's' : ''})
-			</p>
-		</div>
-		<div class="tools">
-			<StatusKey />
-			<div class="picker"><PeriodPicker {dates} bind:period /></div>
-		</div>
-	</header>
-
 	<main class="body">
-		<div class="lead">
-			<NeedsList items={needs} periodText={pText} {setAside} onpick={(key) => pickAsset(key, true)} />
-			<div class="now">
-				<LivePanel {live} {refreshing} {now} nameOf={(key) => ops.assets.find((a) => a.key === key)?.name ?? key} onrefresh={() => refreshLive()} onpick={(key) => pickAsset(key, true)} />
+		<header class="head">
+			<div>
+				<h1>{today}</h1>
+				<p class="asof">
+					{#if liveSnap}Amplified synced <b>{agoText(liveSnap.syncedAt, now)}</b> ·{/if}
+					{amplifiedMode ? 'Latest production day' : 'Latest daily report'} <b>{latestDay}</b>
+					{#if live.status !== 'none'}
+						· <button type="button" class="linkish" onclick={() => refreshLive()} disabled={refreshing} aria-busy={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+					{/if}
+				</p>
 			</div>
+			<div class="tools">
+				<StatusKey />
+				<PeriodPicker {dates} bind:period />
+			</div>
+		</header>
+
+		<div class="lead">
+			<NeedsList items={needs} periodText={pText} {setAside} />
+			<LivePanel
+				{live}
+				{now}
+				nameOf={(key) => ops.assets.find((a) => a.key === key)?.name ?? key}
+				injectors={injectorsNow}
+				injectorSource={amplifiedMode ? `from Amplified, ${latestDay}` : `from the ${latestDay} report`}
+			/>
 		</div>
 
-		{#if amplifiedMode}
-			<section class="source" aria-labelledby="source-title">
-				<h2 id="source-title" class="ops-eyebrow">Where this data comes from</h2>
-				<p>
-					Everything on this page comes from the <b>Amplified API</b>, refreshed every 15 minutes. Well locations, API
-					numbers and operators come from <b>NM OCD state records</b> where a well is linked to one.
-				</p>
-				<p>
-					<b>Water injected</b> is the sum of each lease’s injectors. <b>Wells running</b> counts producers whose measured
-					runtime that day was above zero; <b>injectors taking water</b> counts injectors that put water away that day. Both
-					are out of the wells with a reading that day. Days are UTC.
-				</p>
-				<p>
-					<b>Not shown here yet</b>: each well’s day-by-day history on the map (wells show Amplified’s current status) and
-					pumper notes.
-				</p>
-				{#if notOnMap.length}
-					<details>
-						<summary>{notOnMap.length} Amplified well{notOnMap.length > 1 ? 's have' : ' has'} no location and {notOnMap.length > 1 ? 'aren’t' : 'isn’t'} on the map</summary>
-						<ul>
-							{#each notOnMap as a (a.key)}
-								<li><button type="button" class="linkish" onclick={() => pickAsset(a.key)}>{a.name}</button> <span class="ops-muted">({a.customerId})</span></li>
-							{/each}
-						</ul>
-					</details>
+		<section aria-labelledby="period-title" class="block">
+			<h2 id="period-title" class="eyebrow">{periodHeading}</h2>
+			<div class="charts">
+				<ChartCard title="Water injected" unit="bbl/day" values={ops.totals.map((t) => t.water)} {dates} {period} color="#1F5FBF" note={amplifiedMode ? 'Amplified injectors' : 'Daily reports'} today={todayWater} />
+				<ChartCard title="Oil produced" unit="bbl/day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="#7A5A1E" decimals={1} note={amplifiedMode ? 'Amplified lease ledger' : 'Daily reports'} today={todayOil} />
+				{#if amplifiedMode}
+					<ChartCard title="Produced water" unit="bbl/day" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="#4A6A86" note="Amplified lease ledger" />
+				{:else}
+					<ChartCard title="Injectors taking water" unit="injectors" values={injectors} {dates} {period} color="#1F5FBF" mode="last" total={ops.totals[period.e]?.injectorsTaking?.[1] ?? null} note="Report header" />
 				{/if}
-				{#if notInAmplified.length}
-					<details>
-						<summary>{notInAmplified.length} state-record well{notInAmplified.length > 1 ? 's aren’t' : ' isn’t'} matched in Amplified</summary>
-						<ul>
-							{#each notInAmplified as w (w.key)}<li>{w.name}: <span class="ops-muted">{w.reason}</span></li>{/each}
-						</ul>
-					</details>
-				{/if}
-			</section>
-		{/if}
-		<section aria-labelledby="kpi-title" class="block">
-			<h2 id="kpi-title" class="ops-eyebrow">{amplifiedMode ? 'From Amplified' : 'From the daily reports'} · {pText}</h2>
-			<KpiStrip {h} {endLabel} priorLabel={h.single ? priorLabel : null} amplified={amplifiedMode} />
+				<ChartCard title="Wells running" unit="wells" values={wells} {dates} {period} color="#23733A" mode="last" total={ops.totals[period.e]?.wellsRunning?.[1] ?? null} note={amplifiedMode ? 'Amplified runtime' : 'Report header'} />
+			</div>
 			{#if check === 'mismatch'}
 				<p class="check bad" role="alert">The {endLabel} report’s rows don’t add up to its total. Its numbers need checking with LeaCo.</p>
 			{:else if check === 'rounding'}
 				<p class="check">The {endLabel} report’s rows add up to within a few barrels of its total. That’s normal rounding.</p>
 			{/if}
-		</section>
-
-		<section aria-labelledby="trends-title" class="block">
-			<div class="block-head">
-				<h2 id="trends-title" class="ops-eyebrow">Day by day · {amplifiedMode ? `last ${dates.length} days (Amplified lease ledger, UTC days)` : `all ${dates.length} reports`}</h2>
-				<p class="hint">Shaded = selected period. Click a day to show just that day.</p>
-			</div>
-			{#if amplifiedMode}
-				<div class="trends">
-					<TrendChart title="Oil produced" subtitle="barrels per day, all leases" values={ops.totals.map((t) => t.oil)} {dates} {period} color="var(--ops-oil)" format={(v) => fmt(v, 1)} onpick={pickDay} />
-					<TrendChart title="Produced water" subtitle="barrels per day, LeaCo’s own produced water" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="#4A6A86" format={(v) => fmt(v)} onpick={pickDay} />
-					<TrendChart title="Water injected" subtitle="barrels per day, sum of the injectors" values={ops.totals.map((t) => t.water)} {dates} {period} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
-					<TrendChart title="Wells running" subtitle="of up to {wellTotal} producers with a runtime reading" values={wells} {dates} {period} kind="line" yMax={wellTotal} color="#23733A" format={(v) => fmt(v)} onpick={pickDay} />
-					<TrendChart title="Injectors taking water" subtitle="of up to {injTotal} injectors with a reading" values={injectors} {dates} {period} kind="line" yMax={injTotal} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
-				</div>
-			{:else}
-			<div class="trends">
-				<TrendChart title="Water injected" subtitle="barrels per day" values={ops.totals.map((t) => t.water)} {dates} {period} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
-				<TrendChart title="Oil produced" subtitle="barrels per day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="var(--ops-oil)" format={(v) => fmt(v, 1)} onpick={pickDay} />
-				<TrendChart title="Wells running" subtitle="of {wellTotal} producing wells (report header)" values={wells} {dates} {period} kind="line" yMax={wellTotal} color="#23733A" format={(v) => fmt(v)} onpick={pickDay} />
-				<TrendChart title="Injectors taking water" subtitle="of {injTotal} injectors (report header)" values={injectors} {dates} {period} kind="line" yMax={injTotal} color="var(--ops-water)" format={(v) => fmt(v)} onpick={pickDay} />
-			</div>
-			{/if}
-			<details class="table-view">
-				<summary>Show these numbers as a table</summary>
+			<details class="more">
+				<summary>Show every day as a table</summary>
 				<div class="table-scroll">
 					<table>
 						<caption class="ops-sr">Daily totals</caption>
 						<thead>
-							<tr><th scope="col">Day</th><th scope="col">{amplifiedMode ? 'Produced water (bbl)' : 'Water injected (bbl)'}</th><th scope="col">Oil (bbl)</th><th scope="col">Wells running</th><th scope="col">Injectors taking water</th></tr>
+							<tr>
+								<th scope="col">Day</th>
+								<th scope="col">Water injected (bbl)</th>
+								{#if amplifiedMode}<th scope="col">Produced water (bbl)</th>{/if}
+								<th scope="col">Oil (bbl)</th>
+								<th scope="col">Wells running</th>
+								<th scope="col">Injectors taking water</th>
+							</tr>
 						</thead>
 						<tbody>
 							{#each ops.totals.map((t, i) => ({ t, i })).reverse() as { t, i } (i)}
 								<tr class:sel={i >= period.s && i <= period.e}>
 									<th scope="row">{shortDay(dates[i])}</th>
-									<td>{fmt(amplifiedMode ? (t.producedWater ?? null) : t.water)}</td>
+									<td>{fmt(t.water)}</td>
+									{#if amplifiedMode}<td>{fmt(t.producedWater ?? null)}</td>{/if}
 									<td>{fmt(t.oil, 1)}</td>
 									<td>{t.wellsRunning ? `${t.wellsRunning[0]} / ${t.wellsRunning[1]}` : 'No data'}</td>
 									<td>{t.injectorsTaking ? `${t.injectorsTaking[0]} / ${t.injectorsTaking[1]}` : 'No data'}</td>
@@ -245,37 +248,54 @@
 			</details>
 		</section>
 
-		<div class="split">
-			<section aria-labelledby="props-title" class="block">
-				<h2 id="props-title" class="ops-eyebrow">Properties · click one to see it on the map</h2>
-				<div class="props">
-					{#each PROPERTY_KEYS as key (key)}
-						<PropertyCard
-							property={PROPERTIES[key]}
-							summary={PROPERTIES[key].kind === 'operating' ? summaries[key as AreaKey] : null}
-							{period}
-							periodText={pText}
-							{endLabel}
-							selected={selectedProperty === key}
-							statusNow={amplifiedMode}
-							onselect={() => pickProperty(selectedProperty === key ? null : key, true)}
-						/>
-					{/each}
-				</div>
-			</section>
-			<aside class="block attention-col">
-				<AttentionList
-					items={lesser}
-					title={focusArea ? `Worth a look · ${PROPERTIES[focusArea].name}` : 'Worth a look'}
-					onpick={(key) => pickAsset(key, true)}
-				/>
-			</aside>
-		</div>
+		<section aria-labelledby="props-title" class="block">
+			<h2 id="props-title" class="eyebrow">Properties</h2>
+			<div class="props">
+				{#each PROPERTY_KEYS as key (key)}
+					{@const p = PROPERTIES[key]}
+					{@const sum = p.kind === 'operating' ? summaries[key as AreaKey] : null}
+					{@const issues = issuesOn(p.name)}
+					<button
+						type="button"
+						class="prop"
+						class:sel={selectedProperty === key}
+						aria-pressed={selectedProperty === key}
+						aria-label="Show {p.name} on the map"
+						onclick={() => pickProperty(selectedProperty === key ? null : key, true)}
+					>
+						<span class="prop-top">
+							<b>{p.name}</b>
+							{#if p.kind === 'land'}
+								<span class="badge">Land</span>
+							{:else if issues}
+								<span class="badge bad">{issues} issue{issues > 1 ? 's' : ''}</span>
+							{:else}
+								<span class="badge good">No issues</span>
+							{/if}
+						</span>
+						{#if sum}
+							<span class="prop-line">{sum.wells.run} / {sum.wells.total} wells running · {sum.injectors.take} / {sum.injectors.total} injectors</span>
+							<span class="prop-line ops-num">{sum.waterPerDay !== null ? `${fmt(sum.waterPerDay)} bbl/day water` : sum.water !== null ? `${fmt(sum.water)} bbl water` : 'Water: no data'}</span>
+						{:else}
+							<span class="prop-line">{p.near}</span>
+							<span class="prop-line">{p.warn ?? p.facts[0]?.[1] ?? ''}</span>
+						{/if}
+					</button>
+				{/each}
+			</div>
+			{#if lesser.length}
+				<details class="more">
+					<summary>{lesser.length} smaller flag{lesser.length > 1 ? 's' : ''} worth a look</summary>
+					<AttentionList items={lesser} title={focusArea ? `Worth a look · ${PROPERTIES[focusArea].name}` : 'Worth a look'} onpick={(key) => pickAsset(key, true)} />
+				</details>
+			{/if}
+		</section>
 
-		<section class="map-block" aria-labelledby="map-title" bind:this={mapSection}>
-			<div class="block-head">
-				<h2 id="map-title" class="ops-eyebrow">Map · {pText}</h2>
-				<p class="hint">Drag to move · Ctrl/⌘ + scroll or two fingers to zoom · right-drag to rotate · click the map for keyboard shortcuts</p>
+		<section class="map-card" aria-labelledby="map-title" bind:this={mapSection}>
+			<div class="map-head">
+				<h2 id="map-title">Map</h2>
+				<span class="map-note">USGS Topo · Wells and injectors located from NM OCD records (approximate)</span>
+				<a class="map-link" href="/map">Open the full map</a>
 			</div>
 			<div class="map-frame">
 				<OpsMap
@@ -308,51 +328,76 @@
 			</div>
 		</section>
 
-		<p class="foot">
-			{#if amplifiedMode}
-				Sources: {ops.source}; BLM (Crawford Ranch); U.S. Census TIGER (routes, state line); USGS The National Map (background map). Winkler Ranch’s boundary is LeaCo map data and isn’t shown here.
-			{:else}
-				Sources: {ops.source}; Amplified pumper-note snapshot; NM OCD well records (approximate locations); LeaCo KMZ (Winkler Ranch); BLM (Crawford Ranch); U.S. Census TIGER (routes, state line); USGS The National Map (background map).
-			{/if}
-			Operating-area outlines are drawn around LeaCo’s wells, not legal lease lines.
-		</p>
+		<footer class="foot">
+			<details class="more">
+				<summary>Where this data comes from</summary>
+				<div class="source">
+					{#if amplifiedMode}
+						<p>
+							Everything on this page comes from the <b>Amplified API</b>, refreshed every 15 minutes. Well locations, API
+							numbers and operators come from <b>NM OCD state records</b> where a well is linked to one.
+						</p>
+						<p>
+							<b>Water injected</b> is the sum of each lease’s injectors. <b>Wells running</b> counts producers whose measured
+							runtime that day was above zero; <b>injectors taking water</b> counts injectors that put water away that day. Both
+							are out of the wells with a reading that day. Days are UTC.
+						</p>
+						{#if notOnMap.length}
+							<p>
+								{notOnMap.length} Amplified well{notOnMap.length > 1 ? 's have' : ' has'} no location and {notOnMap.length > 1 ? 'aren’t' : 'isn’t'} on the map:
+								{#each notOnMap as a, i (a.key)}{i ? ', ' : ''}<a class="linkish" href="/wells/{encodeURIComponent(a.key)}">{a.name}</a>{/each}.
+							</p>
+						{/if}
+						{#if notInAmplified.length}
+							<p>{notInAmplified.length} state-record well{notInAmplified.length > 1 ? 's aren’t' : ' isn’t'} matched in Amplified: {notInAmplified.map((w) => w.name).join(', ')}.</p>
+						{/if}
+						<p>
+							Sources: {ops.source}; BLM (Crawford Ranch); U.S. Census TIGER (routes, state line); USGS The National Map (background map). Winkler
+							Ranch’s boundary is LeaCo map data and isn’t shown here.
+						</p>
+					{:else}
+						<p>
+							Sources: {ops.source}; Amplified pumper-note snapshot; NM OCD well records (approximate locations); LeaCo KMZ (Winkler Ranch); BLM
+							(Crawford Ranch); U.S. Census TIGER (routes, state line); USGS The National Map (background map).
+						</p>
+					{/if}
+					<p>Operating-area outlines are drawn around LeaCo’s wells, not legal lease lines.</p>
+				</div>
+			</details>
+			<p>Missing values show as “No data”; a hatched bar is a day with no reading.</p>
+		</footer>
 	</main>
 </div>
 
 <style>
-	.dash {
-		--gutter: clamp(16px, 2.5vw, 28px);
+	.body {
+		max-width: 1360px;
+		margin: 0 auto;
+		padding: 24px;
+		display: flex;
+		flex-direction: column;
+		gap: 24px;
+		font-size: 15px;
+		line-height: 1.45;
 	}
 
-	.top {
-		position: sticky;
-		top: 0;
-		z-index: 20;
+	.head {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
 		justify-content: space-between;
-		gap: 12px 24px;
-		padding: 14px var(--gutter) 12px;
-		background: rgb(244 243 239 / 94%);
-		backdrop-filter: blur(6px);
-		border-bottom: 1px solid var(--ops-line);
+		gap: 16px;
 	}
 
-	.brand {
-		display: grid;
-		gap: 2px;
-	}
-
-	.brand h1 {
-		font-size: 24px;
+	.head h1 {
+		font-size: 28px;
 		font-weight: 700;
-		letter-spacing: -0.01em;
-		line-height: 1.1;
+		line-height: 1.15;
+		letter-spacing: -0.02em;
 	}
 
 	.asof {
-		font-size: 12.5px;
+		margin-top: 6px;
 		color: var(--ops-muted);
 	}
 
@@ -364,64 +409,49 @@
 	.tools {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-end;
-		gap: 10px;
-		width: min(540px, 100%);
+		align-items: flex-start;
 		justify-content: flex-end;
-	}
-
-	.picker {
-		flex: 1 1 320px;
-		max-width: 420px;
+		gap: 10px;
 	}
 
 	.lead {
-		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-		gap: 20px;
-		align-items: start;
-	}
-
-	.now {
-		min-width: 0;
-	}
-
-	@media (max-width: 1100px) {
-		.lead {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-
-	.body {
-		max-width: 1480px;
-		margin: 0 auto;
-		padding: 18px var(--gutter) 32px;
-		display: grid;
+		display: flex;
+		flex-wrap: wrap;
 		gap: 24px;
+		align-items: flex-start;
+	}
+
+	.lead > :global(:first-child) {
+		flex: 999 1 640px;
+	}
+
+	.lead > :global(:last-child) {
+		flex: 1 1 360px;
 	}
 
 	.block {
-		display: grid;
-		gap: 10px;
-		align-content: start;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
 		min-width: 0;
 	}
 
-	.block-head {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 4px 16px;
-	}
-
-	.hint {
-		font-size: 12px;
+	.eyebrow {
+		font-size: 13px;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
 		color: var(--ops-muted);
 	}
 
+	.charts {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+		gap: 16px;
+	}
+
 	.check {
-		font-size: 12.5px;
+		font-size: 13px;
 		color: var(--ops-muted);
 		background: var(--ops-panel);
 		border: 1px dashed var(--ops-line);
@@ -435,29 +465,19 @@
 		border-color: var(--ops-danger);
 	}
 
-	.source {
-		display: grid;
-		gap: 6px;
-		font-size: 13px;
-		background: var(--ops-panel);
-		border: 1px dashed var(--ops-line);
-		border-radius: var(--ops-radius);
-		padding: 12px 14px;
-	}
-
-	.source summary {
+	.more summary {
 		cursor: pointer;
+		font-size: 14px;
 		font-weight: 600;
 		color: var(--ops-accent);
 		width: fit-content;
+		min-height: 32px;
+		display: flex;
+		align-items: center;
 	}
 
-	.source ul {
-		display: grid;
-		gap: 2px;
-		margin-top: 4px;
-		padding-left: 4px;
-		font-size: 12.5px;
+	.more summary:hover {
+		color: var(--ops-accent-hover);
 	}
 
 	.linkish {
@@ -466,18 +486,9 @@
 		font-weight: 600;
 	}
 
-	.trends {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-		gap: 12px;
-	}
-
-	.table-view summary {
-		cursor: pointer;
-		font-size: 12.5px;
-		font-weight: 600;
-		color: var(--ops-accent);
-		width: fit-content;
+	.linkish:disabled {
+		color: var(--ops-muted);
+		cursor: default;
 	}
 
 	.table-scroll {
@@ -498,12 +509,12 @@
 	td {
 		text-align: right;
 		padding: 6px 12px;
-		border-bottom: 1px solid var(--ops-sunken);
+		border-bottom: 1px solid var(--ops-divider);
 		white-space: nowrap;
 	}
 
 	thead th {
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 600;
 		color: var(--ops-muted);
 	}
@@ -518,75 +529,155 @@
 		font-weight: 600;
 	}
 
-	.split {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 360px;
-		gap: 24px;
-		align-items: start;
-	}
-
 	.props {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-		gap: 12px;
-		align-items: start;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+		gap: 16px;
 	}
 
-	.attention-col {
-		background: var(--ops-sunken);
+	.prop {
+		text-align: left;
+		background: var(--ops-panel);
 		border: 1px solid var(--ops-line);
 		border-radius: var(--ops-radius);
-		padding: 12px;
-		position: sticky;
-		top: 110px;
-		max-height: calc(100vh - 130px);
-		overflow-y: auto;
+		padding: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		min-width: 0;
 	}
 
-	.map-block {
-		display: grid;
-		gap: 10px;
-		scroll-margin-top: 100px;
+	.prop:hover {
+		border-color: var(--ops-accent);
+	}
+
+	.prop.sel {
+		border-color: var(--ops-ink);
+		box-shadow: inset 0 0 0 1px var(--ops-ink);
+	}
+
+	.prop-top {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.prop-top b {
+		font-size: 16px;
+		font-weight: 700;
+	}
+
+	.badge {
+		flex-shrink: 0;
+		font-size: 12px;
+		font-weight: 600;
+		padding: 3px 8px;
+		border-radius: 999px;
+		background: #eceae4;
+		color: var(--ops-ink-2);
+	}
+
+	.badge.bad {
+		background: var(--ops-danger-soft);
+		color: var(--ops-danger-ink);
+	}
+
+	.badge.good {
+		background: var(--ops-good-soft);
+		color: var(--ops-good);
+	}
+
+	.prop-line {
+		font-size: 14px;
+		color: var(--ops-ink-2);
+	}
+
+	.map-card {
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		overflow: hidden;
+		scroll-margin-top: 16px;
+	}
+
+	.map-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 16px;
+		padding: 14px 18px;
+	}
+
+	.map-head h2 {
+		font-size: 16px;
+		font-weight: 700;
+	}
+
+	.map-note {
+		flex: 1;
+		font-size: 13px;
+		color: var(--ops-muted);
+	}
+
+	.map-link {
+		font-weight: 600;
+		color: var(--ops-accent);
 	}
 
 	.map-frame {
 		position: relative;
-		height: clamp(480px, 78vh, 900px);
-		border: 1px solid var(--ops-line);
-		border-radius: 14px;
-		overflow: hidden;
+		height: clamp(360px, 55vh, 520px);
+		border-top: 1px solid var(--ops-line);
 		background: var(--ops-bg);
-		box-shadow: var(--ops-shadow);
 	}
 
 	.foot {
-		font-size: 11px;
+		display: grid;
+		gap: 6px;
+		font-size: 12px;
 		color: var(--ops-muted);
 	}
 
-	@media (max-width: 1100px) {
-		.split {
-			grid-template-columns: minmax(0, 1fr);
-		}
-
-		.attention-col {
-			position: static;
-			max-height: none;
-		}
+	.source {
+		display: grid;
+		gap: 6px;
+		margin-top: 6px;
+		font-size: 13px;
+		color: var(--ops-ink-2);
+		max-width: 900px;
 	}
 
-	@media (max-width: 639px) {
-		.top {
-			position: static;
+	@media (max-width: 640px) {
+		.body {
+			padding: 16px;
+			gap: 16px;
+		}
+
+		.head h1 {
+			font-size: 22px;
+		}
+
+		.asof {
+			font-size: 13px;
+		}
+
+		.tools {
+			width: 100%;
+			justify-content: stretch;
+		}
+
+		.tools > :global(*) {
+			flex: 1 1 100%;
+		}
+
+		.charts {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 10px;
 		}
 
 		.map-frame {
-			height: 72vh;
-			border-radius: 10px;
-		}
-
-		.map-block {
-			scroll-margin-top: 8px;
+			height: 60vh;
 		}
 	}
 </style>

@@ -26,6 +26,7 @@ local e2e screenshots before its PR opens.
 | 3 | Well page (`/wells/[key]`) with saved status history; Daily reports page (`/reports`) | Built 2026-11-30 |
 | 4 | Full map page (`/map`) with the reference map's filter panel; layers without data shown as not loaded | Built 2026-11-30 |
 | 5 | Admin screens: users with switches (cards on phones), agents, connected apps, activity log | Built 2026-11-30 |
+| Match | Visual pass against the canvas: header (brand then nav from the left, open-issue badge on Issues, no name in the bar); Overview in the artboard's order (date heading, Latest day · 7 days · 30 days · Dates…, "Needs a contractor" beside "Right now", period cards, property cards, map card; data notes and smaller flags folded away); Settings with the section menu and profile card | Built 2026-11-30 |
 
 ## Not built
 

@@ -68,7 +68,7 @@
 		</div>
 
 		<section class="block" aria-label="Time period">
-			<PeriodPicker {dates} bind:period />
+			<PeriodPicker {dates} bind:period compact />
 		</section>
 
 		<StatusKey />

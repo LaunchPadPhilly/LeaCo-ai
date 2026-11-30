@@ -12,7 +12,9 @@ import {
 	type LiveState,
 	type LiveTicket,
 	type LiveWell,
-	type LiveWellDay
+	type LiveWellDay,
+	dayPoints,
+	todaySoFar
 } from '../../leaco/ops/live.ts';
 import reference from '../../leaco/reference/wells.json' with { type: 'json' };
 
@@ -201,7 +203,16 @@ async function runSync(): Promise<LiveState> {
 		const leases = leaseResults.map((r) => toLease(r, todayUtc));
 		for (const r of leaseResults) for (const e of r.errors) warnings.push(`${r.metadata.customer_asset_id}: ${e}`);
 
-		current = { syncedAt: new Date(now).toISOString(), wells, leases, notLinked, warnings };
+		// Today so far: the partial day the complete-day series above leave out.
+		const syncedAt = new Date(now).toISOString();
+		const today = todaySoFar(
+			todayUtc,
+			syncedAt,
+			leaseResults.map((r) => dayPoints(r.data.daily_water_injected?.values)),
+			[...kinds].filter(([, injector]) => injector).map(([id]) => dayPoints(dailyById.get(id)?.data[INJECTOR_DAILY_TAG]?.values))
+		);
+
+		current = { syncedAt, wells, leases, today, notLinked, warnings };
 		lastError = null;
 		await writeLocalCache(current);
 		return { status: 'ok', snapshot: current };
