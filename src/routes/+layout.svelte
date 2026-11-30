@@ -23,6 +23,7 @@
 			{ href: '/', label: 'Overview', show: true },
 			// Everyone signed in sees issues; only admins change them (server-checked).
 			{ href: '/issues', label: 'Issues', show: true },
+			{ href: '/map', label: 'Map', show: true },
 			{ href: '/reports', label: 'Reports', show: true },
 			{ href: '/admin', label: 'Admin', show: user.isAdmin },
 			{ href: '/settings', label: 'Settings', show: true }

@@ -197,7 +197,7 @@
 					{#if located}
 						<p class="ops-num">{coordinates(located)}</p>
 						<p class="lbl">{LOCATION_CAVEAT}</p>
-						<a href="/?asset={encodeURIComponent(data.key)}">Show on the map</a>
+						<a href="/map?asset={encodeURIComponent(data.key)}">Show on the map</a>
 					{:else}
 						<p class="lbl">No location: no public state record is linked to this asset yet.</p>
 					{/if}

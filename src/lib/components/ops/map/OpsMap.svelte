@@ -22,7 +22,8 @@
 		selectedProperty = null,
 		onasset,
 		onproperty,
-		onfeature
+		onfeature,
+		layersOpen = false
 	}: {
 		data: OpsData;
 		period: Period;
@@ -31,6 +32,8 @@
 		onasset: (key: string | null) => void;
 		onproperty: (key: PropertyKey | null) => void;
 		onfeature: (info: FeatureInfo) => void;
+		/** Start with the Layers panel open. */
+		layersOpen?: boolean;
 	} = $props();
 
 	// ---------- layers (per-viewer choice, remembered in this browser only)
@@ -693,7 +696,7 @@
 		</label>
 	</div>
 
-	<LayersPanel bind:this={layersPanel} bind:layers counts={{ injectors: data.assets.filter((a) => a.kind === 'injector').length, wells: data.assets.filter((a) => a.kind === 'well').length, routes: data.routes.length }} />
+	<LayersPanel bind:this={layersPanel} bind:layers startOpen={layersOpen} unavailable={data.winklerBoundary.length ? {} : { winkler: 'LeaCo map data, not loaded here' }} counts={{ injectors: data.assets.filter((a) => a.kind === 'injector').length, wells: data.assets.filter((a) => a.kind === 'well').length, routes: data.routes.length }} />
 
 	<!-- View controls -->
 	<div class="controls" aria-label="Map view controls" role="group">

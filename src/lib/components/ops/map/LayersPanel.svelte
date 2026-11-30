@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { LAYER_GROUPS, VIEWS, allLayers, viewsOf, viewState, type LayerId, type LayerState, type LayerView } from '$lib/leaco/ops/layers';
 	import { INJECTOR_STATUS, WELL_STATUS } from '$lib/leaco/ops/status';
 	import AssetGlyph from './AssetGlyph.svelte';
@@ -10,13 +11,19 @@
 	 */
 	let {
 		layers = $bindable(),
-		counts
+		counts,
+		unavailable = {},
+		startOpen = false
 	}: {
 		layers: LayerState;
 		counts: Partial<Record<LayerId, number>>;
+		/** Drawable layers with no data in this environment, and why (e.g. Winkler Ranch deployed). */
+		unavailable?: Partial<Record<LayerId, string>>;
+		/** Open on load (the Map page on desktop, like the reference map). */
+		startOpen?: boolean;
 	} = $props();
 
-	let open = $state(false);
+	let open = $state(untrack(() => startOpen));
 	const activeViews = $derived(viewsOf(layers));
 	const onCount = $derived(Object.values(layers).filter(Boolean).length);
 
@@ -82,7 +89,7 @@
 							</span>
 							<span class="nm">
 								{l.name}
-								<small>{l.source}{#if l.confidence}<em> · {l.confidence}</em>{/if}</small>
+								<small>{#if unavailable[l.id]}<em class="na">{unavailable[l.id]}</em>{:else}{l.source}{#if l.confidence}<em> · {l.confidence}</em>{/if}{/if}</small>
 							</span>
 							<span class="ct">
 								{counts[l.id] ?? ''}
@@ -106,8 +113,19 @@
 							</ul>
 						{/if}
 					{/each}
+					{#each group.pending ?? [] as p (p.key)}
+						<!-- Reference-map layer whose data isn't loaded here yet (decision A4). Static SVG from layers.ts. -->
+						<label class="layer pending" title="Not loaded in this environment yet">
+							<input type="checkbox" disabled aria-describedby="pending-note" />
+							<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+							<span class="sw" aria-hidden="true">{@html p.swatch}</span>
+							<span class="nm">{p.name}<small><em class="na">Not loaded yet</em> · {p.source}</small></span>
+							<span class="ct"></span>
+						</label>
+					{/each}
 				</fieldset>
 			{/each}
+			<p class="note" id="pending-note">Greyed-out layers are on the LeaCo Map but their data isn’t loaded here yet.</p>
 		</div>
 	{/if}
 </div>
@@ -294,6 +312,27 @@
 
 	.ct {
 		font-size: 11px;
+		color: var(--ops-muted);
+	}
+
+	.layer.pending {
+		color: var(--ops-muted);
+		cursor: default;
+	}
+
+	.layer.pending .sw {
+		opacity: 0.55;
+	}
+
+	.na {
+		font-style: normal;
+		font-weight: 600;
+		color: var(--ops-warn);
+	}
+
+	.note {
+		margin-top: 8px;
+		font-size: 11.5px;
 		color: var(--ops-muted);
 	}
 
