@@ -20,7 +20,8 @@
 		note,
 		decimals = 0,
 		mode = 'average',
-		total = null
+		total = null,
+		today = null
 	}: {
 		title: string;
 		unit: string;
@@ -34,6 +35,8 @@
 		mode?: 'average' | 'last';
 		/** For "last" mode: shown as "of N". */
 		total?: number | null;
+		/** A line about today's partial UTC day, kept apart from the complete days above. */
+		today?: string | null;
 	} = $props();
 
 	const len = $derived(period.e - period.s + 1);
@@ -83,6 +86,7 @@
 		{#if value === null}<span class="none">No data</span>{:else}{fmt(value, decimals)}<small>{mode === 'last' && total !== null ? ` / ${fmt(total)}` : ''} {unit}</small>{/if}
 	</div>
 	<div class="delta" class:up={delta?.dir === 1} class:down={delta?.dir === -1}>{delta?.text ?? 'Nothing earlier to compare'}</div>
+	{#if today}<div class="today">{today}</div>{/if}
 	<div class="bars" aria-hidden="true">
 		{#each bars as b (b.i)}
 			{#if b.v === null}
@@ -135,6 +139,11 @@
 	.delta {
 		font-size: 13px;
 		font-weight: 500;
+		color: var(--ops-muted);
+	}
+
+	.today {
+		font-size: 12px;
 		color: var(--ops-muted);
 	}
 
