@@ -7,7 +7,7 @@
 	 * asset: symbol · name and property · what's wrong and its source · actions. Shapes follow
 	 * the status key, so color is never the only signal.
 	 */
-	let { items, periodText, setAside, onpick }: { items: NeedItem[]; periodText: string; setAside?: SetAside; onpick: (key: string) => void } = $props();
+	let { items, periodText, setAside }: { items: NeedItem[]; periodText: string; setAside?: SetAside } = $props();
 
 	const asideText = $derived.by(() => {
 		if (!setAside) return null;
@@ -19,6 +19,8 @@
 	});
 
 	const LIMIT = 8;
+	/** Phones show fewer rows (direction A phone artboard). */
+	const PHONE_LIMIT = 4;
 	let expanded = $state(false);
 	const shown = $derived(expanded ? items : items.slice(0, LIMIT));
 	const summary = $derived(needsSummary(items));
@@ -41,7 +43,7 @@
 			<p><b>All clear right now.</b> No wells shut down, no injectors stuck, no open tickets.</p>
 		</div>
 	{:else}
-		<ul>
+		<ul class:all={expanded}>
 			{#each shown as item (item.key)}
 				<li>
 					<span class="glyph {item.kind}" class:inj={item.assetKind === 'injector'} aria-hidden="true">
@@ -59,13 +61,13 @@
 						{#if item.location}
 							<a class="btn" href={googleDirectionsUrl(item.location)} target="_blank" rel="noopener noreferrer">Directions</a>
 						{/if}
-						<button type="button" class="btn ghost" onclick={() => onpick(item.key)}>Details</button>
+						<a class="btn ghost" href="/wells/{encodeURIComponent(item.key)}" aria-label="Details for {item.name}">Details</a>
 					</span>
 				</li>
 			{/each}
 		</ul>
-		{#if items.length > LIMIT}
-			<button type="button" class="more" onclick={() => (expanded = !expanded)}>
+		{#if items.length > PHONE_LIMIT}
+			<button type="button" class="more" class:phone-only={items.length <= LIMIT} onclick={() => (expanded = !expanded)}>
 				{expanded ? 'Show fewer' : `Show all ${items.length}`}
 			</button>
 		{/if}
@@ -82,7 +84,7 @@
 	}
 
 	.head {
-		padding: 18px 20px 12px;
+		padding: 20px 20px 14px;
 		display: flex;
 		justify-content: space-between;
 		align-items: baseline;
@@ -119,10 +121,10 @@
 
 	li {
 		display: grid;
-		grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 2fr) auto;
+		grid-template-columns: 28px minmax(0, 1.3fr) minmax(0, 1.8fr) auto;
+		padding: 14px 20px;
 		gap: 14px;
 		align-items: center;
-		padding: 12px 20px;
 		border-top: 1px solid var(--ops-divider);
 	}
 
@@ -208,6 +210,7 @@
 
 	.btn.ghost {
 		border-color: transparent;
+		background: transparent;
 	}
 
 	.btn:hover {
@@ -242,15 +245,47 @@
 		flex-shrink: 0;
 	}
 
+	.more.phone-only {
+		display: none;
+	}
+
 	@media (max-width: 760px) {
-		li {
-			grid-template-columns: 24px minmax(0, 1fr);
-			padding: 12px 14px;
+		.more.phone-only {
+			display: block;
 		}
 
-		.what,
-		.acts {
+		li {
+			grid-template-columns: 24px minmax(0, 1fr) auto;
+			gap: 10px;
+			padding: 10px 14px;
+		}
+
+		/* Direction A phone: four rows, name and what's wrong, one button. */
+		ul:not(.all) li:nth-child(n + 5) {
+			display: none;
+		}
+
+		.what {
 			grid-column: 2;
+			grid-row: 2;
+		}
+
+		.what .small {
+			display: none;
+		}
+
+		.acts {
+			grid-column: 3;
+			grid-row: 1 / span 2;
+		}
+
+		.acts .btn + .btn,
+		.acts .btn:only-child {
+			display: none;
+		}
+
+		.acts .btn:only-child.ghost {
+			display: inline-flex;
 		}
 
 		.btn {

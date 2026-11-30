@@ -33,6 +33,14 @@
 	--ops-font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
 	--ops-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 
+	/* Form controls (app.css) on these light-only screens: pinned, so a dark app theme
+	   doesn't put dark fields inside a light page. */
+	--control-on: var(--ops-accent);
+	--control-bg: #ffffff;
+	--control-border: #c9c4b8;
+	--control-mark: #ffffff;
+	--control-ink: var(--ops-ink);
+
 	min-height: 100vh;
 	color: var(--ops-ink);
 	background: var(--ops-bg);
