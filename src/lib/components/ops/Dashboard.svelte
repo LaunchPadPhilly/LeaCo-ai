@@ -57,6 +57,9 @@
 		const stale = !liveSnap || Date.now() - Date.parse(liveSnap.syncedAt) > LIVE_STALE_MS;
 		const keyMissing = live.status === 'none' && /not set/.test(live.reason);
 		if (stale && !keyMissing) void refreshLive();
+		// "Show on the map" from a well page: /?asset=<key> opens that asset on the map.
+		const focus = new URL(window.location.href).searchParams.get('asset');
+		if (focus && ops.assets.some((a) => a.key === focus)) setTimeout(() => pickAsset(focus, true), 300);
 		const tick = setInterval(() => (now = Date.now()), 30_000);
 		// The server pulls from Amplified every 15 min on its own timer; an open tab just picks up
 		// that copy each minute, so tabs add no Amplified calls.

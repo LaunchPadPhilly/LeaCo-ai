@@ -130,7 +130,7 @@
 								{/if}
 								<span class="glyph {g.tone} {g.shape}" aria-hidden="true">{g.mark}</span>
 								<span class="who">
-									<b>{r.assetName}</b>
+									{#if r.assetKey === 'ALL' || r.assetKey === 'REPORTS'}<b>{r.assetName}</b>{:else}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{/if}
 									{#if r.property}<span class="small">{r.property}</span>{/if}
 								</span>
 								<span class="what">
@@ -398,6 +398,17 @@
 		gap: 1px;
 		min-width: 0;
 		font-size: 14.5px;
+	}
+
+	.name {
+		font-weight: 600;
+		color: var(--ops-ink);
+		text-decoration: none;
+	}
+
+	.name:hover {
+		color: var(--ops-accent);
+		text-decoration: underline;
 	}
 
 	.small {

@@ -123,6 +123,7 @@
 					<b style:color={style.color === '#8DB8E8' ? '#3E7FBF' : style.color}>{style.label}</b>
 					· {noHistory ? 'right now (Amplified)' : asset.kind === 'injector' && period.s !== period.e ? pText : `as of ${endDay}`}
 				</p>
+				<a class="wellpage" href="/wells/{encodeURIComponent(asset.key)}">Open {asset.kind === 'well' ? 'well' : 'injector'} page →</a>
 			</div>
 		</div>
 		<button type="button" class="close" onclick={onclose} aria-label="Close details (Esc)">×</button>
@@ -223,6 +224,14 @@
 </aside>
 
 <style>
+	.wellpage {
+		display: inline-block;
+		margin-top: 4px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-accent);
+	}
+
 	.detail {
 		position: absolute;
 		/* Below the search / Layers row (52px) so the Layers button never covers the title. */
