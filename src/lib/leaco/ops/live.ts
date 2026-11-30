@@ -1,8 +1,9 @@
 import type { AreaKey } from './types';
 
 /**
- * Live data from the Amplified Customer API (docs/leaco/amplified-findings.md). It sits beside
- * the daily-report data rather than replacing it: Amplified has no injected-water figures.
+ * Live data from the Amplified Customer API (docs/leaco/amplified-findings.md). In UAT and
+ * production it is the dashboard's only operating source: production, water injected and the
+ * day-by-day running and injecting counts all come from here.
  * A `Bad`-quality or missing value is null, never zero.
  */
 export type LiveRunStatus = 'Running' | 'Shutdown' | 'Idle';
@@ -42,10 +43,18 @@ export type LiveWell = {
 	/** Last time the well's device checked in (UTC, as Amplified reports it). */
 	lastConnection: string | null;
 	tickets: LiveTicket[];
+	/**
+	 * One value per complete UTC day (oldest first): measured runtime % for a producer, barrels
+	 * injected for an injector. A day Amplified reported nothing for is absent. Optional because
+	 * snapshots saved before this field existed lack it.
+	 */
+	daily?: LiveWellDay[];
 };
 
-/** `water` is the lease's produced water, not water injected (Amplified has no injection data). */
-export type LiveLeaseDay = { day: string; oil: number | null; water: number | null };
+export type LiveWellDay = { day: string; value: number | null };
+
+/** `water` is the lease's produced water; `injected` is the sum of the lease's injectors. */
+export type LiveLeaseDay = { day: string; oil: number | null; water: number | null; injected?: number | null };
 
 export type LiveLease = {
 	customerAssetId: string;
@@ -76,13 +85,6 @@ export type DashboardLoad = {
 	ops: import('./types').OpsData | null;
 	reason: string | null;
 	live: LiveState;
-	/**
-	 * Amplified mode only: the daily reports read from the Dropbox document store, which fill
-	 * water injected, wells running and injectors taking water. Empty when none are synced.
-	 */
-	reports: import('../dailyReport').DailyReport[];
-	/** Why some or all report files weren't used, for the page to say so. */
-	reportsNote: string | null;
 };
 
 export const LIVE_STALE_MS = 15 * 60_000;

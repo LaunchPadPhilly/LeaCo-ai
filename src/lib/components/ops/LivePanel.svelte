@@ -121,7 +121,7 @@
 					<span class="label">Produced water{ledger.day ? `, ${shortDay(ledger.day)}` : ''}</span>
 					<span class="value">{fmt(ledger.water.sum)}{#if ledger.water.sum !== null}<small>{' bbl'}</small>{/if}</span>
 					{#if ledger.waterChange !== null && ledger.prev}<span class="sub">{changeWords(ledger.waterChange)} from {shortDay(ledger.prev)}</span>{/if}
-					<span class="note">LeaCo’s own produced water, not water injected (Amplified doesn’t report injection)</span>
+					<span class="note">LeaCo’s own produced water, not water injected (water injected is under Day by day)</span>
 				</div>
 			{/if}
 

@@ -56,7 +56,7 @@
 	<main class="body">
 		<div class="title">
 			<h1>Daily reports</h1>
-			<p>The LeaCo daily reports{data.source === 'dropbox' ? ', synced from Dropbox' : ' (local files)'}. They’re the only source for water injected and injector status; Amplified doesn’t have that data. Numbers are shown exactly as reported.</p>
+			<p>The LeaCo daily reports{data.source === 'dropbox' ? ', synced from Dropbox' : ' (local files)'}. The Overview takes its numbers from Amplified; these are the reports as LeaCo sent them, shown exactly as reported.</p>
 		</div>
 
 		{#if data.problem}<p class="banner bad" role="alert">{data.problem}</p>{/if}

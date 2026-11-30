@@ -11,15 +11,17 @@ import {
 	type LiveSnapshot,
 	type LiveState,
 	type LiveTicket,
-	type LiveWell
+	type LiveWell,
+	type LiveWellDay
 } from '../../leaco/ops/live.ts';
 import reference from '../../leaco/reference/wells.json' with { type: 'json' };
 
 /**
  * The Amplified connector for the dashboard: source → (memory) → dashboard.
  *
- * Pulls every well and lease LeaCo has in Amplified (read-only GET, ~8 requests, well under the
- * 100/minute limit) and keeps the result in this server process's memory, so it works in any
+ * Pulls every well and lease LeaCo has in Amplified (read-only GET, ~14 requests, well under the
+ * 100/minute limit): current well state, each lease's daily oil, produced water and water
+ * injected, and each well's daily measured runtime (producers) or injected barrels (injectors) and keeps the result in this server process's memory, so it works in any
  * container. Wells are tied to public state records (src/lib/leaco/reference/wells.json) only
  * through reviewed links: "confirmed", or "probable" (same lease and number, kind labelled
  * differently). An asset with no reviewed link is shown on its own, unlinked. Nothing is guessed.
@@ -34,9 +36,14 @@ const CACHE_DIR = 'data/private/amplified';
 const CACHE_FILE = `${CACHE_DIR}/live.json`;
 
 const WELL_TAGS = ['well_run_status', 'daily_runtime', 'tubing_pressure', 'casing_pressure', 'last_connection', 'tickets'];
-const LEASE_TAGS = ['daily_oil_production', 'daily_water_production'];
+const LEASE_TAGS = ['daily_oil_production', 'daily_water_production', 'daily_water_injected'];
 /** 60 days so 30-day oil totals can be computed for each of the last 30 days. */
 const LEASE_DAYS = 60;
+/** Per-well daily values for the dashboard's 30 shown days, plus one for end-of-day stamps. */
+const WELL_DAYS = 32;
+const PRODUCER_DAILY_TAG = 'measured_daily_runtime';
+const INJECTOR_DAILY_TAG = 'daily_injected_volume';
+const isInjectorId = (customerAssetId: string, name: string | null | undefined) => /-INJ$/i.test(customerAssetId) || /injector/i.test(name ?? '');
 const DAY_MS = 86_400_000;
 
 type RefWell = (typeof reference.wells)[number];
@@ -97,15 +104,16 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 }
 
 function toLease(r: AssetResult, todayUtc: string): LiveLease {
-	const byDay = new Map<string, { oil: number | null; water: number | null }>();
+	const byDay = new Map<string, { oil: number | null; water: number | null; injected: number | null }>();
 	for (const [tag, field] of [
 		['daily_oil_production', 'oil'],
-		['daily_water_production', 'water']
+		['daily_water_production', 'water'],
+		['daily_water_injected', 'injected']
 	] as const) {
 		for (const p of r.data[tag]?.values ?? []) {
 			const day = String(p.timestamp ?? '').slice(0, 10);
 			if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day >= todayUtc) continue; // today is still in progress
-			const entry = byDay.get(day) ?? { oil: null, water: null };
+			const entry = byDay.get(day) ?? { oil: null, water: null, injected: null };
 			entry[field] = p.quality === 'Bad' ? null : num(p.value);
 			byDay.set(day, entry);
 		}
@@ -117,6 +125,24 @@ function toLease(r: AssetResult, todayUtc: string): LiveLease {
 		area: leaseArea(id),
 		days: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, v]) => ({ day, ...v }))
 	};
+}
+
+/**
+ * A well's daily series: injected barrels are stamped at the start of their UTC day;
+ * measured_daily_runtime is stamped at the END of the day it measures (as in wellHistory).
+ * Only complete days are kept.
+ */
+function wellDays(r: AssetResult | undefined, injector: boolean, todayUtc: string): LiveWellDay[] {
+	const tag = r?.data[injector ? INJECTOR_DAILY_TAG : PRODUCER_DAILY_TAG];
+	const byDay = new Map<string, number | null>();
+	for (const p of tag?.values ?? []) {
+		const at = Date.parse(`${String(p.timestamp ?? '').trim().replace(' ', 'T')}Z`);
+		if (Number.isNaN(at)) continue;
+		const day = new Date(injector ? at : at - DAY_MS).toISOString().slice(0, 10);
+		if (day >= todayUtc) continue;
+		byDay.set(day, p.quality === 'Bad' ? null : num(p.value));
+	}
+	return [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, value]) => ({ day, value }));
 }
 
 // ---------- state
@@ -151,12 +177,27 @@ async function runSync(): Promise<LiveState> {
 		for (const [id, ref] of byAmplifiedId) if (!listed.has(id)) notLinked[ref.key] = `Amplified no longer lists asset ${id}.`;
 
 		const now = Date.now();
+		const todayUtc = new Date(now).toISOString().slice(0, 10);
+
+		// Day by day: runtime for producers, barrels injected for injectors.
+		const kinds = new Map(wellResults.map((r) => [r.metadata.customer_asset_id ?? '', isInjectorId(r.metadata.customer_asset_id ?? '', r.metadata.asset_name)]));
+		const dailyResults = await getData({
+			assets: [...kinds].map(([id, injector]) => ({ type: 'well' as const, customer_asset_id: id, tags: [injector ? INJECTOR_DAILY_TAG : PRODUCER_DAILY_TAG] })),
+			start: now - WELL_DAYS * DAY_MS,
+			end: now
+		});
+		const dailyById = new Map(dailyResults.map((r) => [r.metadata.customer_asset_id ?? '', r]));
+		for (const w of Object.values(wells)) {
+			const r = dailyById.get(w.customerAssetId);
+			w.daily = wellDays(r, kinds.get(w.customerAssetId) ?? false, todayUtc);
+			for (const e of r?.errors ?? []) warnings.push(`${w.customerAssetId}: ${e}`);
+		}
+
 		const leaseResults = await getData({
 			assets: assets.leases.map((id) => ({ type: 'lease' as const, customer_asset_id: id, tags: LEASE_TAGS })),
 			start: now - LEASE_DAYS * DAY_MS,
 			end: now
 		});
-		const todayUtc = new Date(now).toISOString().slice(0, 10);
 		const leases = leaseResults.map((r) => toLease(r, todayUtc));
 		for (const r of leaseResults) for (const e of r.errors) warnings.push(`${r.metadata.customer_asset_id}: ${e}`);
 

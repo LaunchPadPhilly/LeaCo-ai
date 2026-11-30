@@ -51,7 +51,7 @@ export type InjectorPeriod = {
  * assumed idle.
  */
 export function injectorPeriod(asset: OpsAsset, p: Period): InjectorPeriod {
-	// No report history (Amplified mode): Amplified has no injection data, so this is unknown.
+	// No daily history (no report, or no Amplified injection reading): unknown.
 	if (!asset.days.length) return { status: 'nodata', volume: null, daysTaking: 0 };
 	let daysTaking = 0;
 	let volume = 0;

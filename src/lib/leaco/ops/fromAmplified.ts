@@ -1,9 +1,7 @@
-import type { DailyReport } from '../dailyReport';
 import layers from '../reference/layers.json' with { type: 'json' };
 import reference from '../reference/wells.json' with { type: 'json' };
-import { reconcile } from '../rules';
-import { leaseArea, type LiveSnapshot } from './live';
-import type { AreaDay, AreaKey, DayTotal, OpsAsset, OpsData, Polygon, Ring, LonLat } from './types';
+import { leaseArea, type LiveSnapshot, type LiveWell } from './live';
+import type { AreaDay, AreaKey, AssetDay, DayTotal, OpsAsset, OpsData, Polygon, Ring, LonLat } from './types';
 
 /**
  * Dashboard data built from the live Amplified API plus public state records, for environments
@@ -12,12 +10,14 @@ import type { AreaDay, AreaKey, DayTotal, OpsAsset, OpsData, Polygon, Ring, LonL
  * null so the page reports it as missing. Nothing is estimated.
  *
  * - Dates are the Amplified lease ledger's complete UTC days (last 30).
- * - Oil and produced water come from the ledger. Water injected, injector volumes and
- *   day-by-day well status are not in Amplified.
- * - Where a LeaCo Daily Report exists for a day (synced from Dropbox), it fills that day's
- *   water injected (total and by area), wells running and injectors taking water, from the
- *   report header. Days without a report keep those null.
- * - Each well's status is Amplified's current reading (`liveStatus`).
+ * - Oil, produced water and water injected (total and by area) come from the lease ledger;
+ *   a lease's water injected is the sum of its injectors.
+ * - Wells running: producers whose measured runtime that day was above zero, of the producers
+ *   with a reading that day. Injectors taking water: injectors that injected above zero, of
+ *   the injectors with a reading that day. A day with no readings is null.
+ * - Each producer's status is Amplified's current reading (`liveStatus`). Each injector's day is
+ *   "taking water" above zero barrels, "idle" at zero, and no data without a reading; Amplified
+ *   can't tell "stuck" (pressure but no flow) day by day, so that is never set here.
  * - Location, API number, operator and land type come from NM OCD records, through the
  *   reviewed link in reference/wells.json. Unlinked wells have none: listed, not mapped.
  */
@@ -30,33 +30,47 @@ const polygons = (g: Geometry): Polygon[] => (g.type === 'Polygon' ? [g.coordina
 /** Amplified lease names use spaces ("Myers Langlie Mattix Unit"); the area rule reads either form. */
 const areaOfLease = (leaseName: string | null): AreaKey => leaseArea((leaseName ?? '').replace(/\s+/g, '_'));
 
-/** Report lease rows → area. A lease name that matches none is left out of the area split. */
-function areaOfReportLease(name: string): AreaKey | null {
-	if (/mlmu|myers|langlie/i.test(name)) return 'mlmu';
-	if (/eumont|\beeu\b/i.test(name)) return 'eeu';
-	if (/rhodes|wills|yates/i.test(name)) return 'rw';
-	return null;
+const isInjector = (w: Pick<LiveWell, 'customerAssetId' | 'name'>) => /-INJ$/i.test(w.customerAssetId) || /injector/i.test(w.name);
+
+/** An injector's days lined up with `dates`, from its daily barrels. */
+function injectorDays(w: LiveWell, dates: string[]): AssetDay[] {
+	const byDay = new Map((w.daily ?? []).map((d) => [d.day, d.value]));
+	return dates.map((day) => {
+		const v = byDay.get(day) ?? null;
+		return {
+			status: v === null ? null : v > 0 ? 'take' : 'idle',
+			volume: v,
+			pressure: null,
+			volumeSource: v === null ? 'no-reading' : 'reading',
+			groupedSmall: false,
+			runtime: null,
+			notes: []
+		};
+	});
 }
 
-function reportAreaWater(r: DailyReport | undefined, area: AreaKey): number | null {
-	if (!r) return null;
-	let sum = 0;
-	let n = 0;
-	for (const [name, row] of Object.entries(r.leases)) {
-		if (areaOfReportLease(name) !== area || row.water === null) continue;
-		sum += row.water;
-		n++;
+/** [above zero, with a reading] across `wells` on `day`, or null when none has a reading. */
+function countOn(wells: LiveWell[], day: string): [number, number] | null {
+	let on = 0;
+	let read = 0;
+	for (const w of wells) {
+		const v = w.daily?.find((d) => d.day === day)?.value;
+		if (v === null || v === undefined) continue;
+		read++;
+		if (v > 0) on++;
 	}
-	return n ? sum : null;
+	return read ? [on, read] : null;
 }
 
-export function opsFromAmplified(s: LiveSnapshot, reports: DailyReport[] = []): OpsData {
+export function opsFromAmplified(s: LiveSnapshot): OpsData {
 	const allDays = [...new Set(s.leases.flatMap((l) => l.days.map((d) => d.day)))].sort();
 	const shown = allDays.slice(-SHOWN_DAYS);
 	const dates = shown.length ? shown : [s.syncedAt.slice(0, 10)];
-	const reportFor = new Map(reports.map((r) => [r.date, r]));
+	const wellList = Object.values(s.wells);
+	const producers = wellList.filter((w) => !isInjector(w));
+	const injectors = wellList.filter(isInjector);
 
-	const sumFor = (day: string, field: 'oil' | 'water', area?: AreaKey): number | null => {
+	const sumFor = (day: string, field: 'oil' | 'water' | 'injected', area?: AreaKey): number | null => {
 		let sum = 0;
 		let n = 0;
 		for (const l of s.leases) {
@@ -82,18 +96,18 @@ export function opsFromAmplified(s: LiveSnapshot, reports: DailyReport[] = []): 
 	};
 
 	const totals: DayTotal[] = dates.map((day) => ({
-		water: reportFor.get(day)?.water ?? null,
+		water: shown.length ? sumFor(day, 'injected') : null,
 		oil: shown.length ? sumFor(day, 'oil') : null,
 		producedWater: shown.length ? sumFor(day, 'water') : null,
-		injectorsTaking: reportFor.get(day)?.inj_taking ?? null,
-		wellsRunning: reportFor.get(day)?.wells_running ?? null
+		injectorsTaking: shown.length ? countOn(injectors, day) : null,
+		wellsRunning: shown.length ? countOn(producers, day) : null
 	}));
 	const areas = Object.fromEntries(
 		AREAS.map((a) => [
 			a,
 			dates.map(
 				(day): AreaDay => ({
-					water: reportAreaWater(reportFor.get(day), a),
+					water: shown.length ? sumFor(day, 'injected', a) : null,
 					oil: shown.length ? sumFor(day, 'oil', a) : null,
 					oil30: shown.length ? oil30(day, a) : null,
 					producedWater: shown.length ? sumFor(day, 'water', a) : null
@@ -108,7 +122,7 @@ export function opsFromAmplified(s: LiveSnapshot, reports: DailyReport[] = []): 
 		return {
 			key: w.key,
 			name: ref?.name ?? w.name,
-			kind: (ref?.kind as OpsAsset['kind'] | undefined) ?? (/-INJ$/i.test(w.customerAssetId) || /injector/i.test(w.name) ? 'injector' : 'well'),
+			kind: (ref?.kind as OpsAsset['kind'] | undefined) ?? (isInjector(w) ? 'injector' : 'well'),
 			area: (ref?.area as AreaKey | undefined) ?? areaOfLease(w.leaseName),
 			lon: ref?.lon ?? null,
 			lat: ref?.lat ?? null,
@@ -127,7 +141,7 @@ export function opsFromAmplified(s: LiveSnapshot, reports: DailyReport[] = []): 
 			runtime7: null,
 			runtime13: null,
 			controlMode: null,
-			days: [],
+			days: isInjector(w) && w.daily?.length ? injectorDays(w, dates) : [],
 			liveStatus: w.status
 		};
 	});
@@ -146,10 +160,9 @@ export function opsFromAmplified(s: LiveSnapshot, reports: DailyReport[] = []): 
 		texas: polygons(layers.texas as Geometry),
 		routes: layers.routes.map((r) => ({ from: r.a, to: r.b, miles: r.mi, via: r.via as [string, number][], lines: r.g as LonLat[][] })),
 		roadGaps: layers.roadGaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g as LonLat[] })),
-		reconciliation: Object.fromEntries(dates.filter((d) => reportFor.has(d)).map((d) => [d, reconcile(reportFor.get(d)!).status])),
-		source: dates.some((d) => reportFor.has(d))
-			? 'Amplified Customer API (live), LeaCo Daily Reports from Dropbox (injection and header counts), and NM OCD state well records (locations)'
-			: 'Amplified Customer API (live) and NM OCD state well records (locations)'
+		// Reconciliation checks a daily report's rows against its total; there are no reports here.
+		reconciliation: {},
+		source: 'Amplified Customer API (live) and NM OCD state well records (locations)'
 	};
 }
 

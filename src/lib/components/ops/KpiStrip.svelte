@@ -2,14 +2,19 @@
 	import { changeWords, fmt } from '$lib/leaco/ops/format';
 	import type { Headline } from '$lib/leaco/ops/summary';
 
-	let { h, endLabel, priorLabel }: { h: Headline; endLabel: string; priorLabel: string | null } = $props();
+	let {
+		h,
+		endLabel,
+		priorLabel,
+		amplified = false
+	}: { h: Headline; endLabel: string; priorLabel: string | null; amplified?: boolean } = $props();
 
 	type Tile = { label: string; help: string; value: string; unit?: string; sub: string | null; delta: number | null; note?: string };
 
 	const tiles = $derived.by((): Tile[] => {
 		const vsPrior = (d: number | null, dp = 0) => (d === null || !priorLabel ? null : `${changeWords(d, dp)} from ${priorLabel}`);
 		const injNote =
-			h.injectors && h.injectorRowsTaking !== h.injectors[0]
+			!amplified && h.injectors && h.injectorRowsTaking !== h.injectors[0]
 				? `Report header. The injector table shows ${h.injectorRowsTaking} with water going in.`
 				: undefined;
 		return [
@@ -31,14 +36,18 @@
 			},
 			{
 				label: 'Wells running',
-				help: 'Producing wells the report lists as running.',
+				help: amplified
+					? 'Producing wells Amplified measured running that day, of those with a runtime reading.'
+					: 'Producing wells the report lists as running.',
 				value: h.wells ? `${h.wells[0]} / ${h.wells[1]}` : 'No data',
 				sub: h.single ? vsPrior(h.wellsChange) : `on ${endLabel}`,
 				delta: h.single ? h.wellsChange : null
 			},
 			{
 				label: 'Injectors taking water',
-				help: 'Injectors push water underground. Each one taking water is earning revenue.',
+				help: amplified
+					? 'Injectors push water underground. Each one taking water is earning revenue. Counted from Amplified’s daily injected barrels, of the injectors with a reading that day.'
+					: 'Injectors push water underground. Each one taking water is earning revenue.',
 				value: h.injectors ? `${h.injectors[0]} / ${h.injectors[1]}` : 'No data',
 				sub: h.single ? vsPrior(h.injectorsChange) : `on ${endLabel}`,
 				delta: h.single ? h.injectorsChange : null,
