@@ -13,7 +13,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_1",
+    "customerAssetId": "EU-001-PRD",
     "amplifiedId": 6799,
     "status": "confirmed",
     "note": null
@@ -31,7 +31,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_3",
+    "customerAssetId": "EU-003-PRD",
     "amplifiedId": 6500,
     "status": "confirmed",
     "note": null
@@ -49,7 +49,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_5",
+    "customerAssetId": "EU-005-PRD",
     "amplifiedId": 6798,
     "status": "confirmed",
     "note": null
@@ -67,7 +67,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_13",
+    "customerAssetId": "EU-013-PRD",
     "amplifiedId": 4724,
     "status": "confirmed",
     "note": null
@@ -85,7 +85,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_15",
+    "customerAssetId": "EU-015-PRD",
     "amplifiedId": 4727,
     "status": "confirmed",
     "note": null
@@ -103,7 +103,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_17",
+    "customerAssetId": "EU-017-PRD",
     "amplifiedId": 6800,
     "status": "confirmed",
     "note": null
@@ -121,7 +121,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_19",
+    "customerAssetId": "EU-019-PRD",
     "amplifiedId": 3635,
     "status": "confirmed",
     "note": null
@@ -139,7 +139,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_21",
+    "customerAssetId": "EU-021-PRD",
     "amplifiedId": 4757,
     "status": "confirmed",
     "note": null
@@ -157,7 +157,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_23",
+    "customerAssetId": "EU-023-PRD",
     "amplifiedId": 6638,
     "status": "confirmed",
     "note": null
@@ -175,7 +175,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_24",
+    "customerAssetId": "EU-024-PRD",
     "amplifiedId": 6508,
     "status": "confirmed",
     "note": null
@@ -193,7 +193,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_26",
+    "customerAssetId": "EU-026-PRD",
     "amplifiedId": 4801,
     "status": "confirmed",
     "note": null
@@ -211,7 +211,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_29",
+    "customerAssetId": "EU-029-PRD",
     "amplifiedId": 4921,
     "status": "confirmed",
     "note": null
@@ -229,7 +229,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_31",
+    "customerAssetId": "EU-031-PRD",
     "amplifiedId": 4920,
     "status": "confirmed",
     "note": null
@@ -247,7 +247,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_34",
+    "customerAssetId": "EU-034-PRD",
     "amplifiedId": 3642,
     "status": "confirmed",
     "note": null
@@ -265,7 +265,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_40",
+    "customerAssetId": "EU-040-PRD",
     "amplifiedId": 6793,
     "status": "confirmed",
     "note": null
@@ -283,7 +283,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_42",
+    "customerAssetId": "EU-042-PRD",
     "amplifiedId": 6794,
     "status": "confirmed",
     "note": null
@@ -301,7 +301,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_201",
+    "customerAssetId": "EU-201-PRD",
     "amplifiedId": 6797,
     "status": "confirmed",
     "note": null
@@ -319,7 +319,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_202",
+    "customerAssetId": "EU-202-PRD",
     "amplifiedId": 6796,
     "status": "confirmed",
     "note": null
@@ -337,7 +337,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_203",
+    "customerAssetId": "EU-203-PRD",
     "amplifiedId": 6795,
     "status": "confirmed",
     "note": null
@@ -355,10 +355,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_9",
+    "customerAssetId": "EU-009-INJ",
     "amplifiedId": 5972,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -373,10 +373,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_11",
+    "customerAssetId": "EU-011-INJ",
     "amplifiedId": 5016,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -391,10 +391,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_14",
+    "customerAssetId": "EU-014-INJ",
     "amplifiedId": 4943,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -409,10 +409,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_18",
+    "customerAssetId": "EU-018-INJ",
     "amplifiedId": 4932,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -427,10 +427,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_20",
+    "customerAssetId": "EU-020-INJ",
     "amplifiedId": 4924,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -445,10 +445,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_25",
+    "customerAssetId": "EU-025-INJ",
     "amplifiedId": 3707,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -463,10 +463,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_28",
+    "customerAssetId": "EU-028-INJ",
     "amplifiedId": 5959,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -481,10 +481,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_35",
+    "customerAssetId": "EU-035-INJ",
     "amplifiedId": 5962,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -499,10 +499,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_36",
+    "customerAssetId": "EU-036-INJ",
     "amplifiedId": 5963,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -517,10 +517,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "East_Eumont_Unit_41",
+    "customerAssetId": "EU-041-INJ",
     "amplifiedId": 5967,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -535,7 +535,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mary_E_Wills_A_Federal_1",
+    "customerAssetId": "MEWAF-001-PRD",
     "amplifiedId": 6856,
     "status": "confirmed",
     "note": null
@@ -553,7 +553,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mary_E_Wills_A_Federal_2",
+    "customerAssetId": "MEWAF-002-PRD",
     "amplifiedId": 6455,
     "status": "confirmed",
     "note": null
@@ -571,7 +571,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mary_E_Wills_A_Federal_3",
+    "customerAssetId": "MEWAF-003-PRD",
     "amplifiedId": 6452,
     "status": "confirmed",
     "note": null
@@ -589,7 +589,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mary_E_Wills_A_Federal_4",
+    "customerAssetId": "MEWAF-004-PRD",
     "amplifiedId": 6859,
     "status": "confirmed",
     "note": null
@@ -607,7 +607,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mary_E_Wills_A_Federal_5",
+    "customerAssetId": "MEWAF-005-PRD",
     "amplifiedId": 6858,
     "status": "confirmed",
     "note": null
@@ -625,7 +625,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mary_E_Wills_A_Federal_17",
+    "customerAssetId": "MEWAF-017-PRD",
     "amplifiedId": 6242,
     "status": "confirmed",
     "note": null
@@ -643,7 +643,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mary_E_Wills_A_Federal_18",
+    "customerAssetId": "MEWAF-018-PRD",
     "amplifiedId": 6339,
     "status": "confirmed",
     "note": null
@@ -661,7 +661,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_Mr_Wills_Federal_2",
+    "customerAssetId": "MRWF-002-PRD",
     "amplifiedId": 6264,
     "status": "confirmed",
     "note": null
@@ -679,7 +679,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mr_Wills_Federal_3",
+    "customerAssetId": "MRWF-003-PRD",
     "amplifiedId": 6293,
     "status": "confirmed",
     "note": null
@@ -697,7 +697,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Mr_Wills_Federal_4",
+    "customerAssetId": "MRWF-004-PRD",
     "amplifiedId": 6340,
     "status": "confirmed",
     "note": null
@@ -715,7 +715,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Wills_Federal_8",
+    "customerAssetId": "WF-008-PRD",
     "amplifiedId": 6855,
     "status": "confirmed",
     "note": null
@@ -733,7 +733,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_29",
+    "customerAssetId": "MLM-029-PRD",
     "amplifiedId": 6812,
     "status": "confirmed",
     "note": null
@@ -751,7 +751,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_38",
+    "customerAssetId": "MLM-038-PRD",
     "amplifiedId": 5890,
     "status": "confirmed",
     "note": null
@@ -769,7 +769,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_74",
+    "customerAssetId": "MLM-074-PRD",
     "amplifiedId": 5900,
     "status": "confirmed",
     "note": null
@@ -787,7 +787,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_82",
+    "customerAssetId": "MLM-082-PRD",
     "amplifiedId": 5916,
     "status": "confirmed",
     "note": null
@@ -805,7 +805,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_98",
+    "customerAssetId": "MLM-098-PRD",
     "amplifiedId": 6804,
     "status": "confirmed",
     "note": null
@@ -823,7 +823,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_100",
+    "customerAssetId": "MLM-100-PRD",
     "amplifiedId": 6813,
     "status": "confirmed",
     "note": null
@@ -841,7 +841,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_116",
+    "customerAssetId": "MLM-116-PRD",
     "amplifiedId": 5911,
     "status": "confirmed",
     "note": null
@@ -859,7 +859,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_139",
+    "customerAssetId": "MLM-139-PRD",
     "amplifiedId": 6815,
     "status": "confirmed",
     "note": null
@@ -877,7 +877,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_158",
+    "customerAssetId": "MLM-158-PRD",
     "amplifiedId": 6568,
     "status": "confirmed",
     "note": null
@@ -895,7 +895,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_162",
+    "customerAssetId": "MLM-162-PRD",
     "amplifiedId": 6817,
     "status": "confirmed",
     "note": null
@@ -913,7 +913,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_174",
+    "customerAssetId": "MLM-174-PRD",
     "amplifiedId": 6809,
     "status": "confirmed",
     "note": null
@@ -931,7 +931,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_191",
+    "customerAssetId": "MLM-191-PRD",
     "amplifiedId": 6811,
     "status": "confirmed",
     "note": null
@@ -949,7 +949,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_197",
+    "customerAssetId": "MLM-197-PRD",
     "amplifiedId": 6810,
     "status": "confirmed",
     "note": null
@@ -967,7 +967,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_201",
+    "customerAssetId": "MLM-201-PRD",
     "amplifiedId": 5819,
     "status": "confirmed",
     "note": null
@@ -985,7 +985,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_213",
+    "customerAssetId": "MLM-213-PRD",
     "amplifiedId": 5857,
     "status": "confirmed",
     "note": null
@@ -1003,7 +1003,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_240",
+    "customerAssetId": "MLM-240-PRD",
     "amplifiedId": 6814,
     "status": "confirmed",
     "note": null
@@ -1021,7 +1021,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_247",
+    "customerAssetId": "MLM-247-PRD",
     "amplifiedId": 5807,
     "status": "confirmed",
     "note": null
@@ -1039,7 +1039,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_261",
+    "customerAssetId": "MLM-261-PRD",
     "amplifiedId": 6572,
     "status": "confirmed",
     "note": null
@@ -1057,7 +1057,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_265",
+    "customerAssetId": "MLM-265-PRD",
     "amplifiedId": 6803,
     "status": "confirmed",
     "note": null
@@ -1075,7 +1075,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_266",
+    "customerAssetId": "MLM-266-PRD",
     "amplifiedId": 6805,
     "status": "confirmed",
     "note": null
@@ -1093,7 +1093,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_268",
+    "customerAssetId": "MLM-268-PRD",
     "amplifiedId": 6807,
     "status": "confirmed",
     "note": null
@@ -1111,7 +1111,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_271",
+    "customerAssetId": "MLM-271-PRD",
     "amplifiedId": 6808,
     "status": "confirmed",
     "note": null
@@ -1129,7 +1129,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_273",
+    "customerAssetId": "MLM-273-PRD",
     "amplifiedId": 7521,
     "status": "confirmed",
     "note": null
@@ -1147,7 +1147,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_275",
+    "customerAssetId": "MLM-275-PRD",
     "amplifiedId": 6819,
     "status": "confirmed",
     "note": null
@@ -1165,7 +1165,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_Myers_Langlie_Mattix_Unit_182",
+    "customerAssetId": "MLM-182-PRD",
     "amplifiedId": 6818,
     "status": "confirmed",
     "note": null
@@ -1183,7 +1183,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_71_Injector",
+    "customerAssetId": "MLM-071-INJ",
     "amplifiedId": 5895,
     "status": "confirmed",
     "note": null
@@ -1201,7 +1201,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_99_Injector",
+    "customerAssetId": "MLM-099-INJ",
     "amplifiedId": 5945,
     "status": "confirmed",
     "note": null
@@ -1219,7 +1219,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_103_Injector",
+    "customerAssetId": "MLM-103-INJ",
     "amplifiedId": 5958,
     "status": "confirmed",
     "note": null
@@ -1237,10 +1237,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_105",
+    "customerAssetId": "MLM-105-INJ",
     "amplifiedId": 6686,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -1255,7 +1255,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_141_Injector",
+    "customerAssetId": "MLM-141-INJ",
     "amplifiedId": 5835,
     "status": "confirmed",
     "note": null
@@ -1273,7 +1273,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_170_Injector",
+    "customerAssetId": "MLM-170-INJ",
     "amplifiedId": 5826,
     "status": "confirmed",
     "note": null
@@ -1290,7 +1290,12 @@
    "stateName": "MYERS LANGLIE MATTIX UNIT #204",
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
-   "amplified": null
+   "amplified": {
+    "customerAssetId": "MLM-204-INJ",
+    "amplifiedId": 5964,
+    "status": "confirmed",
+    "note": null
+   }
   },
   {
    "key": "MLMU-212",
@@ -1304,7 +1309,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_212_Injector",
+    "customerAssetId": "MLM-212-INJ",
     "amplifiedId": 5850,
     "status": "confirmed",
     "note": null
@@ -1322,7 +1327,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_239_Injector",
+    "customerAssetId": "MLM-239-INJ",
     "amplifiedId": 5981,
     "status": "confirmed",
     "note": null
@@ -1340,7 +1345,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_241_Injector",
+    "customerAssetId": "MLM-241-INJ",
     "amplifiedId": 6002,
     "status": "confirmed",
     "note": null
@@ -1358,10 +1363,10 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_244",
+    "customerAssetId": "MLM-244-INJ",
     "amplifiedId": 5970,
-    "status": "probable",
-    "note": "Amplified names it a well; LeaCo list says injector"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -1376,7 +1381,7 @@
    "operator": "J R OIL, LTD. CO.",
    "landType": "Private",
    "amplified": {
-    "customerAssetId": "Myers_Langlie_Mattix_Unit_246_Injector",
+    "customerAssetId": "MLM-246-INJ",
     "amplifiedId": 5861,
     "status": "confirmed",
     "note": null
@@ -1394,7 +1399,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Rhodes_NCT_COOP_Fed._Com_1_1",
+    "customerAssetId": "RNCF1-001-PRD",
     "amplifiedId": 6484,
     "status": "confirmed",
     "note": null
@@ -1412,7 +1417,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Rhodes_NCT_COOP_Fed._Com_1_2",
+    "customerAssetId": "RNCF1-002-PRD",
     "amplifiedId": 6344,
     "status": "confirmed",
     "note": null
@@ -1430,7 +1435,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Rhodes_Yates_COOP_Fed_Com_2_1",
+    "customerAssetId": "RYCF2-001-PRD",
     "amplifiedId": 6848,
     "status": "confirmed",
     "note": null
@@ -1448,7 +1453,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Rhodes_Yates_COOP_Fed_Com_3_1",
+    "customerAssetId": "RYCF3-001-PRD",
     "amplifiedId": 6854,
     "status": "confirmed",
     "note": null
@@ -1466,7 +1471,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Rhodes_Yates_Unit_16",
+    "customerAssetId": "RYU-016-PRD",
     "amplifiedId": 6486,
     "status": "confirmed",
     "note": null
@@ -1484,7 +1489,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Rhodes_Yates_Unit_17",
+    "customerAssetId": "RYU-017-PRD",
     "amplifiedId": 6380,
     "status": "confirmed",
     "note": null
@@ -1502,7 +1507,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "W_H_Rhodes_23_B_Federal_NCT-1_29",
+    "customerAssetId": "WHRB-029-PRD",
     "amplifiedId": 6850,
     "status": "confirmed",
     "note": null
@@ -1520,10 +1525,10 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "W_H_Rhodes_B_Federal_NCT-1_24",
+    "customerAssetId": "WHRB-020-PRD",
     "amplifiedId": 6851,
-    "status": "conflict",
-    "note": "ID says #24 but name says #20; LeaCo list has no ID for WHRB #20"
+    "status": "confirmed",
+    "note": null
    }
   },
   {
@@ -1538,7 +1543,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "W_H_Rhodes_B_Federal_NCT-1_25",
+    "customerAssetId": "WHRB-025-PRD",
     "amplifiedId": 6849,
     "status": "confirmed",
     "note": null
@@ -1556,7 +1561,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "W_H_Rhodes_B_Federal_NCT-1_#21",
+    "customerAssetId": "WHRB-021-PRD",
     "amplifiedId": 6852,
     "status": "confirmed",
     "note": null
@@ -1574,7 +1579,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_Rhodes_NCT_COOP_Fed._Com_1_3",
+    "customerAssetId": "RNCF1-003-PRD",
     "amplifiedId": 6346,
     "status": "confirmed",
     "note": null
@@ -1592,7 +1597,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_Rhodes_Yates_Coop_Fed_Com_4_#1",
+    "customerAssetId": "RYCF4-001-PRD",
     "amplifiedId": 6230,
     "status": "confirmed",
     "note": null
@@ -1610,7 +1615,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Well_Rhodes_Yates_Coop_Fed_Com_5_1",
+    "customerAssetId": "RYCF5-001-PRD",
     "amplifiedId": 6244,
     "status": "confirmed",
     "note": null
@@ -1628,7 +1633,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_Rhodes_Yates_Unit_15",
+    "customerAssetId": "RYU-015-PRD",
     "amplifiedId": 6361,
     "status": "confirmed",
     "note": null
@@ -1646,7 +1651,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_WH_Rhodes_A_Federal_7",
+    "customerAssetId": "WHRA-007-PRD",
     "amplifiedId": 6239,
     "status": "confirmed",
     "note": null
@@ -1664,7 +1669,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_WH_Rhodes_B_Fed_NCT_1_28",
+    "customerAssetId": "WHRB-028-PRD",
     "amplifiedId": 6373,
     "status": "confirmed",
     "note": null
@@ -1682,7 +1687,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_WH_Rhodes_B_Fed_NCT_1_31",
+    "customerAssetId": "WHRB-031-PRD",
     "amplifiedId": 6371,
     "status": "confirmed",
     "note": null
@@ -1700,7 +1705,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "WH_Rhodes_B_Federal_NCT-1_24",
+    "customerAssetId": "WHRB-024-PRD",
     "amplifiedId": 6362,
     "status": "confirmed",
     "note": null
@@ -1718,7 +1723,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Rhodes_Yates_Unit_6_Injector",
+    "customerAssetId": "RYU-006-INJ",
     "amplifiedId": 6439,
     "status": "confirmed",
     "note": null
@@ -1736,7 +1741,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Rhodes_Yates_Unit_7_Injector",
+    "customerAssetId": "RYU-007-INJ",
     "amplifiedId": 6443,
     "status": "confirmed",
     "note": null
@@ -1754,7 +1759,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "State",
    "amplified": {
-    "customerAssetId": "Rhodes_Yates_Unit_8_Injector",
+    "customerAssetId": "RYU-008-INJ",
     "amplifiedId": 6438,
     "status": "confirmed",
     "note": null
@@ -1772,7 +1777,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Well_WH_Rhodes_A_Federal_5_Injector",
+    "customerAssetId": "WHRA-005-INJ",
     "amplifiedId": 6435,
     "status": "confirmed",
     "note": null
@@ -1790,7 +1795,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "WH_Rhodes_B_Federal_NCT-1_1_Injector",
+    "customerAssetId": "WHRB-001-INJ",
     "amplifiedId": 6370,
     "status": "confirmed",
     "note": null
@@ -1808,7 +1813,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "WH_Rhodes_B_Federal_NCT-1_4_Injector",
+    "customerAssetId": "WHRB-004-INJ",
     "amplifiedId": 6369,
     "status": "confirmed",
     "note": null
@@ -1826,7 +1831,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "WH_Rhodes_B_Federal_NCT-1_5_Injector",
+    "customerAssetId": "WHRB-005-INJ",
     "amplifiedId": 6447,
     "status": "confirmed",
     "note": null
@@ -1844,7 +1849,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Wills_Federal_14",
+    "customerAssetId": "WF-014-PRD",
     "amplifiedId": 6376,
     "status": "confirmed",
     "note": null
@@ -1862,7 +1867,7 @@
    "operator": "LeaCo Operating, LLC",
    "landType": "Federal",
    "amplified": {
-    "customerAssetId": "Wills_Federal_15",
+    "customerAssetId": "WF-015-PRD",
     "amplifiedId": 6379,
     "status": "confirmed",
     "note": null
