@@ -14,7 +14,11 @@
 - Sessions are `httpOnly`, `SameSite=Lax`, `Secure` in production. Tokens are stored
   only as SHA-256 hashes and shown to the user exactly once.
 - Google login checks the signed `hd` claim against `GOOGLE_ALLOWED_DOMAIN`, never the
-  email string alone.
+  email string alone. The one other way in is an address an admin invited by name in `/admin`
+  (an existing `INVITED` or `ACTIVE` user row), and only with Google's `email_verified`; this
+  is how people outside the allowed domains, including personal Google accounts, sign in
+  (`src/lib/server/auth/loginPolicy.ts`). Removing a domain does not lock out people from it
+  who already signed in; revoke their grants and group memberships.
 - Scope grants are explicit, auditable and revocable. Admin does **not** imply data
   access; an admin grants scopes to themself through the UI, leaving an audit event.
 - An OAuth token's effective scope is recomputed on every request as the intersection of
