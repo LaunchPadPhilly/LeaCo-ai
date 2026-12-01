@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { agoText, isOffline, leaseArea, parseAmplifiedTime } from '../../src/lib/leaco/ops/live';
+import { agoText, isOffline, leaseArea, dayPoints, parseAmplifiedTime, todaySoFar, todayToShow } from '../../src/lib/leaco/ops/live';
 import type { LiveSnapshot } from '../../src/lib/leaco/ops/live';
 
 const NOW = Date.parse('2026-11-20T21:15:00Z');
@@ -57,5 +57,65 @@ describe.skipIf(!existsSync(SNAP))(`saved Amplified snapshot (${SNAP})`, () => {
 		}
 		const today = s!.syncedAt.slice(0, 10);
 		expect(s!.leases.flatMap((l) => l.days).every((d) => d.day < today)).toBe(true);
+	});
+});
+
+describe('dayPoints', () => {
+	it('keeps the UTC day, turns Bad quality and non-numbers into null, and drops points without a date', () => {
+		expect(
+			dayPoints([
+				{ timestamp: '2026-11-30 00:00:00', value: 31445.4, quality: 'Good' },
+				{ timestamp: '2026-11-29 00:00:00', value: 12, quality: 'Bad' },
+				{ timestamp: '2026-11-28 00:00:00', value: null, quality: 'Good' },
+				{ timestamp: null, value: 5, quality: 'Good' },
+				{ timestamp: 'garbage', value: 5 }
+			])
+		).toEqual([
+			{ day: '2026-11-30', value: 31445.4 },
+			{ day: '2026-11-29', value: null },
+			{ day: '2026-11-28', value: null }
+		]);
+		expect(dayPoints(undefined)).toEqual([]);
+	});
+});
+
+describe('todaySoFar', () => {
+	it("sums only today's running totals and counts injectors taking water", () => {
+		const t = todaySoFar(
+			'2026-11-30',
+			'2026-11-30T20:26:00.000Z',
+			[[{ day: '2026-11-29', value: 38998.8 }, { day: '2026-11-30', value: 31445.4 }], [{ day: '2026-11-30', value: 0 }], [{ day: '2026-11-29', value: 5 }]],
+			[[{ day: '2026-11-30', value: 3339.14 }], [{ day: '2026-11-30', value: 0 }], [{ day: '2026-11-29', value: 10 }], [{ day: '2026-11-30', value: null }]]
+		);
+		expect(t.injected).toBeCloseTo(31445.4);
+		expect(t.injectorsTaking).toEqual([1, 2]);
+	});
+	it('reports nothing before any lease or injector has a value for today', () => {
+		const t = todaySoFar('2026-12-01', '2026-12-01T00:05:00.000Z', [[{ day: '2026-11-30', value: 1 }]], []);
+		expect(t.injected).toBeNull();
+		expect(t.injectorsTaking).toBeNull();
+	});
+});
+
+describe('todayToShow', () => {
+	const today = { day: '2026-11-30', asOf: '2026-11-30T20:26:00.000Z', injected: 31445.4, injectorsTaking: [11, 22] as [number, number] };
+	const at = (iso: string) => Date.parse(iso);
+
+	it('shows today while it is still the current UTC day and the selection ends on the latest day', () => {
+		expect(todayToShow(today, at('2026-11-30T23:59:00Z'), true)).toEqual(today);
+	});
+	it("hides yesterday's partial total after midnight UTC (a failed or not-yet-run sync)", () => {
+		expect(todayToShow(today, at('2026-12-01T00:05:00Z'), true)).toBeNull();
+	});
+	it('hides it when a past period is selected', () => {
+		expect(todayToShow(today, at('2026-11-30T21:00:00Z'), false)).toBeNull();
+	});
+	it('hides a zero or missing total, which right after midnight means not reported yet', () => {
+		expect(todayToShow({ ...today, injected: 0, injectorsTaking: [0, 22] }, at('2026-11-30T00:10:00Z'), true)).toBeNull();
+		expect(todayToShow({ ...today, injected: null, injectorsTaking: null }, at('2026-11-30T00:10:00Z'), true)).toBeNull();
+		expect(todayToShow(null, at('2026-11-30T00:10:00Z'), true)).toBeNull();
+	});
+	it('drops a zero injector count but keeps the water total', () => {
+		expect(todayToShow({ ...today, injectorsTaking: [0, 22] }, at('2026-11-30T21:00:00Z'), true)).toEqual({ ...today, injectorsTaking: null });
 	});
 });

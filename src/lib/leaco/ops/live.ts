@@ -64,10 +64,27 @@ export type LiveLease = {
 	days: LiveLeaseDay[];
 };
 
+/**
+ * Today's UTC day so far. Amplified keeps a running total of water injected through the day
+ * (it closes at UTC midnight); oil, produced water and runtime only exist once a day closes,
+ * so they are not here. Never mixed into the complete days above.
+ */
+export type LiveToday = {
+	day: string;
+	/** When these totals were read (the sync time). */
+	asOf: string;
+	/** Sum over leases of today's running total; null when no lease reported today yet. */
+	injected: number | null;
+	/** [injectors above zero so far today, injectors with a reading today], or null. */
+	injectorsTaking: [number, number] | null;
+};
+
 export type LiveSnapshot = {
 	syncedAt: string;
 	wells: Record<string, LiveWell>;
 	leases: LiveLease[];
+	/** Optional because snapshots saved before this field existed lack it. */
+	today?: LiveToday | null;
 	/** State-record wells with no usable Amplified link, and why. */
 	notLinked: Record<string, string>;
 	/** Requests that failed for part of the data; the rest is still shown. */
@@ -110,6 +127,61 @@ export function leaseArea(customerAssetId: string): AreaKey {
 	if (/^MLM$/i.test(customerAssetId) || /^Myers_Langlie_Mattix/i.test(customerAssetId)) return 'mlmu';
 	if (/^EU$/i.test(customerAssetId) || /^East_Eumont/i.test(customerAssetId)) return 'eeu';
 	return 'rw';
+}
+
+/** An Amplified day point as the sync reads it: `YYYY-MM-DD`, and null for Bad quality or a non-number. */
+export type DayPoint = { day: string; value: number | null };
+
+/**
+ * A daily tag's points stamped at the start of their UTC day (`daily_water_injected`,
+ * `daily_injected_volume`), as `{day, value}`. A point without a valid date is dropped; a Bad
+ * or non-numeric value is null, never zero.
+ */
+export function dayPoints(values: { timestamp?: string | null; value?: unknown; quality?: string }[] | undefined): DayPoint[] {
+	const out: DayPoint[] = [];
+	for (const p of values ?? []) {
+		const day = String(p.timestamp ?? '').slice(0, 10);
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+		const v = p.value;
+		out.push({ day, value: p.quality === 'Bad' || typeof v !== 'number' || !Number.isFinite(v) ? null : v });
+	}
+	return out;
+}
+
+/**
+ * Today's running totals from the same responses the sync already reads: each lease's
+ * `daily_water_injected` and each injector's `daily_injected_volume` point stamped today.
+ */
+export function todaySoFar(todayUtc: string, asOf: string, leases: DayPoint[][], injectors: DayPoint[][]): LiveToday {
+	let total: number | null = null;
+	for (const points of leases) {
+		const v = points.find((p) => p.day === todayUtc)?.value;
+		if (v === null || v === undefined) continue;
+		total = (total ?? 0) + v;
+	}
+	let on = 0;
+	let read = 0;
+	for (const days of injectors) {
+		const v = days.find((d) => d.day === todayUtc)?.value;
+		if (v === null || v === undefined) continue;
+		read++;
+		if (v > 0) on++;
+	}
+	return { day: todayUtc, asOf, injected: total, injectorsTaking: read ? [on, read] : null };
+}
+
+/**
+ * The partial day the page may show, or null. Only while it is still the current UTC day (a failed
+ * sync, or the minutes after midnight, leave yesterday's total in the snapshot), only when the
+ * selection ends on the latest complete day, and only once water has actually gone in today: a
+ * zero right after midnight UTC means "not reported yet", which would read as an outage.
+ */
+export function todayToShow(today: LiveToday | null | undefined, now: number, selectionEndsOnLatest: boolean): LiveToday | null {
+	if (!today || !selectionEndsOnLatest) return null;
+	if (today.day !== new Date(now).toISOString().slice(0, 10)) return null;
+	if (today.injected === null || today.injected <= 0) return null;
+	const taking = today.injectorsTaking && today.injectorsTaking[0] > 0 ? today.injectorsTaking : null;
+	return { ...today, injectorsTaking: taking };
 }
 
 /** A device that hasn't checked in for this long is reporting an old status. */

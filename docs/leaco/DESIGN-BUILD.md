@@ -27,6 +27,7 @@ local e2e screenshots before its PR opens.
 | 4 | Full map page (`/map`) with the reference map's filter panel; layers without data shown as not loaded | Built 2026-11-30 |
 | 4b | The reference map's remaining layers loaded (A4's separate task): public records (NM OCD wells; RRC wells, pipelines and survey sections; EIA NM pipelines) from committed `reference/public-records.json`, fetched when one is turned on, in every environment; LeaCo map-file layers (Winkler planned features, XRI supply area, Oncor, ONEOK) locally | Built 2026-11-30 |
 | 5 | Admin screens: users with switches (cards on phones), agents, connected apps, activity log | Built 2026-11-30 |
+| Rework | Overview: "Recent issues" replaces "Needs a contractor" (five newest stops of wells and injectors that were working yesterday or in the last 7 days, from Amplified's daily runtime and barrels; tickets stay on Issues) with a link to Issues; chart cards keep their bars along the bottom. Issues: grouped by property then Amplified lease, with a Locations filter and a kind filter | Built 2026-11-30 |
 | Match | Visual pass against the canvas: header (brand then nav from the left, open-issue badge on Issues, no name in the bar); Overview in the artboard's order (date heading, Latest day · 7 days · 30 days · Dates…, "Needs a contractor" beside "Right now", period cards, property cards, map card; data notes and smaller flags folded away); Settings with the section menu and profile card | Built 2026-11-30 |
 
 ## Not built

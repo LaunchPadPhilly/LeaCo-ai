@@ -28,24 +28,26 @@ test('home page shows the dashboard under the app header, without console errors
 	if (await page.getByRole('button', { name: 'Close menu' }).isVisible()) await page.getByRole('button', { name: 'Close menu' }).click();
 	expect(res?.status()).toBe(200);
 
-	// Direction A: today's date is the heading, then "Needs a contractor" and the period cards.
+	// Direction A: today's date is the heading, then "Recent issues" and the period cards.
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^\w+day, \w{3} \d{1,2}$/);
-	await expect(page.getByRole('heading', { name: 'Needs a contractor' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Recent issues' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: /^Latest day · / })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Water injected' })).toBeVisible();
 	await expect(page.getByRole('application')).toBeVisible();
 	await page.waitForTimeout(800); // let the initial fit settle
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-01-overview.png` });
 
-	// Select a property, then open an asset from "Needs a contractor".
+	// Select a property, then check the rows in "Recent issues".
 	await page.getByRole('button', { name: 'Show Myers Langlie Mattix on the map' }).click();
 	await page.waitForTimeout(900);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-02-mlmu.png` });
 
 	await page.getByRole('button', { name: '30 days' }).click();
-	// "Details" on a row opens that well's page.
-	const firstAlert = page.locator('section[aria-labelledby="needs-title"] li').getByRole('link', { name: /^Details for / }).first();
+	// A row's name opens that well's page; "Working yesterday" narrows the list.
+	const firstAlert = page.locator('section[aria-labelledby="needs-title"] li a.name').first();
 	if (await firstAlert.count()) await expect(firstAlert).toHaveAttribute('href', /^\/wells\//);
+	await page.getByRole('button', { name: 'Working yesterday' }).click();
+	await expect(page.getByRole('button', { name: 'Working yesterday' })).toHaveAttribute('aria-pressed', 'true');
 
 	// Ignore the favicon 404 the app shell already has; anything else is a failure.
 	expect(errors.filter((e) => !/favicon/i.test(e))).toEqual([]);
@@ -60,7 +62,7 @@ test('needs and numbers on top, map below; period control; wheel scrolls the pag
 
 	// Layout order (direction A): needs, then the period cards, then properties, then the map.
 	const top = async (name: string | RegExp) => (await page.getByRole('heading', { name }).first().boundingBox())!.y;
-	const needsTop = await top('Needs a contractor');
+	const needsTop = await top('Recent issues');
 	const periodTop = await top(/^Latest day · /);
 	const propsTop = await top('Properties');
 	const mapTop = await top(/^Map$/);
@@ -258,7 +260,7 @@ test('live Amplified panel shows current well status, and a linked well shows it
 	await page.goto('/');
 	await page.waitForLoadState('networkidle');
 
-	// Direction A: "Right now" beside "Needs a contractor"; the sync time is under the date.
+	// Direction A: "Right now" beside "Recent issues"; the sync time is under the date.
 	const panel = page.getByRole('region', { name: /Right now · live from Amplified/ });
 	await expect(panel).toBeVisible();
 	await expect(page.getByText(/Amplified synced/)).toBeVisible();
@@ -289,5 +291,5 @@ test('live Amplified panel shows current well status, and a linked well shows it
 test('old /dashboard links land on the home page', async ({ page }) => {
 	await page.goto('/dashboard');
 	await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
-	await expect(page.getByRole('heading', { name: 'Needs a contractor' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Recent issues' })).toBeVisible();
 });

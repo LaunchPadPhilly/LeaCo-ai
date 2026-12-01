@@ -31,9 +31,27 @@ test('Issues page lists open issues by tab, read-only for non-admins', async ({ 
 	expect(errors).toEqual([]);
 });
 
-test('Overview links to the Issues page from Needs a contractor', async ({ page }) => {
+test('Overview links to the Issues page from Recent issues', async ({ page }) => {
 	await page.goto('/');
 	await page.waitForLoadState('networkidle');
-	await page.locator('section[aria-labelledby="needs-title"]').getByRole('link', { name: 'Manage issues' }).click();
+	await page.locator('section[aria-labelledby="needs-title"]').getByRole('link', { name: /^See all .*issues by location/ }).click();
 	await expect(page).toHaveURL(/\/issues$/);
+});
+
+test('Issues group by property and lease, and filter by location', async ({ page }, info) => {
+	await page.goto('/issues');
+	await page.waitForLoadState('networkidle');
+	const rail = page.getByRole('navigation', { name: 'Locations' });
+	const picker = page.getByLabel('Location', { exact: true });
+	if (await rail.isVisible()) {
+		await expect(rail.getByRole('link', { name: /^All locations/ })).toHaveAttribute('aria-current', 'true');
+		await rail.getByRole('link', { name: /^East Eumont/ }).first().click();
+	} else {
+		await picker.selectOption('East Eumont|');
+	}
+	await expect(page).toHaveURL(/loc=East\+Eumont/);
+	// Only East Eumont's card (or the empty note) shows.
+	const headings = await page.locator('section.group h2').allTextContents();
+	expect(headings.every((h) => h === 'East Eumont')).toBe(true);
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-22-issues-by-location.png`, fullPage: true });
 });

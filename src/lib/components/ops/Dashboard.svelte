@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { agoText, LIVE_STALE_MS, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
+	import { agoText, LIVE_STALE_MS, todayToShow, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
 	import { opsFromAmplified, referenceNotInAmplified } from '$lib/leaco/ops/fromAmplified';
 	import LivePanel from './LivePanel.svelte';
 	import ChartCard from './ChartCard.svelte';
 	import type { FeatureInfo } from '$lib/leaco/ops/feature';
 	import { fmt } from '$lib/leaco/ops/format';
-	import { clampPeriod, periodLabel, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
+	import { clampPeriod, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
 	import { AREA_KEYS, PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
 	import { areaSummary, attention } from '$lib/leaco/ops/summary';
 	import type { AreaKey, OpsData, PropertyKey } from '$lib/leaco/ops/types';
 	import { needsContractor, withoutSetAside, type SetAside } from '$lib/leaco/ops/needs';
 	import AttentionList from './AttentionList.svelte';
-	import NeedsList from './NeedsList.svelte';
+	import RecentIssues from './RecentIssues.svelte';
 	import StatusKey from './StatusKey.svelte';
 	import PeriodPicker from './PeriodPicker.svelte';
 	import AssetDetail from './map/AssetDetail.svelte';
@@ -90,7 +90,6 @@
 	let mapSection: HTMLElement | undefined = $state();
 
 	const dates = $derived(ops.dates);
-	const pText = $derived(periodLabel(dates, period));
 	const endLabel = $derived(shortDay(dates[period.e]));
 	const priorLabel = $derived(period.e > 0 ? shortDay(dates[period.e - 1]) : null);
 	const summaries = $derived(Object.fromEntries(AREA_KEYS.map((k) => [k, areaSummary(ops, k, period)])) as Record<AreaKey, ReturnType<typeof areaSummary>>);
@@ -107,6 +106,19 @@
 	const injectors = $derived(ops.totals.map((t) => t.injectorsTaking?.[0] ?? null));
 
 	/** Direction A's heading is today's date in LeaCo's time zone (the same on server and browser). */
+	/**
+	 * Today's UTC day so far (water injected is a running total until midnight UTC), only while it
+	 * is still that UTC day and the selection ends on the latest day; see todayToShow.
+	 */
+	const todaySoFar = $derived(amplifiedMode ? todayToShow(liveSnap?.today, now, period.e === dates.length - 1) : null);
+	const todayWater = $derived(
+		todaySoFar && todaySoFar.injected !== null
+			? `Today so far: ${fmt(todaySoFar.injected)} bbl at ${todaySoFar.asOf.slice(11, 16)} UTC` +
+					(todaySoFar.injectorsTaking ? `, ${todaySoFar.injectorsTaking[0]} of ${todaySoFar.injectorsTaking[1]} reporting injectors taking water` : '') +
+					' (running total; the UTC day closes at midnight)'
+			: null
+	);
+	const todayOil = $derived(todaySoFar ? 'Today’s oil appears once Amplified closes the UTC day.' : null);
 	const today = $derived(new Date(now).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/Denver' }));
 	const latestDay = $derived(shortDay(dates[dates.length - 1]));
 
@@ -176,7 +188,7 @@
 		</header>
 
 		<div class="lead">
-			<NeedsList items={needs} periodText={pText} {setAside} />
+			<RecentIssues items={needs} live={liveSnap} />
 			<LivePanel
 				{live}
 				{now}
@@ -189,8 +201,8 @@
 		<section aria-labelledby="period-title" class="block">
 			<h2 id="period-title" class="eyebrow">{periodHeading}</h2>
 			<div class="charts">
-				<ChartCard title="Water injected" unit="bbl/day" values={ops.totals.map((t) => t.water)} {dates} {period} color="#1F5FBF" note={amplifiedMode ? 'Amplified injectors' : 'Daily reports'} />
-				<ChartCard title="Oil produced" unit="bbl/day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="#7A5A1E" decimals={1} note={amplifiedMode ? 'Amplified lease ledger' : 'Daily reports'} />
+				<ChartCard title="Water injected" unit="bbl/day" values={ops.totals.map((t) => t.water)} {dates} {period} color="#1F5FBF" note={amplifiedMode ? 'Amplified injectors' : 'Daily reports'} today={todayWater} />
+				<ChartCard title="Oil produced" unit="bbl/day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="#7A5A1E" decimals={1} note={amplifiedMode ? 'Amplified lease ledger' : 'Daily reports'} today={todayOil} />
 				{#if amplifiedMode}
 					<ChartCard title="Produced water" unit="bbl/day" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="#4A6A86" note="Amplified lease ledger" />
 				{:else}
