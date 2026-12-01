@@ -97,3 +97,9 @@ variable "ingest_alert_email" {
   type        = string
   default     = null
 }
+
+variable "db_credentials_from_rds_secret" {
+  description = "Read the database credential from the RDS-managed master secret instead of DATABASE_URL (Play 14 section D)."
+  type        = bool
+  default     = false
+}

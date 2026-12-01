@@ -77,4 +77,8 @@ module "environment" {
   db_manage_master_password = true # RDS-managed; credential never in state
   db_name                   = var.db_name
   db_deletion_protection    = var.db_deletion_protection
+
+  # The database credential comes from the RDS-managed secret itself, so AWS's 7-day rotation
+  # no longer leaves a stale password in DATABASE_URL (Play 14 section D).
+  db_credentials_from_rds_secret = var.db_credentials_from_rds_secret
 }

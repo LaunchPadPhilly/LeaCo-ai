@@ -42,10 +42,11 @@ resource "aws_ecs_task_definition" "web" {
       containerPort = local.web_port
       protocol      = "tcp"
     }]
-    secrets = [for key in local.web_secret_keys : {
+    secrets = concat([for key in local.web_secret_keys : {
       name      = key
       valueFrom = "${aws_secretsmanager_secret.app.arn}:${key}::"
-    }]
+    }], local.db_secrets)
+    environment = local.db_environment
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -77,10 +78,11 @@ resource "aws_ecs_task_definition" "mcp" {
       containerPort = local.mcp_port
       protocol      = "tcp"
     }]
-    secrets = [for key in local.mcp_secret_keys : {
+    secrets = concat([for key in local.mcp_secret_keys : {
       name      = key
       valueFrom = "${aws_secretsmanager_secret.app.arn}:${key}::"
-    }]
+    }], local.db_secrets)
+    environment = local.db_environment
     logConfiguration = {
       logDriver = "awslogs"
       options = {
