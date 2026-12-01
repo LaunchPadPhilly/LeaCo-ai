@@ -41,18 +41,14 @@ export function createGoogleAuthorizationUrl(state: string) {
 	url.searchParams.set('scope', 'openid email profile');
 	url.searchParams.set('redirect_uri', config.redirectUri);
 	url.searchParams.set('state', state);
-	// `hd` is a single-value account-picker hint only; it's not the security control.
-	// The real enforcement is the signed `hd` claim check in the callback against
-	// every allowed domain. Only hint when exactly one domain is configured.
-	if (config.allowedDomains.length === 1) url.searchParams.set('hd', config.allowedDomains[0]);
+	// No `hd` account-picker hint: invited people outside GOOGLE_ALLOWED_DOMAIN (another
+	// company's Workspace, or a personal Google account) must be able to choose their own
+	// account. Enforcement is in the callback (src/lib/server/auth/loginPolicy.ts).
 	url.searchParams.set('prompt', 'select_account');
 	return url;
 }
 
-export function isAllowedHostedDomain(hostedDomain: string | null, allowedDomains: string[]) {
-	if (!hostedDomain) return false;
-	return allowedDomains.includes(hostedDomain.toLowerCase());
-}
+export { isAllowedHostedDomain } from './loginPolicy';
 
 export async function exchangeGoogleAuthorizationCode(code: string): Promise<GoogleIdentity> {
 	const config = getGoogleAuthConfig();

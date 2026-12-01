@@ -1,5 +1,4 @@
 import { error, fail } from '@sveltejs/kit';
-import { env } from '$env/dynamic/private';
 import { prisma } from '$lib/server/prisma';
 import { requireAdminApi } from '$lib/server/auth/guards';
 import { createAgentToken } from '$lib/server/mcp/agentTokens';
@@ -273,21 +272,10 @@ export const actions: Actions = {
 			return fail(400, { screen: 'users', message: 'Enter a valid email address.' });
 		}
 
-		// An invite to a domain Google login itself would reject is a dead end —
-		// catch that here instead of leaving a stuck "Invited" row nobody can ever
-		// turn into "Active".
-		const allowedDomains = (env.GOOGLE_ALLOWED_DOMAIN ?? '')
-			.split(',')
-			.map((domain) => domain.trim().toLowerCase())
-			.filter(Boolean);
-		const domain = email.split('@')[1];
-		if (allowedDomains.length > 0 && !allowedDomains.includes(domain)) {
-			return fail(400, {
-				screen: 'users',
-				message: `${domain} isn't an allowed Workspace domain — they wouldn't be able to sign in.`
-			});
-		}
-
+		// Any address may be invited: the invite itself is what lets someone outside
+		// GOOGLE_ALLOWED_DOMAIN sign in (src/lib/server/auth/loginPolicy.ts). They still need
+		// a Google account for that exact address, and the OAuth client must be External
+		// and published (Play 03).
 		const existing = await prisma.user.findUnique({ where: { email } });
 		if (existing) {
 			return fail(400, {
