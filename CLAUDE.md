@@ -183,7 +183,13 @@ root's `variables.tf`. A key listed there but absent from the JSON fails task st
 in the JSON but not listed never reaches the container. Nothing enforces the match.
 
 **Both containers read the same `DATABASE_URL`.** ECS resolves secrets at task start, so
-a value change reaches a service only on redeploy — always redeploy both.
+a value change reaches a service only on redeploy — always redeploy both. **Except the
+password:** with `db_credentials_from_rds_secret` (UAT), the containers take the database
+credential from the RDS-managed master secret (`DB_HOST`/`DB_PORT`/`DB_NAME` environment,
+`DB_USERNAME`/`DB_PASSWORD` injected, and `DB_SECRET_ARN` for running servers to re-read the
+password after AWS's 7-day rotation), and those win over `DATABASE_URL`
+(`src/lib/server/databaseUrl.ts`, `rdsPassword.ts`; Play 14 section D). `prisma.config.ts`
+imports `databaseUrl.ts`, so both Dockerfiles copy it.
 
 ## Verification limits
 

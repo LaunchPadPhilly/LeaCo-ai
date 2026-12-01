@@ -12,6 +12,6 @@
 enable_https      = true
 activate_services = true
 image_uris = {
-  web = "851725317896.dkr.ecr.us-east-1.amazonaws.com/leaco-web:3bc0650da10fa1e323011b45ea893be015309163"
-  mcp = "851725317896.dkr.ecr.us-east-1.amazonaws.com/leaco-mcp:3bc0650da10fa1e323011b45ea893be015309163"
+  web = "851725317896.dkr.ecr.us-east-1.amazonaws.com/leaco-web:bb7376288dad2ef2cf9028f8aba26e763b115984"
+  mcp = "851725317896.dkr.ecr.us-east-1.amazonaws.com/leaco-mcp:bb7376288dad2ef2cf9028f8aba26e763b115984"
 }

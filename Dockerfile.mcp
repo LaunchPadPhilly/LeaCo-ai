@@ -64,6 +64,8 @@ COPY src/mcp-server ./src/mcp-server
 COPY src/lib/appConfig.ts ./src/lib/appConfig.ts
 COPY src/lib/server/mcp ./src/lib/server/mcp
 COPY src/lib/server/prisma.ts ./src/lib/server/prisma.ts
+COPY src/lib/server/databaseUrl.ts ./src/lib/server/databaseUrl.ts
+COPY src/lib/server/rdsPassword.ts ./src/lib/server/rdsPassword.ts
 COPY src/lib/server/amplified ./src/lib/server/amplified
 COPY src/lib/server/dropbox ./src/lib/server/dropbox
 COPY src/lib/server/documents ./src/lib/server/documents

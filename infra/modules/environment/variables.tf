@@ -288,3 +288,9 @@ variable "ingest_alert_email" {
   type        = string
   default     = null
 }
+
+variable "db_credentials_from_rds_secret" {
+  description = "Containers read the database credential from the RDS-managed master secret (DB_HOST/DB_PORT/DB_NAME/DB_USERNAME/DB_PASSWORD/DB_SECRET_ARN) instead of a copy inside DATABASE_URL, which went stale at every 7-day rotation. Needs create_rds and db_manage_master_password; create_task_role lets running servers re-read it after a rotation."
+  type        = bool
+  default     = false
+}
