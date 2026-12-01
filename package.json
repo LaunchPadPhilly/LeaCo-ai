@@ -49,6 +49,7 @@
 		"vitest": "^5.1.1"
 	},
 	"dependencies": {
+		"@aws-sdk/client-secrets-manager": "3.1170.0",
 		"@kenjiuno/msgreader": "^1.29.0",
 		"@modelcontextprotocol/sdk": "^1.32.1",
 		"@prisma/adapter-pg": "^7.10.0",

@@ -6,13 +6,13 @@
 	import ChartCard from './ChartCard.svelte';
 	import type { FeatureInfo } from '$lib/leaco/ops/feature';
 	import { fmt } from '$lib/leaco/ops/format';
-	import { clampPeriod, periodLabel, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
+	import { clampPeriod, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
 	import { AREA_KEYS, PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
 	import { areaSummary, attention } from '$lib/leaco/ops/summary';
 	import type { AreaKey, OpsData, PropertyKey } from '$lib/leaco/ops/types';
 	import { needsContractor, withoutSetAside, type SetAside } from '$lib/leaco/ops/needs';
 	import AttentionList from './AttentionList.svelte';
-	import NeedsList from './NeedsList.svelte';
+	import RecentIssues from './RecentIssues.svelte';
 	import StatusKey from './StatusKey.svelte';
 	import PeriodPicker from './PeriodPicker.svelte';
 	import AssetDetail from './map/AssetDetail.svelte';
@@ -90,7 +90,6 @@
 	let mapSection: HTMLElement | undefined = $state();
 
 	const dates = $derived(ops.dates);
-	const pText = $derived(periodLabel(dates, period));
 	const endLabel = $derived(shortDay(dates[period.e]));
 	const priorLabel = $derived(period.e > 0 ? shortDay(dates[period.e - 1]) : null);
 	const summaries = $derived(Object.fromEntries(AREA_KEYS.map((k) => [k, areaSummary(ops, k, period)])) as Record<AreaKey, ReturnType<typeof areaSummary>>);
@@ -189,7 +188,7 @@
 		</header>
 
 		<div class="lead">
-			<NeedsList items={needs} periodText={pText} {setAside} />
+			<RecentIssues items={needs} live={liveSnap} />
 			<LivePanel
 				{live}
 				{now}

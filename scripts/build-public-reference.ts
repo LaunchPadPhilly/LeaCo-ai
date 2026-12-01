@@ -4,11 +4,17 @@
  *
  *   pnpm run reference:build
  *
- * Reads data/private/ (gitignored) and writes src/lib/leaco/reference/{wells,layers}.json.
+ * Reads data/private/ (gitignored) and writes src/lib/leaco/reference/{wells,layers,public-records}.json.
  * Only PUBLIC fields are copied: state-record identity and location (NM OCD), and public map
  * layers (U.S. Census TIGER state line and routes, BLM Crawford Ranch outline). Plus each well's
  * Amplified link from the reviewed ID worksheet. Never copied: daily-report volumes, pumper
- * notes, prices, the LeaCo KMZ (Winkler Ranch), or asset-list notes.
+ * notes, prices, the LeaCo KMZ (Winkler Ranch and its planned features, Oncor, ONEOK), the XRI
+ * supply area, or asset-list notes.
+ *
+ * public-records.json holds the map's "Public records (~5 mi)" layers, taken from the reference
+ * LeaCo Map (data/private/prototype/leaco_map.html, which embeds them): NM OCD wells, Texas RRC
+ * wells, pipelines and survey sections, and U.S. EIA New Mexico pipelines. Every field in it
+ * comes from those public datasets. The map loads it only when one of those layers is on.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
@@ -86,11 +92,52 @@ const layers = {
 	crawford: crawford.crawford
 };
 
+// ---- Public records from the reference map. Its data object is a JSON literal (`const D={...};`);
+// find its end by matching braces outside strings, then copy only the public fields, by name.
+function embeddedObject(html: string, marker: string): unknown {
+	const start = html.indexOf(marker);
+	if (start < 0) throw new Error(`leaco_map.html: ${marker} not found`);
+	const from = start + marker.length;
+	let depth = 0;
+	let inString = false;
+	for (let i = from; i < html.length; i++) {
+		const ch = html[i];
+		if (inString) {
+			if (ch === '\\') i++;
+			else if (ch === '"') inString = false;
+		} else if (ch === '"') inString = true;
+		else if (ch === '{') depth++;
+		else if (ch === '}' && --depth === 0) return JSON.parse(html.slice(from, i + 1));
+	}
+	throw new Error(`leaco_map.html: ${marker} is not closed`);
+}
+type Line = [number, number][];
+const proto = embeddedObject(readFileSync(`${PRIVATE}/prototype/leaco_map.html`, 'utf8'), 'const D=') as {
+	nmw: { n: string; t: string; op: string; api: string; x: number; y: number }[];
+	txw: { n: string; t: string; x: number; y: number }[];
+	pipes: { op: string; sys: string; c: string; t: string; s: string; dia: number | null; mi: number; g: Line[] }[];
+	eia: { op: string; nm: string; c: string; s: string; mi: number; g: Line[] }[];
+	surveys: { n: string; a: string; o: string; g: Line }[];
+};
+const line = (l: Line): Line => l.map(([x, y]) => [r5(x), r5(y)]);
+const records = {
+	note: 'Public records within ~5 mi of LeaCo areas, as on the reference LeaCo Map. NM wells: NM Oil Conservation Division. TX wells, pipelines (permit data) and survey sections: Railroad Commission of Texas. NM major pipelines: U.S. EIA (Jan 2020, approximate routes).',
+	nmw: proto.nmw.map((w) => ({ n: w.n, t: w.t, op: w.op, api: w.api, x: r5(w.x), y: r5(w.y) })),
+	txw: proto.txw.map((w) => ({ n: w.n, t: w.t, x: r5(w.x), y: r5(w.y) })),
+	pipes: proto.pipes.map((p) => ({ op: p.op, sys: p.sys, c: p.c, t: p.t, s: p.s, dia: p.dia ?? null, mi: p.mi, g: p.g.map(line) })),
+	eia: proto.eia.map((p) => ({ op: p.op, nm: p.nm, c: p.c, s: p.s, mi: p.mi, g: p.g.map(line) })),
+	surveys: proto.surveys.map((s) => ({ n: s.n, a: s.a, o: s.o, g: line(s.g) }))
+};
+
 mkdirSync(OUT, { recursive: true });
 writeFileSync(`${OUT}/wells.json`, JSON.stringify({ source: 'NM OCD state well records (locations approximate); Amplified links from the reviewed ID worksheet', wells }, null, 1) + '\n');
 writeFileSync(`${OUT}/layers.json`, JSON.stringify(layers) + '\n');
+writeFileSync(`${OUT}/public-records.json`, JSON.stringify(records) + '\n');
 
 const counts = { confirmed: 0, probable: 0, conflict: 0, none: 0 };
 for (const w of wells) counts[w.amplified?.status ?? 'none']++;
 console.log(`wells.json: ${wells.length} wells; Amplified links ${JSON.stringify(counts)}`);
 console.log(`layers.json: ${Object.keys(layers.hulls).length} hulls, ${layers.routes.length} routes, ${layers.roadGaps.length} gap, state line, Crawford`);
+console.log(
+	`public-records.json: ${records.nmw.length} NM wells, ${records.txw.length} TX wells, ${records.pipes.length} TX pipelines, ${records.eia.length} EIA pipelines, ${records.surveys.length} survey sections`
+);

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { reconcile } from '$lib/leaco/rules';
+import { landLayerOf, type LandFeature } from '$lib/leaco/ops/mapFeatures';
 import type { AreaKey, AssetDay, LonLat, OpsAsset, OpsData, Polygon, Ring, VolumeSource } from '$lib/leaco/ops/types';
 import { loadDailyReports } from './dailyReports';
 
@@ -76,13 +77,36 @@ const combinedSchema = z.looseObject({
 });
 
 const ranchSchema = z.array(
-	z.looseObject({ n: z.string(), g: z.array(z.tuple([z.string(), z.array(lonLat)])) })
+	z.looseObject({
+		n: z.string(),
+		d: z.string().optional(),
+		src: z.string().optional(),
+		g: z.array(z.tuple([z.string(), z.array(lonLat)]))
+	})
 );
 const geometrySchema = z.object({
 	type: z.enum(['Polygon', 'MultiPolygon']),
 	coordinates: z.array(z.any())
 });
-const crawfordSchema = z.looseObject({ crawford: geometrySchema });
+const crawfordSchema = z.looseObject({ crawford: geometrySchema, supply: geometrySchema.optional() });
+
+/** Sorts LeaCo KMZ placemarks into the map's land layers; a ranch geometry is [kind, coordinates]. */
+function landFeatures(ranch: z.infer<typeof ranchSchema>, supply: Polygon[]): OpsData['landFeatures'] {
+	const out: OpsData['landFeatures'] = {};
+	for (const f of ranch) {
+		const id = landLayerOf(f.n, f.src);
+		if (!id) continue;
+		const feature: LandFeature = { name: f.n, note: f.d ?? '', points: [], lines: [], polygons: [] };
+		for (const [kind, coords] of f.g) {
+			if (kind === 'Point' && coords[0]) feature.points.push(coords[0]);
+			else if (kind === 'LineString') feature.lines.push(coords);
+			else if (kind === 'Polygon') feature.polygons.push([coords]);
+		}
+		(out[id] ??= []).push(feature);
+	}
+	if (supply.length) out.supply = [{ name: 'XRI dedicated supply area', note: '', points: [], lines: [], polygons: supply }];
+	return out;
+}
 const stateSchema = z.looseObject({ line: z.array(z.array(lonLat)), tx: geometrySchema });
 
 export type OpsDataResult = { status: 'ok'; data: OpsData } | { status: 'missing' } | { status: 'invalid'; reason: string };
@@ -209,6 +233,7 @@ export async function loadOpsData(): Promise<OpsDataResult> {
 			texas: state ? polygons(state.tx) : [],
 			routes: c.routes.map((r) => ({ from: r.a, to: r.b, miles: r.mi, via: r.via, lines: r.g })),
 			roadGaps: c.rgaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g })),
+			landFeatures: landFeatures(ranch, crawford?.supply ? polygons(crawford.supply) : []),
 			reconciliation,
 			source: `LeaCo Daily Reports ${dates[0]} to ${dates[n - 1]} (parsed copy from the starter kit)`
 		};

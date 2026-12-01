@@ -3,7 +3,7 @@
 	import { INJECTOR_STATUS, WELL_STATUS } from '$lib/leaco/ops/status';
 
 	/**
-	 * "Right now" beside "Needs a contractor" (direction A): producing wells live from Amplified,
+	 * "Right now" beside "Recent issues" (direction A): producing wells live from Amplified,
 	 * injectors taking water on the latest day, and open Amplified tickets. Each card says where
 	 * its number comes from; a missing number shows as missing.
 	 */

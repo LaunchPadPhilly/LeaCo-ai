@@ -1,77 +1,77 @@
 <script lang="ts">
 	import { googleDirectionsUrl } from '$lib/leaco/ops/directions';
-	import { needsSummary, type NeedItem, type SetAside } from '$lib/leaco/ops/needs';
+	import type { LiveSnapshot } from '$lib/leaco/ops/live';
+	import { recentIssues, type NeedItem, type RecentWindow } from '$lib/leaco/ops/needs';
+	import { shortDay } from '$lib/leaco/ops/period';
 
 	/**
-	 * "Needs a contractor": the first thing on the Overview (DESIGN.md → Layout). One row per
-	 * asset: symbol · name and property · what's wrong and its source · actions. Shapes follow
-	 * the status key, so color is never the only signal.
+	 * "Recent issues": the first thing on the Overview. The five wells or injectors that most
+	 * recently stopped after working in the last day or week (`recentIssues`), and a link to
+	 * the Issues page for everything else. Shapes follow the status key, so color is never the
+	 * only signal.
 	 */
-	let { items, periodText, setAside }: { items: NeedItem[]; periodText: string; setAside?: SetAside } = $props();
+	let { items, live }: { items: NeedItem[]; live: LiveSnapshot | null } = $props();
 
-	const asideText = $derived.by(() => {
-		if (!setAside) return null;
-		const parts = [
-			setAside.contractorSent ? `${setAside.contractorSent} with a contractor` : null,
-			setAside.archived ? `${setAside.archived} archived` : null
-		].filter(Boolean);
-		return parts.length ? `${parts.join(' · ')}, not shown` : null;
-	});
+	const LIMIT = 5;
+	let window = $state<RecentWindow>(7);
+	const rows = $derived(recentIssues(items, live, window));
+	const shown = $derived(rows.slice(0, LIMIT));
+	const WINDOWS: { value: RecentWindow; label: string }[] = [
+		{ value: 1, label: 'Working yesterday' },
+		{ value: 7, label: 'Working last 7 days' }
+	];
 
-	const LIMIT = 8;
-	/** Phones show fewer rows (direction A phone artboard). */
-	const PHONE_LIMIT = 4;
-	let expanded = $state(false);
-	const shown = $derived(expanded ? items : items.slice(0, LIMIT));
-	const summary = $derived(needsSummary(items));
+	const worked = (r: (typeof rows)[number]) =>
+		r.assetKind === 'injector' ? `Took ${Math.round(r.lastValue).toLocaleString('en-US')} bbl on ${shortDay(r.lastWorking)}` : `Ran ${Math.round(r.lastValue)}% on ${shortDay(r.lastWorking)}`;
 </script>
 
 <section class="needs" aria-labelledby="needs-title">
 	<div class="head">
 		<div>
-			<h2 id="needs-title">Needs a contractor</h2>
-			<p class="sub">{items.length ? `${items.length} open · ${summary}` : `Nothing flagged · ${periodText}`}{#if asideText}<span> · {asideText}</span>{/if}</p>
+			<h2 id="needs-title">Recent issues</h2>
+			<p class="sub">Wells and injectors that were working and have stopped · newest first</p>
 		</div>
-		{#if setAside}<a class="manage" href="/issues">Manage issues</a>{/if}
+		<div class="seg" role="group" aria-label="Was working">
+			{#each WINDOWS as w (w.value)}
+				<button type="button" aria-pressed={window === w.value} onclick={() => (window = w.value)}>{w.label}</button>
+			{/each}
+		</div>
 	</div>
 
-	{#if items.length === 0}
+	{#if shown.length === 0}
 		<div class="clear">
 			<span class="tick" aria-hidden="true">
 				<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12l5 5 9-10" /></svg>
 			</span>
-			<p><b>All clear right now.</b> No wells shut down, no injectors stuck, no open tickets.</p>
+			<p><b>Nothing new.</b> No well or injector that was working {window === 1 ? 'yesterday' : 'in the last 7 days'} has stopped.</p>
 		</div>
 	{:else}
-		<ul class:all={expanded}>
+		<ul>
 			{#each shown as item (item.key)}
 				<li>
 					<span class="glyph {item.kind}" class:inj={item.assetKind === 'injector'} aria-hidden="true">
-						{#if item.kind === 'offline'}?{:else if item.kind === 'ticket'}!{:else}✕{/if}
+						{#if item.kind === 'offline'}?{:else}✕{/if}
 					</span>
 					<span class="who">
 						<a class="name" href="/wells/{encodeURIComponent(item.key)}">{item.name}</a>
-						{#if item.property}<span class="small">{item.property}</span>{/if}
+						{#if item.property || item.lease}<span class="small">{[item.property, item.lease].filter(Boolean).join(' · ')}</span>{/if}
 					</span>
 					<span class="what">
 						<span title={item.detail.length > 120 ? item.detail : undefined}><b class="state {item.kind}">{item.state}</b> · {item.detail.length > 120 ? `${item.detail.slice(0, 118).trimEnd()}…` : item.detail}</span>
-						<span class="small">{item.source}</span>
+						<span class="small">{worked(item)}</span>
 					</span>
 					<span class="acts">
 						{#if item.location}
 							<a class="btn" href={googleDirectionsUrl(item.location)} target="_blank" rel="noopener noreferrer">Directions</a>
+						{:else}
+							<a class="btn ghost" href="/wells/{encodeURIComponent(item.key)}" aria-label="Details for {item.name}">Details</a>
 						{/if}
-						<a class="btn ghost" href="/wells/{encodeURIComponent(item.key)}" aria-label="Details for {item.name}">Details</a>
 					</span>
 				</li>
 			{/each}
 		</ul>
-		{#if items.length > PHONE_LIMIT}
-			<button type="button" class="more" class:phone-only={items.length <= LIMIT} onclick={() => (expanded = !expanded)}>
-				{expanded ? 'Show fewer' : `Show all ${items.length}`}
-			</button>
-		{/if}
 	{/if}
+	<a class="all" href="/issues">{items.length ? `See all ${items.length} open issues by location` : 'See all issues by location'} <span aria-hidden="true">→</span></a>
 </section>
 
 <style>
@@ -87,19 +87,49 @@
 		padding: 20px 20px 14px;
 		display: flex;
 		justify-content: space-between;
-		align-items: baseline;
+		align-items: flex-end;
 		gap: 12px;
 		flex-wrap: wrap;
 	}
 
-	.manage {
+	.seg {
+		display: flex;
+		background: var(--ops-bg);
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		padding: 3px;
+	}
+
+	.seg button {
+		min-height: 36px;
+		padding: 0 12px;
+		border-radius: 6px;
+		font-size: 14px;
+		color: var(--ops-ink-2);
+	}
+
+	.seg button[aria-pressed='true'] {
+		background: var(--ops-panel);
+		color: var(--ops-ink);
+		font-weight: 600;
+		box-shadow: 0 1px 2px rgb(27 33 39 / 12%);
+	}
+
+	.all {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		min-height: 48px;
+		padding: 0 20px;
+		border-top: 1px solid var(--ops-divider);
+		background: var(--ops-bg);
 		font-weight: 600;
 		color: var(--ops-accent);
 		text-decoration: none;
-		white-space: nowrap;
 	}
 
-	.manage:hover {
+	.all:hover {
+		color: var(--ops-accent-hover);
 		text-decoration: underline;
 	}
 
@@ -218,13 +248,6 @@
 		border-color: var(--ops-accent);
 	}
 
-	.more {
-		width: 100%;
-		min-height: 44px;
-		border-top: 1px solid var(--ops-divider) !important;
-		color: var(--ops-accent);
-		font-weight: 600;
-	}
 
 	.clear {
 		display: flex;
@@ -245,24 +268,12 @@
 		flex-shrink: 0;
 	}
 
-	.more.phone-only {
-		display: none;
-	}
 
 	@media (max-width: 760px) {
-		.more.phone-only {
-			display: block;
-		}
-
 		li {
 			grid-template-columns: 24px minmax(0, 1fr) auto;
 			gap: 10px;
 			padding: 10px 14px;
-		}
-
-		/* Direction A phone: four rows, name and what's wrong, one button. */
-		ul:not(.all) li:nth-child(n + 5) {
-			display: none;
 		}
 
 		.what {
@@ -279,21 +290,25 @@
 			grid-row: 1 / span 2;
 		}
 
-		.acts .btn + .btn,
-		.acts .btn:only-child {
-			display: none;
-		}
-
-		.acts .btn:only-child.ghost {
-			display: inline-flex;
-		}
-
 		.btn {
 			min-height: 44px;
 		}
 
 		.head {
 			padding: 14px 14px 8px;
+		}
+
+		.seg {
+			width: 100%;
+		}
+
+		.seg button {
+			flex: 1;
+			font-size: 13px;
+		}
+
+		.all {
+			padding: 0 14px;
 		}
 	}
 </style>

@@ -4,6 +4,8 @@
 	import { page } from '$app/state';
 	import { appConfig } from '$lib/appConfig';
 	import { dayText, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
+	import { goto } from '$app/navigation';
+	import { groupByLocation, leaseOf, propertyOf } from '$lib/leaco/issues/locations';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -17,11 +19,41 @@
 	];
 	const tab = $derived<Tab>((TABS.find((t) => t.key === page.url.searchParams.get('tab'))?.key ?? 'open') as Tab);
 	const counts = $derived(Object.fromEntries(TABS.map((t) => [t.key, data.issues.filter((i) => i.status === t.status).length])) as Record<Tab, number>);
-	const rows = $derived(
+	const tabRows = $derived(
 		data.issues
 			.filter((i) => i.status === TABS.find((t) => t.key === tab)!.status)
 			.sort((a, b) => (tab === 'resolved' ? (b.resolvedAt ?? '').localeCompare(a.resolvedAt ?? '') : a.firstSeenAt.localeCompare(b.firstSeenAt)))
 	);
+
+	/* Filters, kept in the URL so a filtered list can be shared: kind of issue, then location. */
+	type KindFilter = 'all' | 'wells' | 'injectors' | 'tickets';
+	const KINDS: { key: KindFilter; label: string }[] = [
+		{ key: 'all', label: 'All kinds' },
+		{ key: 'wells', label: 'Wells' },
+		{ key: 'injectors', label: 'Injectors' },
+		{ key: 'tickets', label: 'Tickets' }
+	];
+	const kindSel = $derived<KindFilter>(KINDS.find((k) => k.key === page.url.searchParams.get('kind'))?.key ?? 'all');
+	const locSel = $derived(page.url.searchParams.get('loc'));
+	const leaseSel = $derived(page.url.searchParams.get('lease'));
+	const ofKind = (r: (typeof data.issues)[number]) =>
+		kindSel === 'all' ||
+		(kindSel === 'tickets' ? r.kind === 'TICKET' : kindSel === 'injectors' ? r.kind === 'STUCK' : r.kind !== 'TICKET' && r.kind !== 'STUCK' && r.assetKey !== 'ALL' && r.assetKey !== 'REPORTS');
+	const kindRows = $derived(tabRows.filter(ofKind));
+	const rows = $derived(kindRows.filter((r) => (!locSel || propertyOf(r) === locSel) && (!leaseSel || leaseOf(r) === leaseSel)));
+	const groups = $derived(groupByLocation(rows, data.locations));
+	const countAt = (property: string, lease?: string) => kindRows.filter((r) => propertyOf(r) === property && (lease === undefined || leaseOf(r) === lease)).length;
+
+	/** This page's URL with some query values changed (null removes one). */
+	function withParams(patch: Record<string, string | null>): string {
+		const q = new URLSearchParams(page.url.searchParams);
+		for (const [k, v] of Object.entries(patch)) {
+			if (v === null) q.delete(k);
+			else q.set(k, v);
+		}
+		const text = q.toString();
+		return text ? `?${text}` : page.url.pathname;
+	}
 
 	let selected = $state<string[]>([]);
 	/** Ids the archive panel will archive; null when it's closed. */
@@ -33,6 +65,9 @@
 
 	$effect(() => {
 		void tab;
+		void kindSel;
+		void locSel;
+		void leaseSel;
 		selected = [];
 		archiving = null;
 	});
@@ -60,6 +95,47 @@
 	};
 </script>
 
+{#snippet row(r: (typeof data.issues)[number])}
+	{@const g = KIND_GLYPH[r.kind]}
+	<li class:sel={selected.includes(r.id)} class:nopick={!(data.canChange && tab !== 'resolved')}>
+		{#if data.canChange && tab !== 'resolved'}
+			<input type="checkbox" class="pick" aria-label="Select {r.assetName}" checked={selected.includes(r.id)} onchange={(e) => toggle(r.id, e.currentTarget.checked)} />
+		{/if}
+		<span class="glyph {g.tone} {g.shape}" aria-hidden="true">{g.mark}</span>
+		<span class="who">
+			{#if r.assetKey === 'ALL' || r.assetKey === 'REPORTS'}<b>{r.assetName}</b>{:else}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{/if}
+		</span>
+		<span class="what">
+			<span><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · {r.detail.length > 140 ? `${r.detail.slice(0, 138).trimEnd()}…` : r.detail}</span>
+			<span class="small">
+				{#if tab === 'archived' && r.archiveReason}{REASON_LABEL[r.archiveReason]}{r.returnOn ? ` · back ${dayText(r.returnOn)}` : ''} · {/if}
+				{#if r.note}“{r.note}” · {/if}
+				{r.source}
+			</span>
+		</span>
+		<span class="when small">
+			{#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
+		</span>
+		{#if data.canChange && tab !== 'resolved'}
+			<span class="acts">
+				{#if tab === 'open'}
+					<form method="POST" action="?/contractor" use:enhance={submitted}>
+						<input type="hidden" name="id" value={r.id} />
+						<button type="submit" class="btn" disabled={busy}>Contractor sent</button>
+					</form>
+				{/if}
+				{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
+				{#if tab !== 'open'}
+					<form method="POST" action="?/back" use:enhance={submitted}>
+						<input type="hidden" name="id" value={r.id} />
+						<button type="submit" class="btn" disabled={busy}>Bring back</button>
+					</form>
+				{/if}
+			</span>
+		{/if}
+	</li>
+{/snippet}
+
 <svelte:head>
 	<title>Issues · {appConfig.displayName}</title>
 </svelte:head>
@@ -74,17 +150,59 @@
 			</p>
 		</div>
 
+		<div class="kinds" role="group" aria-label="Kind of issue">
+			{#each KINDS as k (k.key)}
+				<a href={withParams({ kind: k.key === 'all' ? null : k.key })} aria-current={kindSel === k.key ? 'true' : undefined} data-sveltekit-noscroll>{k.label}</a>
+			{/each}
+		</div>
+
 		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}
 		{#if form && 'done' in form && form.done}<p class="banner ok" role="status">{form.done}</p>{/if}
 		{#if !data.canChange}<p class="banner info">You can see issues; only admins can change their status.</p>{/if}
 
 		<nav class="tabs" aria-label="Issue status">
 			{#each TABS as t (t.key)}
-				<a href="?tab={t.key}" aria-current={tab === t.key ? 'page' : undefined} data-sveltekit-noscroll>
+				<a href={withParams({ tab: t.key })} aria-current={tab === t.key ? 'page' : undefined} data-sveltekit-noscroll>
 					{t.label} <span class="ops-num" class:hot={t.key === 'open' && counts.open > 0}>{counts[t.key]}</span>
 				</a>
 			{/each}
 		</nav>
+
+		<div class="where">
+		<nav class="rail" aria-labelledby="loc-title">
+			<h2 id="loc-title" class="ops-eyebrow">Locations</h2>
+			<a class="loc" href={withParams({ loc: null, lease: null })} aria-current={!locSel ? 'true' : undefined} data-sveltekit-noscroll>All locations <span class="ops-num">{kindRows.length}</span></a>
+			{#each data.locations as l (l.property)}
+				{@const n = countAt(l.property)}
+				<a class="loc prop" class:quiet={!n} href={withParams({ loc: l.property, lease: null })} aria-current={locSel === l.property && !leaseSel ? 'true' : undefined} data-sveltekit-noscroll>
+					{l.property}{#if l.land}<span class="small"> · land</span>{/if} <span class="ops-num" class:hot={n > 0 && tab === 'open'}>{n}</span>
+				</a>
+				{#each l.leases as lease (lease)}
+					{@const m = countAt(l.property, lease)}
+					<a class="loc lease" class:quiet={!m} href={withParams({ loc: l.property, lease })} aria-current={locSel === l.property && leaseSel === lease ? 'true' : undefined} data-sveltekit-noscroll>
+						{lease} <span class="ops-num">{m}</span>
+					</a>
+				{/each}
+			{/each}
+		</nav>
+		<label class="pickloc">
+			<span>Location</span>
+			<select
+				value={locSel ? `${locSel}|${leaseSel ?? ''}` : ''}
+				onchange={(e) => {
+					const [loc, lease] = e.currentTarget.value.split('|');
+					goto(withParams({ loc: loc || null, lease: lease || null }), { noScroll: true, keepFocus: true });
+				}}
+			>
+				<option value="">All locations ({kindRows.length})</option>
+				{#each data.locations as l (l.property)}
+					<option value="{l.property}|">{l.property} ({countAt(l.property)})</option>
+					{#each l.leases as lease (lease)}
+						<option value="{l.property}|{lease}">&nbsp;&nbsp;{lease} ({countAt(l.property, lease)})</option>
+					{/each}
+				{/each}
+			</select>
+		</label>
 
 		<div class="layout" class:with-panel={archiving !== null}>
 			<section class="list" aria-label="{TABS.find((t) => t.key === tab)?.label} issues">
@@ -110,7 +228,9 @@
 
 				{#if rows.length === 0}
 					<div class="empty">
-						{#if tab === 'open'}
+						{#if tab === 'open' && (locSel || kindSel !== 'all')}
+							<p><b>Nothing open here.</b> <a href={withParams({ loc: null, lease: null, kind: null })} data-sveltekit-noscroll>Show every location and kind</a></p>
+						{:else if tab === 'open'}
 							<span class="tick" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12l5 5 9-10" /></svg></span>
 							<p><b>All clear right now.</b> Nothing needs a contractor.</p>
 						{:else}
@@ -121,49 +241,22 @@
 					{#if data.canChange && tab !== 'resolved'}
 						<label class="selectall"><input type="checkbox" checked={allOn} onchange={(e) => (selected = e.currentTarget.checked ? rows.map((r) => r.id) : [])} /> Select all {rows.length}</label>
 					{/if}
-					<ul>
-						{#each rows as r (r.id)}
-							{@const g = KIND_GLYPH[r.kind]}
-							<li class:sel={selected.includes(r.id)} class:nopick={!(data.canChange && tab !== 'resolved')}>
-								{#if data.canChange && tab !== 'resolved'}
-									<input type="checkbox" class="pick" aria-label="Select {r.assetName}" checked={selected.includes(r.id)} onchange={(e) => toggle(r.id, e.currentTarget.checked)} />
-								{/if}
-								<span class="glyph {g.tone} {g.shape}" aria-hidden="true">{g.mark}</span>
-								<span class="who">
-									{#if r.assetKey === 'ALL' || r.assetKey === 'REPORTS'}<b>{r.assetName}</b>{:else}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{/if}
-									{#if r.property}<span class="small">{r.property}</span>{/if}
-								</span>
-								<span class="what">
-									<span><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · {r.detail.length > 140 ? `${r.detail.slice(0, 138).trimEnd()}…` : r.detail}</span>
-									<span class="small">
-										{#if tab === 'archived' && r.archiveReason}{REASON_LABEL[r.archiveReason]}{r.returnOn ? ` · back ${dayText(r.returnOn)}` : ''} · {/if}
-										{#if r.note}“{r.note}” · {/if}
-										{r.source}
-									</span>
-								</span>
-								<span class="when small">
-									{#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
-								</span>
-								{#if data.canChange && tab !== 'resolved'}
-									<span class="acts">
-										{#if tab === 'open'}
-											<form method="POST" action="?/contractor" use:enhance={submitted}>
-												<input type="hidden" name="id" value={r.id} />
-												<button type="submit" class="btn" disabled={busy}>Contractor sent</button>
-											</form>
-										{/if}
-										{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
-										{#if tab !== 'open'}
-											<form method="POST" action="?/back" use:enhance={submitted}>
-												<input type="hidden" name="id" value={r.id} />
-												<button type="submit" class="btn" disabled={busy}>Bring back</button>
-											</form>
-										{/if}
-									</span>
-								{/if}
-							</li>
-						{/each}
-					</ul>
+					{#each groups as g (g.property)}
+						<section class="group" aria-labelledby="g-{g.property}">
+							<div class="ghead">
+								<h2 id="g-{g.property}">{g.property}</h2>
+								<span class="small">{g.count} {TABS.find((t) => t.key === tab)?.label.toLowerCase()}</span>
+							</div>
+							{#each g.leases as l (l.lease)}
+								<h3 class="lhead">{l.lease} <span class="small">{l.rows.length}</span></h3>
+								<ul>
+									{#each l.rows as r (r.id)}
+										{@render row(r)}
+									{/each}
+								</ul>
+							{/each}
+						</section>
+					{/each}
 				{/if}
 			</section>
 
@@ -196,10 +289,11 @@
 							<button type="submit" class="btn primary" disabled={busy}>Archive</button>
 							<button type="button" class="btn" onclick={() => (archiving = null)}>Cancel</button>
 						</div>
-						<p class="small">Archiving only takes it off “Needs a contractor”. The well’s status on the map and in the numbers doesn’t change. Who archived it, and why, goes in the activity log.</p>
+						<p class="small">Archiving only takes it off the open list and the Overview. The well’s status on the map and in the numbers doesn’t change. Who archived it, and why, goes in the activity log.</p>
 					</form>
 				</aside>
 			{/if}
+		</div>
 		</div>
 
 		<section class="flow" aria-labelledby="flow-title">
@@ -307,11 +401,156 @@
 	}
 
 	.list {
+		display: grid;
+		gap: 16px;
+		align-content: start;
+		min-width: 0;
+	}
+
+	/* Location filter: a list beside the issues on wide screens, a select on narrow ones. */
+	.where {
+		display: grid;
+		grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+		gap: 20px;
+		align-items: start;
+	}
+
+	.rail {
+		display: grid;
+		gap: 2px;
+		padding: 12px;
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		position: sticky;
+		top: 16px;
+	}
+
+	.rail h2 {
+		margin: 4px 8px 8px;
+	}
+
+	.loc {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 8px;
+		min-height: 38px;
+		padding: 0 10px;
+		border-radius: 6px;
+		color: var(--ops-ink);
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	.loc.prop {
+		margin-top: 6px;
+	}
+
+	.loc.lease {
+		min-height: 34px;
+		margin-left: 12px;
+		padding-left: 14px;
+		border-left: 2px solid var(--ops-divider);
+		border-radius: 0 6px 6px 0;
+		font-size: 14px;
+		font-weight: 500;
+	}
+
+	.loc.quiet,
+	.loc.quiet .ops-num {
+		color: var(--ops-muted);
+	}
+
+	.loc:hover {
+		background: var(--ops-bg);
+	}
+
+	.loc[aria-current='true'] {
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+	}
+
+	.loc .ops-num {
+		color: var(--ops-muted);
+		font-weight: 600;
+	}
+
+	.loc .hot {
+		color: var(--ops-danger);
+	}
+
+	.pickloc {
+		display: none;
+		gap: 4px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-muted);
+	}
+
+	.pickloc select {
+		min-height: 44px;
+		font-size: 15px;
+		font-weight: 400;
+	}
+
+	.kinds {
+		display: flex;
+		flex-wrap: wrap;
+		width: fit-content;
+		padding: 3px;
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+	}
+
+	.kinds a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 38px;
+		padding: 0 14px;
+		border-radius: 6px;
+		color: var(--ops-ink-2);
+		font-weight: 500;
+		text-decoration: none;
+	}
+
+	.kinds a[aria-current='true'] {
+		background: var(--ops-accent);
+		color: #fff;
+		font-weight: 600;
+	}
+
+	.group {
 		background: var(--ops-panel);
 		border: 1px solid var(--ops-line);
 		border-radius: var(--ops-radius);
 		overflow: hidden;
-		min-width: 0;
+	}
+
+	.ghead {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		padding: 14px 16px 10px;
+	}
+
+	.ghead h2 {
+		font-size: 19px;
+		font-weight: 650;
+		letter-spacing: -0.01em;
+	}
+
+	.lhead {
+		display: flex;
+		justify-content: space-between;
+		padding: 7px 16px;
+		background: var(--ops-bg);
+		border-top: 1px solid var(--ops-divider);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-ink-2);
 	}
 
 	.bulk {
@@ -321,7 +560,8 @@
 		gap: 10px;
 		padding: 10px 14px;
 		background: var(--ops-accent-soft);
-		border-bottom: 1px solid #c7dce3;
+		border: 1px solid #c7dce3;
+		border-radius: 10px;
 		color: var(--ops-accent-hover);
 	}
 
@@ -329,7 +569,7 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		padding: 10px 16px;
+		padding: 0 4px;
 		font-size: 13px;
 		color: var(--ops-muted);
 	}
@@ -484,6 +724,9 @@
 		align-items: center;
 		gap: 12px;
 		padding: 22px 18px;
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
 	}
 
 	.tick {
@@ -657,6 +900,18 @@
 	}
 
 	@media (max-width: 1000px) {
+		.where {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.rail {
+			display: none;
+		}
+
+		.pickloc {
+			display: grid;
+		}
+
 		.layout.with-panel {
 			grid-template-columns: minmax(0, 1fr);
 		}

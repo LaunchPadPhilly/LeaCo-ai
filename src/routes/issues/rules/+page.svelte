@@ -47,7 +47,7 @@
 		<nav class="crumb" aria-label="Breadcrumb"><a href="/issues">Issues</a> / <span aria-current="page">Rules</span></nav>
 		<div class="title">
 			<h1>When to open an issue</h1>
-			<p>These rules decide what lands on “Needs a contractor”. They apply to everyone at LeaCo.{data.canChange ? '' : ' Only admins can change them.'}</p>
+			<p>These rules decide what opens as an issue. They apply to everyone at LeaCo.{data.canChange ? '' : ' Only admins can change them.'}</p>
 		</div>
 
 		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}

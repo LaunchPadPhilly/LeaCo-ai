@@ -1,6 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 import { isAdmin, requireAdminApi } from '$lib/server/auth/guards';
+import { locations } from '$lib/leaco/issues/locations';
+import { readLiveSnapshot } from '$lib/server/leaco/amplifiedSync';
 import { ArchiveInput, archiveIssue, bringBack, listIssues, markContractorSent, refreshIssues } from '$lib/server/leaco/issues';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -11,8 +13,13 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (!locals.user) throw redirect(303, `/api/auth/google/login?redirectTo=${encodeURIComponent(url.pathname + url.search)}`);
 	await refreshIssues();
-	const { issues, rules } = await listIssues();
-	return { issues, rules, canChange: isAdmin(locals.user) };
+	const { issues: rows, rules } = await listIssues();
+	// Each issue's lease comes from Amplified's current copy (no extra API call); without one,
+	// issues still group by property and the lease reads "not known".
+	const live = await readLiveSnapshot();
+	const snapshot = live.status === 'none' ? null : live.snapshot;
+	const issues = rows.map((r) => ({ ...r, lease: snapshot?.wells[r.assetKey]?.leaseName ?? null }));
+	return { issues, rules, locations: locations(snapshot, issues), canChange: isAdmin(locals.user) };
 };
 
 const ids = (data: FormData) =>

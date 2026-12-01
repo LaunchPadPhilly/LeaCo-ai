@@ -86,7 +86,8 @@
 		{#if value === null}<span class="none">No data</span>{:else}{fmt(value, decimals)}<small>{mode === 'last' && total !== null ? ` / ${fmt(total)}` : ''} {unit}</small>{/if}
 	</div>
 	<div class="delta" class:up={delta?.dir === 1} class:down={delta?.dir === -1}>{delta?.text ?? 'Nothing earlier to compare'}</div>
-	{#if today}<div class="today">{today}</div>{/if}
+	<!-- Always present, so every card in a row keeps its bars on the same line. -->
+	<p class="today">{today ?? ''}</p>
 	<div class="bars" aria-hidden="true">
 		{#each bars as b (b.i)}
 			{#if b.v === null}
@@ -142,8 +143,13 @@
 		color: var(--ops-muted);
 	}
 
+	/* Room for up to three lines of note; the bars and axis sit at the bottom of the card,
+	   so cards in a row line up whatever their notes say. */
 	.today {
+		flex: 1 0 auto;
+		min-height: calc(3 * 1.4em);
 		font-size: 12px;
+		line-height: 1.4;
 		color: var(--ops-muted);
 	}
 
@@ -198,6 +204,17 @@
 		}
 
 		.axis span:nth-child(2) {
+			display: none;
+		}
+	}
+
+	/* One card per row here (the grid's 260 px minimum), so there's nothing to line up with. */
+	@media (max-width: 560px) {
+		.today {
+			min-height: 0;
+		}
+
+		.today:empty {
 			display: none;
 		}
 	}
