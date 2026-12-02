@@ -3,7 +3,7 @@ import { opsFromAmplified } from '../../src/lib/leaco/ops/fromAmplified';
 import type { LiveSnapshot, LiveWell } from '../../src/lib/leaco/ops/live';
 import { currentSince, durationText, fitPoints, lastVsBefore, neighbours, runEvents, runtimeBand, shutdownsSince } from '../../src/lib/leaco/wells/detail';
 import { dailyStatus, lastDays } from '../../src/lib/leaco/wells/history';
-import { byAttention, checkInText, inSet, wellRows } from '../../src/lib/leaco/wells/list';
+import { byAttention, checkInText, inSet, readingTimeText, wellRows } from '../../src/lib/leaco/wells/list';
 
 describe('well status by day, from recorded changes', () => {
 	const days = ['2026-11-20', '2026-11-21', '2026-11-22'];
@@ -187,5 +187,19 @@ describe('well page', () => {
 			expect(p.y).toBeLessThanOrEqual(200);
 		}
 		expect(pts[1].y).toBeLessThan(pts[0].y);
+	});
+});
+
+describe('readingTimeText', () => {
+	const now = Date.parse('2026-12-02T20:00:00Z');
+	it('gives the time and age of a reading from today', () => {
+		expect(readingTimeText('2026-12-02 16:29:00', now)).toBe('16:29 UTC · 4 h ago');
+	});
+	it('gives the date for an older reading', () => {
+		expect(readingTimeText('2026-11-30 20:00:00', now)).toBe('Nov 30 UTC · 2 days ago');
+	});
+	it('says when Amplified sent no time', () => {
+		expect(readingTimeText(null, now)).toBe('Reading time not sent');
+		expect(readingTimeText(undefined, now)).toBe('Reading time not sent');
 	});
 });
