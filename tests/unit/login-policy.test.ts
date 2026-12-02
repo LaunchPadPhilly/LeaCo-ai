@@ -21,6 +21,10 @@ describe('loginDecision', () => {
 		expect(loginDecision(workspace('otherco.com'), domains, null)).toBe('rejected');
 		expect(loginDecision(personal, domains, 'DISABLED')).toBe('rejected');
 	});
+	it('rejects a removed person even on an allowed Workspace domain', () => {
+		expect(loginDecision(workspace('launchpadphilly.org'), domains, 'DISABLED')).toBe('rejected');
+		expect(loginDecision(workspace('gccap.com'), domains, 'DISABLED')).toBe('rejected');
+	});
 	it('rejects an unverified email on every path', () => {
 		expect(loginDecision({ emailVerified: false, hostedDomain: 'gccap.com' }, domains, null)).toBe('rejected');
 		expect(loginDecision({ emailVerified: false, hostedDomain: null }, domains, 'INVITED')).toBe('rejected');

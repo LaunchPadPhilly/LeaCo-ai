@@ -277,15 +277,19 @@ export const actions: Actions = {
 		// a Google account for that exact address, and the OAuth client must be External
 		// and published (Play 03).
 		const existing = await prisma.user.findUnique({ where: { email } });
-		if (existing) {
+		if (existing && existing.status !== 'DISABLED') {
 			return fail(400, {
 				screen: 'users',
 				message: `${email} is already a user here (status: ${existing.status.toLowerCase()}).`
 			});
 		}
 
-		const invited = await prisma.user.create({ data: { email, status: 'INVITED' } });
-		await logAudit(actingUser.id, 'user_invited', invited.id, { email });
+		// Inviting a removed person (src/lib/server/userRemoval.ts) restores sign-in, with no access
+		// until an admin grants it.
+		const invited = existing
+			? await prisma.user.update({ where: { id: existing.id }, data: { status: 'INVITED' } })
+			: await prisma.user.create({ data: { email, status: 'INVITED' } });
+		await logAudit(actingUser.id, existing ? 'user_reinvited' : 'user_invited', invited.id, { email });
 
 		const signInUrl = new URL('/api/auth/google/login', url.origin).toString();
 		const result = await sendInviteEmail({ to: email, invitedByEmail: actingUser.email, signInUrl });

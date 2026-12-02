@@ -18,7 +18,11 @@
   (an existing `INVITED` or `ACTIVE` user row), and only with Google's `email_verified`; this
   is how people outside the allowed domains, including personal Google accounts, sign in
   (`src/lib/server/auth/loginPolicy.ts`). Removing a domain does not lock out people from it
-  who already signed in; revoke their grants and group memberships.
+  who already signed in: use **Remove user** on `/admin/users/[id]`, which marks the row
+  `DISABLED` (refused at sign-in on every path and at every session lookup), deletes their
+  sessions, revokes their MCP tokens, scopes and admin role in one transaction
+  (`src/lib/server/userRemoval.ts`). Inviting the address again restores sign-in, with no
+  access until granted.
 - Scope grants are explicit, auditable and revocable. Admin does **not** imply data
   access; an admin grants scopes to themself through the UI, leaving an audit event.
 - An OAuth token's effective scope is recomputed on every request as the intersection of
