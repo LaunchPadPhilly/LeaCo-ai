@@ -59,6 +59,8 @@ export type LiveWell = {
 	casingSensor?: string | 'none' | 'unconfirmed';
 	/** Injectors only: daily average injection pressure, psig, per complete UTC day (oldest first). */
 	pressureDaily?: LiveWellDay[];
+	/** Injectors only: the casing sensor's own last check-in (UTC, as Amplified reports it). */
+	casingSensorLastConnection?: string | null;
 	/** Last time the well's device checked in (UTC, as Amplified reports it). */
 	lastConnection: string | null;
 	tickets: LiveTicket[];
@@ -216,6 +218,30 @@ export function parseAmplifiedTime(t: string | null): number | null {
 	if (!t) return null;
 	const ms = Date.parse(`${t.trim().replace(' ', 'T')}Z`);
 	return Number.isNaN(ms) ? null : ms;
+}
+
+export type CheckInSource = 'device' | 'casing sensor' | 'injection pressure';
+
+/**
+ * The well's last check-in for display. Amplified returns no last_connection for several MLM
+ * injectors (71, 103, 141, 204, 244, 246 in Dec 2026). For those, use the newer of the casing
+ * sensor's check-in and the latest injection-pressure reading, and name which it is. The
+ * sensor is a separate device, so its check-in shows the site is reporting, not the injector.
+ * Offline detection (isOffline, the OFFLINE issue) keeps using the device's own check-in.
+ */
+export function checkInOf(
+	w: Pick<LiveWell, 'lastConnection' | 'casingSensorLastConnection' | 'injectionPressureAt'> | null | undefined
+): { at: string | null; source: CheckInSource | null } {
+	if (!w) return { at: null, source: null };
+	if (parseAmplifiedTime(w.lastConnection) !== null) return { at: w.lastConnection, source: 'device' };
+	const candidates = [
+		{ at: w.casingSensorLastConnection ?? null, source: 'casing sensor' as const },
+		{ at: w.injectionPressureAt ?? null, source: 'injection pressure' as const }
+	]
+		.map((c) => ({ ...c, t: parseAmplifiedTime(c.at) }))
+		.filter((c): c is typeof c & { t: number } => c.t !== null)
+		.sort((a, b) => b.t - a.t);
+	return candidates.length ? { at: candidates[0].at, source: candidates[0].source } : { at: null, source: null };
 }
 
 /** True when the well's device last checked in more than a day before `now` (or never). */

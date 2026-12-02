@@ -52,7 +52,7 @@ const WELL_TAGS = ['well_run_status', 'daily_runtime', 'tubing_pressure', 'casin
  * casing-head sensor meter (MLM-<n>-CHP, `static_pressure`), matched in injectorPressure.ts.
  */
 const INJECTOR_TAGS = ['well_run_status', 'daily_runtime', 'injection_pressure', 'last_connection', 'tickets'];
-const SENSOR_TAGS = ['static_pressure'];
+const SENSOR_TAGS = ['static_pressure', 'last_connection'];
 /** Daily average injection pressure is kept for the dashboard's 30 shown days. */
 const PRESSURE_DAYS = 30;
 const LEASE_TAGS = ['daily_oil_production', 'daily_water_production', 'daily_water_injected'];
@@ -189,6 +189,7 @@ async function injectorPressures(wells: LiveWell[], meterIds: string[], warnings
 			if (!r) continue;
 			w.casingPressure = num(good(r.data.static_pressure));
 			w.casingPressureAt = readAt(r.data.static_pressure);
+			w.casingSensorLastConnection = str(good(r.data.last_connection));
 			for (const e of r.errors) warnings.push(`${r.metadata.customer_asset_id}: ${e}`);
 		}
 	} catch (err) {
