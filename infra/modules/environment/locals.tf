@@ -32,6 +32,11 @@ locals {
     { name = "DB_USERNAME", valueFrom = "${local.rds_secret_arn}:username::" },
     { name = "DB_PASSWORD", valueFrom = "${local.rds_secret_arn}:password::" },
   ] : []
+  # Plain configuration for the web container only (the auth routes live there).
+  web_environment = var.google_allowed_email_domains == "" ? [] : [
+    { name = "GOOGLE_ALLOWED_EMAIL_DOMAINS", value = var.google_allowed_email_domains },
+  ]
+
   db_environment = local.db_from_rds ? [
     { name = "DB_HOST", value = aws_db_instance.this[0].address },
     { name = "DB_PORT", value = tostring(aws_db_instance.this[0].port) },

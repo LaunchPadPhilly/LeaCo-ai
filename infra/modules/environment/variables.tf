@@ -294,3 +294,14 @@ variable "db_credentials_from_rds_secret" {
   type        = bool
   default     = false
 }
+
+variable "google_allowed_email_domains" {
+  description = "Comma-separated company email domains whose Google-verified addresses may sign in without an invite: for a company whose mail is not on Google Workspace (src/lib/server/auth/loginPolicy.ts). Plain environment on the web container, not a secret. Empty = off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([a-z0-9.-]+(,[a-z0-9.-]+)*)?$", var.google_allowed_email_domains))
+    error_message = "Lowercase domains separated by commas, no spaces or @ (for example \"leacooperating.com\")."
+  }
+}

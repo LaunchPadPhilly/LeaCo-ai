@@ -3,7 +3,7 @@
 	import { appConfig } from '$lib/appConfig';
 	import WellGlyph from '$lib/components/ops/WellGlyph.svelte';
 	import WellSymbol from '$lib/components/ops/WellSymbol.svelte';
-	import { dayText, KIND_GLYPH, KIND_LABEL, REASON_LABEL, STATUS_LABEL } from '$lib/leaco/issues/labels';
+	import { dayText, KIND_LABEL, REASON_LABEL, STATUS_LABEL } from '$lib/leaco/issues/labels';
 	import { appleDirectionsUrl, coordinates, googleDirectionsUrl, LOCATION_CAVEAT } from '$lib/leaco/ops/directions';
 	import { fmt } from '$lib/leaco/ops/format';
 	import { casingSensorText } from '$lib/leaco/ops/injectorPressure';
@@ -32,6 +32,11 @@
 		const t = parseAmplifiedTime(at ?? null);
 		return t === null ? 'Reading time not sent' : `${checkInText(at!, data.now)} UTC · ${agoText(new Date(t).toISOString(), data.now)}`;
 	};
+	/**
+	 * Casing-sensor pressure, one decimal: these sensors read about −12 to +57 psig, so whole
+	 * numbers hide real changes (0.4 → "0"). A value that rounds to zero shows as 0.0, never −0.0.
+	 */
+	const casingPsi = (v: number | null | undefined) => (v === null || v === undefined ? 'No data' : `${fmt(Math.round(v * 10) / 10 || 0, 1)} psi`);
 	const num = (v: number | null | undefined, unit: string, digits?: number) => (v === null || v === undefined ? 'No data' : `${fmt(v, digits)}${unit}`);
 
 	// ---------- daily chart: runtime % (producer) or water injected (injector)
@@ -89,7 +94,49 @@
 	const avgOf = (vals: (number | null)[]) => lastVsBefore(vals, vals.length).last;
 	const tickets = $derived(data.live?.tickets ?? []);
 	const d14 = $derived(data.production?.days.slice(-14) ?? []);
+
+	// ---------- phones ("Well detail, phone" artboard): every section folds to its heading and a
+	// one-line summary; the charts (and an injector's day-by-day table) start open. On wider
+	// screens nothing folds and the headings are plain text.
+	let wide = $state(true);
+	$effect(() => {
+		const m = window.matchMedia('(min-width: 641px)');
+		const sync = () => (wide = m.matches);
+		sync();
+		m.addEventListener('change', sync);
+		return () => m.removeEventListener('change', sync);
+	});
+	let folded = $state<Record<string, boolean>>({
+		runtime: false,
+		runstop: false,
+		daybyday: false,
+		timer: true,
+		production: true,
+		issues: true,
+		notes: true,
+		readings: true,
+		location: true,
+		records: true,
+		ids: true
+	});
+	const openCount = $derived(openIssues.length);
+	const readingsSub = $derived(
+		isInjector
+			? `Injection ${num(data.live?.injectionPressure, ' psi')} · as of ${checkInText(data.live?.injectionPressureAt ?? null, data.now)}`
+			: `Casing ${num(data.live?.casingPressure, ' psi')} · as of ${checkInText(row.checkIn, data.now)}`
+	);
 </script>
+
+{#snippet title(id: string, text: string, sub: string = '', subTone: string = '')}
+	<h2 id="{id}-h">
+		{#if wide}{text}{:else}
+			<button type="button" class="fold" aria-expanded={!folded[id]} onclick={() => (folded[id] = !folded[id])}>
+				<span class="ft">{text}{#if sub}<span class="psub {subTone}">{sub}</span>{/if}</span>
+				<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+			</button>
+		{/if}
+	</h2>
+{/snippet}
 
 <svelte:head>
 	<title>{name} · {appConfig.displayName}</title>
@@ -98,7 +145,8 @@
 <div class="ops well">
 	<main class="body">
 		<div class="bar">
-			<nav class="crumb" aria-label="Breadcrumb">
+			<a class="back phone-only" href="/wells"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>Wells</a>
+			<nav class="crumb wide-only" aria-label="Breadcrumb">
 				<a href="/wells">Wells</a>
 				<span aria-hidden="true">/</span>
 				<a href="/wells?q={encodeURIComponent(row.property)}">{row.property}</a>
@@ -107,7 +155,7 @@
 				<span aria-current="page">{name}</span>
 			</nav>
 			{#if data.prev || data.next}
-				<nav class="pn" aria-label="Other wells on this lease">
+				<nav class="pn wide-only" aria-label="Other wells on this lease">
 					{#if data.prev}<a class="btn sm" href="/wells/{encodeURIComponent(data.prev.key)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>{data.prev.name}</a>{/if}
 					{#if data.next}<a class="btn sm" href="/wells/{encodeURIComponent(data.next.key)}">{data.next.name}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></a>{/if}
 				</nav>
@@ -116,17 +164,17 @@
 
 		<header class="head">
 			<div class="id">
-				<WellSymbol kind={row.kind} state={row.state} size={56} />
-				<div>
-					<p class="ops-eyebrow">{isInjector ? 'Injector' : 'Producing well'} · {row.property}{row.lease ? ` · ${row.lease}` : ''}</p>
-					<h1>{name}</h1>
-					<p class="now">
-						<b class="tone-{st.tone}">{st.word}</b>{#if data.since}&nbsp;since {when(data.since)} UTC{/if}
-						{#if latestValue !== null}· {isInjector ? `took ${fmt(latestValue)} bbl` : `ran ${fmt(latestValue, 0)}%`} on {day}{/if}
-						{#if row.checkIn}· checked in {checkInText(row.checkIn, data.now)}{fromText}{/if}
-						{#if data.syncedAt}<span class="dim"> · Amplified synced {agoText(data.syncedAt, data.now)}</span>{/if}
-					</p>
-				</div>
+				<span class="sym"><WellSymbol kind={row.kind} state={row.state} size={56} /></span>
+				<p class="ops-eyebrow eye">
+					{isInjector ? 'Injector' : 'Producing well'}<span class:wide-only={!!row.lease}>{` · ${row.property}`}</span>{row.lease ? ` · ${row.lease}` : ''}
+				</p>
+				<h1>{name}</h1>
+				<p class="now">
+					<b class="tone-{st.tone}">{st.word}</b>{#if data.since}&nbsp;since {when(data.since)} UTC{/if}
+					{#if latestValue !== null}· {isInjector ? `took ${fmt(latestValue)} bbl` : `ran ${fmt(latestValue, 0)}%`} on {day}{/if}
+					{#if row.checkIn}· checked in {checkInText(row.checkIn, data.now)}{fromText}{/if}
+					{#if data.syncedAt}<span class="dim wide-only"> · Amplified synced {agoText(data.syncedAt, data.now)}</span>{/if}
+				</p>
 			</div>
 			<div class="go">
 				{#if located}
@@ -142,17 +190,16 @@
 		{/if}
 
 		{#each openIssues as issue (issue.id)}
-			{@const g = KIND_GLYPH[issue.kind]}
 			<section class="issue" aria-label="Open issue">
 				<div>
-					<h2><span class="glyph sm {g.tone} {g.shape}" aria-hidden="true">{g.mark}</span>Open issue · {KIND_LABEL[issue.kind]} · open for {openFor(issue.firstSeenAt, data.now)}</h2>
-					<p>{issue.detail} <span class="dim">· {issue.source} · first seen {when(issue.firstSeenAt)} UTC. It closes by itself when the condition clears.</span></p>
+					<h2>Open issue · {KIND_LABEL[issue.kind]} · open for {openFor(issue.firstSeenAt, data.now)}</h2>
+					<p>{issue.detail} <span class="wide-only">· {issue.source} · first seen {when(issue.firstSeenAt)} UTC. It closes by itself when the condition clears.</span></p>
 				</div>
 				{#if data.canChange}
 					<div class="acts">
 						<form method="POST" action="/issues?/contractor">
 							<input type="hidden" name="id" value={issue.id} />
-							<button type="submit" class="btn">Mark contractor sent</button>
+							<button type="submit" class="btn"><span class="wide-only">Mark contractor sent</span><span class="phone-only">Contractor sent</span></button>
 						</form>
 						<a class="btn" href="/issues">Archive…</a>
 					</div>
@@ -160,12 +207,12 @@
 			</section>
 		{/each}
 
-		<nav class="jump" aria-label="On this page">
+		<nav class="jump wide-only" aria-label="On this page">
 			{#each jump as [id, label] (id)}<a href="#{id}">{label}</a>{/each}
 		</nav>
 
 		<div class="tiles">
-			<div class="tile">
+			<div class="tile wide-only">
 				<span class="lbl">Status now</span><b class="val word tone-{st.tone}">{st.word}</b>
 				<span class="lbl">{data.since ? `for ${durationText(data.now - Date.parse(data.since))} · Amplified` : isInjector ? `from ${day}’s injected volume` : 'Amplified'}</span>
 			</div>
@@ -180,7 +227,7 @@
 				</div>
 				<div class="tile"><span class="lbl">Injection pressure</span><b class="val ops-num">{num(data.live?.injectionPressure, ' psi')}</b><span class="lbl">{readingText(data.live?.injectionPressureAt)}</span></div>
 				<div class="tile">
-					<span class="lbl">Casing pressure</span><b class="val ops-num">{casingSensorText(data.live) ?? num(data.live?.casingPressure, ' psi')}</b>
+					<span class="lbl">Casing pressure</span><b class="val ops-num">{casingSensorText(data.live) ?? casingPsi(data.live?.casingPressure)}</b>
 					<span class="lbl">{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? `${data.live.casingSensor} · ${readingText(data.live.casingPressureAt)}` : 'Amplified'}</span>
 				</div>
 			{:else}
@@ -199,7 +246,7 @@
 			<div class="tile"><span class="lbl">Last check-in</span><b class="val ops-num" class:tone-danger={offline}>{checkInText(row.checkIn, data.now)}</b><span class="lbl">{row.checkIn && row.checkInSource && row.checkInSource !== 'device' ? `UTC · from its ${row.checkInSource}; the injector sends none` : 'UTC · Amplified syncs every 15 min'}</span></div>
 			<div class="tile"><span class="lbl">Open tickets</span><b class="val ops-num">{data.live ? tickets.length : 'No data'}</b><span class="lbl">{tickets[0]?.title ?? 'Amplified'}</span></div>
 			{#if !isInjector}
-				<div class="tile">
+				<div class="tile wide-only">
 					<span class="lbl">Shutdowns, 30 days</span><b class="val ops-num">{data.shutdowns30.length}</b>
 					<span class="lbl">{data.shutdowns30.length ? data.shutdowns30.slice(0, 2).map((t) => shortDay(t.slice(0, 10))).join(' and ') : data.recordingFrom && data.now - Date.parse(data.recordingFrom) < 30 * 86_400_000 ? `recorded since ${shortDay(data.recordingFrom.slice(0, 10))}` : 'none recorded'}</span>
 				</div>
@@ -208,10 +255,10 @@
 
 		<div class="cols">
 			<div class="main">
-				<section id="runtime" class="card" aria-labelledby="runtime-h">
+				<section id="runtime" class="card" class:folded={folded.runtime} aria-labelledby="runtime-h">
 					<div class="chead">
 						<div>
-							<h2 id="runtime-h">{isInjector ? 'Water injected, bbl/day' : 'Daily runtime'}</h2>
+							{@render title('runtime', isInjector ? 'Water injected, bbl/day' : 'Daily runtime')}
 							<span class="lbl">{isInjector ? 'Amplified daily injected volume' : 'Amplified measured daily runtime'} · complete UTC days</span>
 						</div>
 						<div class="seg" role="group" aria-label="Period">
@@ -240,16 +287,16 @@
 					{/if}
 				</section>
 
-				<section id="runstop" class="card" aria-labelledby="runstop-h">
+				<section id="runstop" class="card" class:folded={folded.runstop} aria-labelledby="runstop-h">
 					<div class="chead">
-						<h2 id="runstop-h">Run and stop history</h2>
+						{@render title('runstop', 'Run and stop history')}
 						<span class="lbl">{data.reportDays ? (data.mode === 'amplified' ? 'Days from Amplified daily volumes' : 'Days from the daily reports') : 'Recorded from Amplified’s status at each 15-minute sync'} · newest first</span>
 					</div>
 					<ol class="strip" aria-label="Status by day">
 						{#each strip as d, i (i)}
 							<li title="{d.label}: {d.s ? d.s.word : 'not recorded'}">
 								<span class="cell {d.s ? d.s.tone : 'hatch'}"></span>
-								<span class="dl">{i === 0 || i === strip.length - 1 || i % 4 === 0 ? d.label : ''}</span>
+								<span class="dl">{i === 0 || i === strip.length - 1 || (i % 4 === 0 && strip.length - 1 - i >= 3) ? d.label : ''}</span>
 								<span class="ops-sr">{d.label}: {d.s ? d.s.word : 'not recorded'}</span>
 							</li>
 						{/each}
@@ -274,8 +321,8 @@
 				</section>
 
 				{#if isInjector && data.reportDays}
-					<section id="daybyday" class="card" aria-labelledby="dbd">
-						<div class="chead"><h2 id="dbd">Day by day</h2><span class="lbl">{data.mode === 'amplified' ? 'Amplified · pressure is the day’s average injection pressure (UTC day)' : 'Daily reports'}</span></div>
+					<section id="daybyday" class="card" class:folded={folded.daybyday} aria-labelledby="daybyday-h">
+						<div class="chead">{@render title('daybyday', 'Day by day')}<span class="lbl">{data.mode === 'amplified' ? 'Amplified · pressure is the day’s average injection pressure (UTC day)' : 'Daily reports'}</span></div>
 						<table class="daytable">
 							<thead><tr><th scope="col">Day</th><th scope="col" class="r">Water</th><th scope="col" class="r">Pressure</th></tr></thead>
 							<tbody>
@@ -292,17 +339,17 @@
 				{/if}
 
 				{#if data.asset?.controlMode}
-					<section id="timer" class="card" aria-labelledby="timer-h">
-						<div class="chead"><h2 id="timer-h">Timer settings</h2><span class="lbl">As set in Amplified · read only here</span></div>
+					<section id="timer" class="card" class:folded={folded.timer} aria-labelledby="timer-h">
+						<div class="chead">{@render title('timer', 'Timer settings', data.asset.controlMode)}<span class="lbl">As set in Amplified · read only here</span></div>
 						<p><span class="lbl">Mode</span><b>{data.asset.controlMode}</b></p>
 						<p class="lbl">A well on a timer looks idle part of the day.</p>
 					</section>
 				{/if}
 
 				{#if data.production}
-					<section id="production" class="card" aria-labelledby="production-h">
+					<section id="production" class="card" class:folded={folded.production} aria-labelledby="production-h">
 						<div class="chead">
-							<h2 id="production-h">{data.production.scope === 'lease' ? 'Lease' : 'Property'} production · {data.production.name}</h2>
+							{@render title('production', `${data.production.scope === 'lease' ? 'Lease' : 'Property'} production`, `${data.production.name} · not split by well`)}
 							<span class="lbl">Amplified reports oil and water by lease, not by well</span>
 						</div>
 						<div class="two">
@@ -322,8 +369,8 @@
 					</section>
 				{/if}
 
-				<section id="issues" class="card" aria-labelledby="issues-h">
-					<div class="chead"><h2 id="issues-h">Issues and tickets</h2><a href="/issues">All issues</a></div>
+				<section id="issues" class="card" class:folded={folded.issues} aria-labelledby="issues-h">
+					<div class="chead">{@render title('issues', 'Issues and tickets', openCount ? `${openCount} open issue${openCount === 1 ? '' : 's'}` : 'None open', openCount ? 'tone-danger' : '')}<a href="/issues">All issues</a></div>
 					<div>
 						<span class="lbl strong">LeaCo issues</span>
 						{#if data.issues.length === 0}
@@ -361,8 +408,8 @@
 				</section>
 
 				{#if data.notes.length || data.asset?.pumperNote}
-					<section id="notes" class="card" aria-labelledby="notes-h">
-						<div class="chead"><h2 id="notes-h">Notes</h2><span class="lbl">Pumper notes from Amplified and daily report mentions</span></div>
+					<section id="notes" class="card" class:folded={folded.notes} aria-labelledby="notes-h">
+						<div class="chead">{@render title('notes', 'Notes', 'Pumper and daily report')}<span class="lbl">Pumper notes from Amplified and daily report mentions</span></div>
 						{#if data.asset?.pumperNote}<blockquote>{data.asset.pumperNote}<span class="lbl">Latest pumper note · Amplified</span></blockquote>{/if}
 						{#each data.notes as n (n.date)}
 							{#each n.notes as t, j (j)}<blockquote>{t}<span class="lbl">Daily report · {shortDay(n.date)}</span></blockquote>{/each}
@@ -370,12 +417,12 @@
 					</section>
 				{/if}
 
-				<section id="readings" class="card" aria-labelledby="readings-h">
-					<div class="chead"><h2 id="readings-h">Readings</h2><span class="lbl">Latest value Amplified has for each</span></div>
+				<section id="readings" class="card" class:folded={folded.readings} aria-labelledby="readings-h">
+					<div class="chead">{@render title('readings', 'Readings', readingsSub)}<span class="lbl">Latest value Amplified has for each</span></div>
 					<div class="mrow head" aria-hidden="true"><span>Reading</span><span class="r">Value</span><span class="r">As of</span></div>
 					{#if isInjector}
 						<div class="mrow"><span>Injection pressure</span><span class="ops-num r">{num(data.live?.injectionPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(data.live?.injectionPressureAt ?? null, data.now)}</span></div>
-						<div class="mrow"><span>Casing pressure{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` (${data.live.casingSensor})` : ''}</span><span class="ops-num r">{casingSensorText(data.live) ?? num(data.live?.casingPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(data.live?.casingPressureAt ?? null, data.now)}</span></div>
+						<div class="mrow"><span>Casing pressure{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` (${data.live.casingSensor})` : ''}</span><span class="ops-num r">{casingSensorText(data.live) ?? casingPsi(data.live?.casingPressure)}</span><span class="ops-num r dim">{checkInText(data.live?.casingPressureAt ?? null, data.now)}</span></div>
 						<div class="mrow"><span>Average injection pressure, {day}</span><span class="ops-num r">{num(data.reportDays?.at(-1)?.pressure, ' psi')}</span><span class="ops-num r dim">daily average</span></div>
 					{:else}
 						<div class="mrow"><span>Casing pressure</span><span class="ops-num r" class:dim={data.live?.casingPressure == null}>{num(data.live?.casingPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(row.checkIn, data.now)}</span></div>
@@ -386,7 +433,8 @@
 			</div>
 
 			<aside class="side">
-				<section id="location" class="card flush" aria-labelledby="location-h">
+				<section id="location" class="card flush" class:folded={folded.location} aria-labelledby="location-h">
+					<div class="chead loc">{@render title('location', 'Location', located ? coordinates(located) : 'Not located')}</div>
 					{#if data.map.points.length > 1 && located}
 						<svg class="mini" viewBox="0 0 {data.map.width} {data.map.height}" role="img" aria-label="{name} among the other wells and injectors at {row.property}">
 							{#each data.map.points.filter((p) => p.key !== data.key) as p (p.key)}
@@ -400,7 +448,6 @@
 						</svg>
 					{/if}
 					<div class="pad">
-						<h2 id="location-h">Location</h2>
 						{#if located}
 							<dl>
 								<div><dt>Coordinates</dt><dd class="ops-num">{coordinates(located)}</dd></div>
@@ -415,8 +462,8 @@
 					</div>
 				</section>
 
-				<section id="records" class="card" aria-labelledby="records-h">
-					<h2 id="records-h">State records · NM OCD</h2>
+				<section id="records" class="card" class:folded={folded.records} aria-labelledby="records-h">
+					<div class="chead">{@render title('records', wide ? 'State records · NM OCD' : 'State records', 'NM OCD · public')}</div>
 					<dl>
 						<div><dt>API number</dt><dd class="ops-num">{data.asset?.api ?? 'No data'}</dd></div>
 						<div><dt>Record name</dt><dd>{data.asset?.stateName ?? 'No data'}</dd></div>
@@ -426,8 +473,8 @@
 					<span class="lbl">Public state record. Shown as filed, not corrected.</span>
 				</section>
 
-				<section id="ids" class="card" aria-labelledby="ids-h">
-					<h2 id="ids-h">Identifiers</h2>
+				<section id="ids" class="card" class:folded={folded.ids} aria-labelledby="ids-h">
+					<div class="chead">{@render title('ids', 'Identifiers', data.live?.customerAssetId ?? data.asset?.customerId ?? data.key)}</div>
 					<dl>
 						<div><dt>LeaCo ID</dt><dd class="ops-num">{data.live?.customerAssetId ?? data.asset?.customerId ?? 'No data'}</dd></div>
 						<div><dt>Amplified asset</dt><dd class="ops-num">{data.live?.amplifiedId ?? data.asset?.amplifiedId ?? 'No data'}</dd></div>
@@ -507,9 +554,40 @@
 	}
 
 	.id {
-		display: flex;
-		gap: 16px;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		grid-template-areas: 'sym eye' 'sym h1' 'sym now';
+		column-gap: 16px;
 		align-items: center;
+	}
+
+	.sym {
+		grid-area: sym;
+		display: grid;
+	}
+
+	.eye {
+		grid-area: eye;
+	}
+
+	.id h1 {
+		grid-area: h1;
+	}
+
+	.now {
+		grid-area: now;
+	}
+
+	.phone-only {
+		display: none;
+	}
+
+	.back {
+		display: none;
+		align-items: center;
+		gap: 4px;
+		min-height: 44px;
+		text-decoration: none;
 	}
 
 	h1 {
@@ -525,37 +603,6 @@
 
 	.dim {
 		color: var(--ops-muted);
-	}
-
-	.glyph {
-		display: grid;
-		place-items: center;
-		color: var(--ops-on-fill);
-		font-weight: 700;
-		border-radius: 50%;
-		background: var(--ops-offline);
-		flex-shrink: 0;
-	}
-
-	.glyph.sm {
-		display: inline-grid;
-		width: 22px;
-		height: 22px;
-		font-size: 12px;
-		margin-right: 8px;
-		vertical-align: -4px;
-	}
-
-	.glyph.square {
-		border-radius: 5px;
-	}
-
-	.glyph.danger {
-		background: var(--ops-danger);
-	}
-
-	.glyph.warn {
-		background: var(--ops-warn-fill);
 	}
 
 	.tone-good {
@@ -713,6 +760,56 @@
 		padding: 0;
 		overflow: hidden;
 		gap: 0;
+	}
+
+	/* Location: map snippet on top, heading under it (the artboard); phones put the heading first. */
+	.chead.loc {
+		order: 1;
+		padding: 14px 18px 0;
+	}
+
+	.mini {
+		order: 0;
+	}
+
+	.flush .pad {
+		order: 2;
+		padding-top: 6px;
+	}
+
+	/* The foldable heading only exists on phones. */
+	.fold {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		min-height: 52px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		color: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.fold .chev {
+		flex: none;
+		color: var(--ops-muted);
+		transition: transform 0.15s;
+	}
+
+	.fold[aria-expanded='true'] .chev {
+		transform: rotate(180deg);
+	}
+
+	.psub {
+		display: block;
+		font-size: 13px;
+		font-weight: 400;
+		letter-spacing: 0;
+		color: var(--ops-muted);
 	}
 
 	.pad {
@@ -1097,61 +1194,265 @@
 		color: var(--ops-muted);
 	}
 
+	/* Phones: the "Well detail, phone" artboard. */
 	@media (max-width: 640px) {
+		.body {
+			padding-top: 8px;
+			gap: 12px;
+		}
+
+		.wide-only {
+			display: none !important;
+		}
+
+		.phone-only {
+			display: inline;
+		}
+
+		.back {
+			display: inline-flex;
+			margin-left: -4px;
+		}
+
+		.id {
+			grid-template-areas: 'sym eye' 'sym h1' 'now now';
+			column-gap: 12px;
+		}
+
+		.sym :global(svg) {
+			width: 44px;
+			height: 44px;
+		}
+
+		.eye {
+			font-size: 12px;
+		}
+
 		h1 {
-			font-size: 26px;
+			font-size: 28px;
+			line-height: 1.15;
+		}
+
+		.now {
+			margin-top: 12px;
+			font-size: 14px;
+		}
+
+		.head {
+			gap: 12px;
 		}
 
 		.go {
 			width: 100%;
+			display: grid;
+			grid-template-columns: 1fr 1fr;
 		}
 
 		.go .btn {
-			flex: 1;
-			min-height: 52px;
+			min-height: 44px;
 		}
 
-		.jump {
+		.go .primary {
+			grid-column: 1 / -1;
+		}
+
+		.issue {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 10px;
+			padding: 12px 14px;
+		}
+
+		.issue h2 {
+			font-size: 15px;
+		}
+
+		.issue p {
+			font-size: 13px;
+		}
+
+		.acts {
 			flex-wrap: nowrap;
-			overflow-x: auto;
-			border-radius: 12px;
+		}
+
+		.acts > * {
+			flex: 1;
+			display: flex;
+		}
+
+		.acts .btn {
+			flex: 1;
+			min-height: 44px;
 		}
 
 		.tiles {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 8px;
+		}
+
+		.tile {
+			padding: 10px 12px;
+			border-radius: 10px;
+			gap: 1px;
+		}
+
+		.tile .lbl {
+			font-size: 12px;
 		}
 
 		.val {
 			font-size: 20px;
 		}
 
+		.main,
+		.side {
+			gap: 12px;
+		}
+
+		.cols {
+			gap: 12px;
+		}
+
+		/* Sections fold to their heading. */
+		.card {
+			padding: 0 14px 14px;
+			gap: 10px;
+		}
+
+		.card.folded {
+			padding-bottom: 0;
+		}
+
+		.card.folded > :not(.chead),
+		.card.folded .chead > :not(:first-child) {
+			display: none !important;
+		}
+
+		.chead > :first-child {
+			flex: 1 1 100%;
+		}
+
+		.chead .lbl {
+			display: none;
+		}
+
+		.card h2 {
+			font-size: 16px;
+		}
+
+		.seg {
+			width: 100%;
+		}
+
+		.seg button {
+			flex: 1;
+			min-height: 38px;
+		}
+
+		.bars.tall {
+			height: 110px;
+		}
+
+		.card.flush {
+			padding: 0 14px 14px;
+			gap: 10px;
+		}
+
+		.card.flush.folded {
+			padding-bottom: 0;
+		}
+
+		.chead.loc {
+			order: 0;
+			padding: 0;
+		}
+
+		.mini {
+			order: 1;
+			border: 1px solid var(--ops-line);
+			border-radius: 8px;
+		}
+
+		.flush .pad {
+			padding: 0;
+		}
+
 		.evt {
-			grid-template-columns: 1fr auto;
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas: 'chg when' 'src lasted';
+			gap: 2px 12px;
+			padding: 9px 0;
+		}
+
+		.evt > :nth-child(1) {
+			grid-area: when;
+			text-align: right;
+			font-size: 13px;
+		}
+
+		.evt > :nth-child(2) {
+			grid-area: chg;
+		}
+
+		.evt > :nth-child(3) {
+			grid-area: src;
+			font-size: 13px;
+			color: var(--ops-ink-2);
+		}
+
+		.evt > :nth-child(4) {
+			grid-area: lasted;
+			font-size: 13px;
 		}
 
 		.evt.head {
 			display: none;
 		}
 
-		.evt > :nth-child(3) {
-			display: none;
-		}
-
 		.irow,
 		.irow.t {
 			grid-template-columns: auto minmax(0, 1fr);
+			grid-template-areas: 'pill date' 'text text';
+			gap: 4px 8px;
+			padding: 9px 0;
+			align-items: center;
 		}
 
-		.irow > :first-child {
-			grid-column: 1 / -1;
+		.irow > :nth-child(1) {
+			grid-area: date;
+			font-size: 13px;
+		}
+
+		.irow > :nth-child(2) {
+			grid-area: pill;
+		}
+
+		.irow > :nth-child(3) {
+			grid-area: text;
+		}
+
+		.irow > :nth-child(4) {
+			display: none;
 		}
 
 		.mrow {
 			grid-template-columns: minmax(0, 1fr) auto;
+			padding: 8px 0;
 		}
 
-		.mrow > :nth-child(3) {
+		.mrow > :nth-child(3),
+		.mrow.head {
 			display: none;
+		}
+
+		dl div {
+			display: flex;
+			justify-content: space-between;
+			gap: 12px;
+		}
+
+		dd {
+			text-align: right;
 		}
 
 		.dl {
