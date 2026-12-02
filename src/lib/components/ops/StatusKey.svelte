@@ -112,7 +112,7 @@
 		height: 20px;
 		border-radius: 50%;
 		background: var(--ops-accent);
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-size: 12px;
 		font-weight: 700;
 	}
@@ -172,7 +172,7 @@
 		width: 22px;
 		height: 22px;
 		margin: 0 auto;
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-weight: 700;
 		font-size: 12px;
 	}

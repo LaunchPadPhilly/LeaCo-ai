@@ -317,9 +317,9 @@
 
 	.issue {
 		font-size: 12.5px;
-		background: #fbf4e4;
-		color: #6b4f15;
-		border-left: 3px solid #d39b2a;
+		background: var(--ops-note-bg);
+		color: var(--ops-note-ink);
+		border-left: 3px solid var(--ops-note-edge);
 		border-radius: 6px;
 		padding: 6px 9px;
 	}
@@ -341,7 +341,7 @@
 	.coords small {
 		display: block;
 		font-size: 11.5px;
-		color: #8a6417;
+		color: var(--ops-note-label);
 	}
 
 	.go-actions {
@@ -371,12 +371,12 @@
 	.go-btn.primary {
 		background: var(--ops-accent);
 		border-color: var(--ops-accent);
-		color: #fff;
+		color: var(--ops-on-fill);
 	}
 
 	.go-btn.primary:hover {
-		background: #0b5a73;
-		color: #fff;
+		background: var(--ops-accent-hover);
+		color: var(--ops-on-fill);
 	}
 
 	.go-msg {

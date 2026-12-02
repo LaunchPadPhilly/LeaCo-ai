@@ -11,7 +11,7 @@
 	}: { well: LiveWell | null; notLinked: string | null; syncedAt: string | null; now: number } = $props();
 
 	const statusColor = (s: LiveWell['status']) =>
-		s === 'Running' ? 'var(--ops-good)' : s === 'Shutdown' ? 'var(--ops-danger)' : s === 'Idle' ? '#9a6b00' : 'var(--ops-muted)';
+		s === 'Running' ? 'var(--ops-good)' : s === 'Shutdown' ? 'var(--ops-danger)' : s === 'Idle' ? 'var(--ops-warn)' : 'var(--ops-muted)';
 	const psi = (v: number | null) => (v === null ? 'No data' : `${fmt(v, 1)} psi`);
 </script>
 

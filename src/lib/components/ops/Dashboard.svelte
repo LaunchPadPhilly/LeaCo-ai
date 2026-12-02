@@ -205,14 +205,14 @@
 		<section aria-labelledby="period-title" class="block">
 			<h2 id="period-title" class="eyebrow">{periodHeading}</h2>
 			<div class="charts">
-				<ChartCard onpick={pickDay} title="Water injected" unit="bbl/day" values={ops.totals.map((t) => t.water)} {dates} {period} color="#1F5FBF" note={amplifiedMode ? 'Amplified injectors' : 'Daily reports'} today={todayWater} />
-				<ChartCard onpick={pickDay} title="Oil produced" unit="bbl/day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="#7A5A1E" decimals={1} note={amplifiedMode ? 'Amplified lease ledger' : 'Daily reports'} today={todayOil} />
+				<ChartCard onpick={pickDay} title="Water injected" unit="bbl/day" values={ops.totals.map((t) => t.water)} {dates} {period} color="var(--ops-water)" note={amplifiedMode ? 'Amplified injectors' : 'Daily reports'} today={todayWater} />
+				<ChartCard onpick={pickDay} title="Oil produced" unit="bbl/day" values={ops.totals.map((t) => t.oil)} {dates} {period} color="var(--ops-oil)" decimals={1} note={amplifiedMode ? 'Amplified lease ledger' : 'Daily reports'} today={todayOil} />
 				{#if amplifiedMode}
-					<ChartCard onpick={pickDay} title="Produced water" unit="bbl/day" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="#4A6A86" note="Amplified lease ledger" />
+					<ChartCard onpick={pickDay} title="Produced water" unit="bbl/day" values={ops.totals.map((t) => t.producedWater ?? null)} {dates} {period} color="var(--ops-produced)" note="Amplified lease ledger" />
 				{:else}
-					<ChartCard onpick={pickDay} title="Injectors taking water" unit="injectors" values={injectors} {dates} {period} color="#1F5FBF" mode="last" total={ops.totals[period.e]?.injectorsTaking?.[1] ?? null} note="Report header" />
+					<ChartCard onpick={pickDay} title="Injectors taking water" unit="injectors" values={injectors} {dates} {period} color="var(--ops-water)" mode="last" total={ops.totals[period.e]?.injectorsTaking?.[1] ?? null} note="Report header" />
 				{/if}
-				<ChartCard onpick={pickDay} title="Wells running" unit="wells" values={wells} {dates} {period} color="#23733A" mode="last" total={ops.totals[period.e]?.wellsRunning?.[1] ?? null} note={amplifiedMode ? 'Amplified runtime' : 'Report header'} />
+				<ChartCard onpick={pickDay} title="Wells running" unit="wells" values={wells} {dates} {period} color="var(--ops-good)" mode="last" total={ops.totals[period.e]?.wellsRunning?.[1] ?? null} note={amplifiedMode ? 'Amplified runtime' : 'Report header'} />
 			</div>
 			{#if check === 'mismatch'}
 				<p class="check bad" role="alert">The {endLabel} report’s rows don’t add up to its total. Its numbers need checking with LeaCo.</p>
@@ -577,7 +577,7 @@
 		font-weight: 600;
 		padding: 3px 8px;
 		border-radius: 999px;
-		background: #eceae4;
+		background: var(--ops-chip);
 		color: var(--ops-ink-2);
 	}
 

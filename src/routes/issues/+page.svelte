@@ -156,6 +156,16 @@
 			</p>
 		</div>
 
+		<section class="flow" aria-labelledby="flow-title">
+			<h2 id="flow-title" class="ops-eyebrow">How an issue moves</h2>
+			<div class="steps">
+				<div class="step open"><b>Open</b><p>Opened automatically when a rule matches: a well shuts down, an injector stops taking water, a ticket opens.</p></div>
+				<div class="step sent"><b>Contractor sent</b><p>Someone is on it. Off the urgent list but kept here.</p></div>
+				<div class="step res"><b>Resolved</b><p>Closes by itself when the data shows it fixed: the well running again, water going in.</p></div>
+				<div class="step arch"><b>Archived</b><p>Doesn’t need a truck now. Comes back if it gets worse, or on its return date.</p></div>
+			</div>
+		</section>
+
 		<div class="kinds" role="group" aria-label="Kind of issue">
 			{#each KINDS as k (k.key)}
 				<a href={withParams({ kind: k.key === 'all' ? null : k.key })} aria-current={kindSel === k.key ? 'true' : undefined} data-sveltekit-noscroll>{k.label}</a>
@@ -301,16 +311,6 @@
 			{/if}
 		</div>
 		</div>
-
-		<section class="flow" aria-labelledby="flow-title">
-			<h2 id="flow-title" class="ops-eyebrow">How an issue moves</h2>
-			<div class="steps">
-				<div class="step open"><b>Open</b><p>Opened automatically when a rule matches: a well shuts down, an injector stops taking water, a ticket opens.</p></div>
-				<div class="step sent"><b>Contractor sent</b><p>Someone is on it. Off the urgent list but kept here.</p></div>
-				<div class="step res"><b>Resolved</b><p>Closes by itself when the data shows it fixed: the well running again, water going in.</p></div>
-				<div class="step arch"><b>Archived</b><p>Doesn’t need a truck now. Comes back if it gets worse, or on its return date.</p></div>
-			</div>
-		</section>
 	</main>
 </div>
 
@@ -523,7 +523,7 @@
 
 	.kinds a[aria-current='true'] {
 		background: var(--ops-accent);
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-weight: 600;
 	}
 
@@ -566,7 +566,7 @@
 		gap: 10px;
 		padding: 10px 14px;
 		background: var(--ops-accent-soft);
-		border: 1px solid #c7dce3;
+		border: 1px solid var(--ops-accent-line);
 		border-radius: 10px;
 		color: var(--ops-accent-hover);
 	}
@@ -598,7 +598,7 @@
 	}
 
 	li.sel {
-		background: #f2f8fa;
+		background: var(--ops-accent-tint);
 	}
 
 	.pick,
@@ -613,7 +613,7 @@
 		place-items: center;
 		width: 24px;
 		height: 24px;
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-size: 12px;
 		font-weight: 700;
 	}
@@ -719,7 +719,7 @@
 	.btn.primary {
 		background: var(--ops-accent) !important;
 		border-color: var(--ops-accent) !important;
-		color: #fff;
+		color: var(--ops-on-fill);
 		flex: 1;
 		justify-content: center;
 		min-height: 46px;
@@ -806,7 +806,7 @@
 
 	.radio.on {
 		border-color: var(--ops-accent);
-		background: #f2f8fa;
+		background: var(--ops-accent-tint);
 	}
 
 	.radio input {
@@ -829,7 +829,7 @@
 		border: 1px solid var(--ops-line);
 		border-radius: 6px;
 		font: inherit;
-		background: #fff;
+		background: var(--ops-panel);
 	}
 
 	.note {

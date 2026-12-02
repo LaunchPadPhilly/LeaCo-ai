@@ -45,7 +45,11 @@ Tokens live in `src/app.css` (app shell, admin, settings) and `src/lib/component
 | Oil | `--ops-oil` | `#7A5A1E` | Oil charts |
 
 Dark and Slate themes (Settings → Appearance) keep the same roles with darker neutrals and a
-lighter teal accent (`#5FB3CC`).
+lighter teal accent (`#5FB3CC`). They apply to every page, the `.ops` screens included: the
+dark/slate values of each `--ops-*` token are in `src/lib/components/ops/ops.css`, and
+component styles use those tokens (text on a solid status fill is `--ops-on-fill`) rather
+than literal colors, so a new color goes in as a token with all three values. The map's
+base tiles stay as published.
 
 ## Type
 

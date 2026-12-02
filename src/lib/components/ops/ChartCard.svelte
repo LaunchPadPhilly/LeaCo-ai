@@ -29,7 +29,7 @@
 		values: (number | null)[];
 		dates: string[];
 		period: Period;
-		/** A hex color; faded bars add alpha to it. */
+		/** A CSS color (a var(--ops-…) token); faded bars mix it toward transparent. */
 		color: string;
 		note: string;
 		decimals?: number;
@@ -113,7 +113,7 @@
 				{#if b.v === null}
 					<span class="nodata"></span>
 				{:else}
-					<span style:height="{Math.max(4, Math.round((b.v / max) * 100))}%" style:background={inPeriod(b.i) ? color : `${color}55`}></span>
+					<span style:height="{Math.max(4, Math.round((b.v / max) * 100))}%" style:background={inPeriod(b.i) ? color : `color-mix(in srgb, ${color} 33%, transparent)`}></span>
 				{/if}
 			</button>
 		{/each}
@@ -230,7 +230,7 @@
 	.bars .nodata {
 		height: 100%;
 		background: var(--ops-hatch);
-		border: 1px dashed #9ca3af;
+		border: 1px dashed var(--ops-dash);
 		border-bottom: 0;
 	}
 

@@ -260,7 +260,7 @@
 		flex-direction: column;
 		justify-content: space-between;
 		border: 1px solid var(--ops-divider);
-		background: #fff;
+		background: var(--ops-panel);
 	}
 
 	.day .n {
@@ -275,20 +275,20 @@
 	}
 
 	.day.good {
-		background: #eef6f0;
-		border-color: #cfe5d5;
+		background: var(--ops-good-tint);
+		border-color: var(--ops-good-line);
 		color: var(--ops-good);
 	}
 
 	.day.warn {
-		background: #fff8eb;
-		border-color: #f0d9a8;
+		background: var(--ops-warn-tint);
+		border-color: var(--ops-warn-line);
 		color: var(--ops-warn);
 	}
 
 	.day.danger {
 		background: var(--ops-danger-soft);
-		border-color: #f1c4be;
+		border-color: var(--ops-danger-line);
 		color: var(--ops-danger);
 	}
 
@@ -308,7 +308,7 @@
 	}
 
 	.day.none-yet .n {
-		color: #a3a8ad;
+		color: var(--ops-faint);
 	}
 
 	.scroll {
@@ -344,12 +344,12 @@
 	}
 
 	tr.danger {
-		background: #fdf4f3;
+		background: var(--ops-row-danger);
 	}
 
 	tr.missing,
 	tr.due {
-		background: #fafaf8;
+		background: var(--ops-row-quiet);
 	}
 
 	.skipped {

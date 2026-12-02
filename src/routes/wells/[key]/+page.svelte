@@ -155,7 +155,7 @@
 							</div>
 							<div>
 								<span class="lbl">{data.mode === 'reports' ? 'Water injected' : 'Produced water'}, bbl/day</span>
-								<div class="bars" aria-hidden="true">{#each water as v, i (i)}<span class:gap={v === null} style:height={v === null ? '100%' : `${Math.max(3, (v / maxOf(water)) * 100)}%`} style:background={v === null ? undefined : data.mode === 'reports' ? 'var(--ops-water)' : '#4A6A86'}></span>{/each}</div>
+								<div class="bars" aria-hidden="true">{#each water as v, i (i)}<span class:gap={v === null} style:height={v === null ? '100%' : `${Math.max(3, (v / maxOf(water)) * 100)}%`} style:background={v === null ? undefined : data.mode === 'reports' ? 'var(--ops-water)' : 'var(--ops-produced)'}></span>{/each}</div>
 							</div>
 						</div>
 					</section>
@@ -285,7 +285,7 @@
 	.glyph {
 		display: grid;
 		place-items: center;
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-weight: 700;
 		border-radius: 50%;
 		background: var(--ops-offline);
@@ -376,7 +376,7 @@
 	.btn.primary {
 		background: var(--ops-accent) !important;
 		border-color: var(--ops-accent) !important;
-		color: #fff;
+		color: var(--ops-on-fill);
 	}
 
 	.banner {
@@ -387,7 +387,7 @@
 
 	.banner.warn {
 		background: var(--ops-warn-soft);
-		color: #4a3200;
+		color: var(--ops-warn-ink);
 	}
 
 	.issue {
@@ -397,7 +397,7 @@
 		gap: 12px;
 		flex-wrap: wrap;
 		background: var(--ops-danger-soft);
-		border: 1px solid #f1c4be;
+		border: 1px solid var(--ops-danger-line);
 		border-radius: var(--ops-radius);
 		padding: 14px 18px;
 	}
@@ -411,7 +411,7 @@
 	.issue p {
 		margin-top: 4px;
 		font-size: 14px;
-		color: #5c1a12;
+		color: var(--ops-danger-body);
 	}
 
 	.tiles {
@@ -510,7 +510,7 @@
 	}
 
 	.cell.none {
-		background: #c9ced3;
+		background: var(--ops-empty);
 	}
 
 	.cell.hatch {
@@ -596,12 +596,12 @@
 
 	.warncard {
 		background: var(--ops-warn-soft);
-		border-color: #f0d9a8;
+		border-color: var(--ops-warn-line);
 	}
 
 	.warncard h2,
 	.warncard p {
-		color: #4a3200;
+		color: var(--ops-warn-ink);
 	}
 
 	.warncard p {

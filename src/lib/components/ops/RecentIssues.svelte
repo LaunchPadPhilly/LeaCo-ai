@@ -183,7 +183,7 @@
 		width: 24px;
 		height: 24px;
 		border-radius: 50%;
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-size: 13px;
 		font-weight: 700;
 		background: var(--ops-danger);
