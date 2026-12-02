@@ -69,7 +69,7 @@
 			case 'inactive':
 				return { label: 'Inactive', tone: 'neutral' };
 			case 'disabled':
-				return { label: 'Disabled', tone: 'warn' };
+				return { label: 'Removed', tone: 'warn' };
 			default:
 				return { label: 'Invited', tone: 'info' };
 		}
@@ -229,7 +229,7 @@
 							</tbody>
 						</table>
 					</div>
-					<p class="foot">Changes apply on the person’s next request. Removing access also stops their connected AI apps reading it.</p>
+					<p class="foot">Changes apply on the person’s next request. Removing access also stops their connected AI apps reading it. To remove someone entirely, open their name.</p>
 				</section>
 
 				<aside class="side">

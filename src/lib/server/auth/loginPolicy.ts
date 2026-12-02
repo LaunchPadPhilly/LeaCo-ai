@@ -8,7 +8,8 @@
  *   Google account such as a Gmail or an Apple me.com address registered with Google. Consumer
  *   accounts carry no `hd` claim, so the domain list can never admit them.
  *
- * A DISABLED row never admits anyone through the invite path.
+ * A DISABLED row (a person an admin removed, src/lib/server/userRemoval.ts) is refused on both
+ * paths, including a Workspace account on an allowed domain.
  */
 export type LoginDecision = 'domain' | 'invited' | 'rejected';
 
@@ -24,7 +25,7 @@ export function loginDecision(
 	allowedDomains: string[],
 	existingStatus: ExistingUserStatus | null
 ): LoginDecision {
-	if (!identity.emailVerified) return 'rejected';
+	if (!identity.emailVerified || existingStatus === 'DISABLED') return 'rejected';
 	if (isAllowedHostedDomain(identity.hostedDomain, allowedDomains)) return 'domain';
 	if (existingStatus === 'INVITED' || existingStatus === 'ACTIVE') return 'invited';
 	return 'rejected';
