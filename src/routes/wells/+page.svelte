@@ -202,7 +202,7 @@
 											<span class="ops-num" class:hot={hot(r.state) && r.value !== null} class:dim={r.value === null}>{valueText(r)}</span>
 											<span class="lbl">{r.kind === 'injector' ? 'water injected' : 'runtime'}</span>
 										</span>
-										<span class="ops-num seen" class:hot={r.state === 'off'} class:dim={!r.checkIn}>{checkInText(r.checkIn, data.now)}</span>
+										<span class="ops-num seen" class:hot={r.state === 'off'} class:dim={!r.checkIn}>{checkInText(r.checkIn, data.now)}{#if r.checkIn && r.checkInSource && r.checkInSource !== 'device'}<span class="lbl src">{r.checkInSource}</span>{/if}</span>
 										<span class="note" class:issue={r.note?.kind === 'issue'} class:dim={!r.note}>{r.note?.text ?? '—'}</span>
 									</li>
 								{/each}
@@ -554,6 +554,12 @@
 
 	.seen {
 		color: var(--ops-ink-2);
+	}
+
+	/* Where an injector's check-in came from when its own device sends none. */
+	.seen .src {
+		font-family: var(--ops-font);
+		font-size: 12px;
 	}
 
 	.note {

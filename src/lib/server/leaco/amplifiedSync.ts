@@ -52,7 +52,7 @@ const WELL_TAGS = ['well_run_status', 'daily_runtime', 'tubing_pressure', 'casin
  * casing-head sensor meter (MLM-<n>-CHP, `static_pressure`), matched in injectorPressure.ts.
  */
 const INJECTOR_TAGS = ['well_run_status', 'daily_runtime', 'injection_pressure', 'last_connection', 'tickets'];
-const SENSOR_TAGS = ['static_pressure'];
+const SENSOR_TAGS = ['static_pressure', 'last_connection'];
 /** Daily average injection pressure is kept for the dashboard's 30 shown days. */
 const PRESSURE_DAYS = 30;
 const LEASE_TAGS = ['daily_oil_production', 'daily_water_production', 'daily_water_injected'];
@@ -84,6 +84,8 @@ function links() {
 
 const good = (d: TagData | undefined) => (d && d.quality !== 'Bad' ? d.value : null);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+/** When a good reading was taken (Amplified's UTC timestamp), or null. */
+const readAt = (d: TagData | undefined) => (d && d.quality !== 'Bad' && num(d.value) !== null && typeof d.timestamp === 'string' && d.timestamp.trim() ? d.timestamp : null);
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
 const runStatus = (v: unknown): LiveRunStatus | null => (v === 'Running' || v === 'Shutdown' || v === 'Idle' ? v : null);
 
@@ -118,7 +120,7 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 		runtimeYesterday: num(good(r.data.daily_runtime)),
 		tubingPressure: injector ? null : num(good(r.data.tubing_pressure)),
 		casingPressure: injector ? null : num(good(r.data.casing_pressure)),
-		...(injector ? { injectionPressure: num(good(r.data.injection_pressure)) } : {}),
+		...(injector ? { injectionPressure: num(good(r.data.injection_pressure)), injectionPressureAt: readAt(r.data.injection_pressure) } : {}),
 		lastConnection: str(good(r.data.last_connection)),
 		tickets: tickets(r.data.tickets)
 	};
@@ -186,6 +188,8 @@ async function injectorPressures(wells: LiveWell[], meterIds: string[], warnings
 			const r = w.casingSensor ? byId.get(w.casingSensor) : undefined;
 			if (!r) continue;
 			w.casingPressure = num(good(r.data.static_pressure));
+			w.casingPressureAt = readAt(r.data.static_pressure);
+			w.casingSensorLastConnection = str(good(r.data.last_connection));
 			for (const e of r.errors) warnings.push(`${r.metadata.customer_asset_id}: ${e}`);
 		}
 	} catch (err) {

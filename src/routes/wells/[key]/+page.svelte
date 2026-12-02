@@ -7,7 +7,7 @@
 	import { appleDirectionsUrl, coordinates, googleDirectionsUrl, LOCATION_CAVEAT } from '$lib/leaco/ops/directions';
 	import { fmt } from '$lib/leaco/ops/format';
 	import { casingSensorText } from '$lib/leaco/ops/injectorPressure';
-	import { agoText, isOffline } from '$lib/leaco/ops/live';
+	import { agoText, isOffline, parseAmplifiedTime } from '$lib/leaco/ops/live';
 	import { shortDay } from '$lib/leaco/ops/period';
 	import { durationText, lastVsBefore, runtimeBand } from '$lib/leaco/wells/detail';
 	import { checkInText, openFor, STATE } from '$lib/leaco/wells/list';
@@ -23,8 +23,15 @@
 	const openIssues = $derived(data.issues.filter((i) => i.status === 'OPEN'));
 	const offline = $derived(data.live ? data.live.status !== null && isOffline(data.live, data.now) : false);
 	const day = $derived(data.latestDay ? shortDay(data.latestDay) : 'Latest day');
+	/** " (casing sensor)" when the check-in isn't the device's own (injectors only; see checkInOf). */
+	const fromText = $derived(row.checkInSource && row.checkInSource !== 'device' ? ` (${row.checkInSource})` : '');
 	const when = (iso: string) =>
 		new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }).replace(',', '');
+	/** When a reading was taken: "16:29 UTC · 3 h ago" (or a date for an older one). */
+	const readingText = (at: string | null | undefined) => {
+		const t = parseAmplifiedTime(at ?? null);
+		return t === null ? 'Reading time not sent' : `${checkInText(at!, data.now)} UTC · ${agoText(new Date(t).toISOString(), data.now)}`;
+	};
 	/**
 	 * Casing-sensor pressure, one decimal: these sensors read about −12 to +57 psig, so whole
 	 * numbers hide real changes (0.4 → "0"). A value that rounds to zero shows as 0.0, never −0.0.
@@ -115,7 +122,7 @@
 	const openCount = $derived(openIssues.length);
 	const readingsSub = $derived(
 		isInjector
-			? `Injection ${num(data.live?.injectionPressure, ' psi')} · as of ${checkInText(row.checkIn, data.now)}`
+			? `Injection ${num(data.live?.injectionPressure, ' psi')} · as of ${checkInText(data.live?.injectionPressureAt ?? null, data.now)}`
 			: `Casing ${num(data.live?.casingPressure, ' psi')} · as of ${checkInText(row.checkIn, data.now)}`
 	);
 </script>
@@ -165,7 +172,7 @@
 				<p class="now">
 					<b class="tone-{st.tone}">{st.word}</b>{#if data.since}&nbsp;since {when(data.since)} UTC{/if}
 					{#if latestValue !== null}· {isInjector ? `took ${fmt(latestValue)} bbl` : `ran ${fmt(latestValue, 0)}%`} on {day}{/if}
-					{#if row.checkIn}· checked in {checkInText(row.checkIn, data.now)}{/if}
+					{#if row.checkIn}· checked in {checkInText(row.checkIn, data.now)}{fromText}{/if}
 					{#if data.syncedAt}<span class="dim wide-only"> · Amplified synced {agoText(data.syncedAt, data.now)}</span>{/if}
 				</p>
 			</div>
@@ -218,10 +225,10 @@
 						<span class="lbl" class:tone-danger={pct < -5}>{Math.round(pct) === 0 ? 'Same as' : `${pct < 0 ? '▼' : '▲'} ${fmt(Math.abs(pct), 0)}% vs`} the 7 days before</span>
 					{:else}<span class="lbl">per day</span>{/if}
 				</div>
-				<div class="tile"><span class="lbl">Injection pressure</span><b class="val ops-num">{num(data.live?.injectionPressure, ' psi')}</b><span class="lbl">Amplified, now</span></div>
+				<div class="tile"><span class="lbl">Injection pressure</span><b class="val ops-num">{num(data.live?.injectionPressure, ' psi')}</b><span class="lbl">{readingText(data.live?.injectionPressureAt)}</span></div>
 				<div class="tile">
 					<span class="lbl">Casing pressure</span><b class="val ops-num">{casingSensorText(data.live) ?? casingPsi(data.live?.casingPressure)}</b>
-					<span class="lbl">Amplified{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` · ${data.live.casingSensor}` : ''}</span>
+					<span class="lbl">{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? `${data.live.casingSensor} · ${readingText(data.live.casingPressureAt)}` : 'Amplified'}</span>
 				</div>
 			{:else}
 				<div class="tile">
@@ -236,7 +243,7 @@
 					{:else}<span class="lbl">Amplified measured runtime</span>{/if}
 				</div>
 			{/if}
-			<div class="tile"><span class="lbl">Last check-in</span><b class="val ops-num" class:tone-danger={offline}>{checkInText(row.checkIn, data.now)}</b><span class="lbl">UTC · Amplified syncs every 15 min</span></div>
+			<div class="tile"><span class="lbl">Last check-in</span><b class="val ops-num" class:tone-danger={offline}>{checkInText(row.checkIn, data.now)}</b><span class="lbl">{row.checkIn && row.checkInSource && row.checkInSource !== 'device' ? `UTC · from its ${row.checkInSource}; the injector sends none` : 'UTC · Amplified syncs every 15 min'}</span></div>
 			<div class="tile"><span class="lbl">Open tickets</span><b class="val ops-num">{data.live ? tickets.length : 'No data'}</b><span class="lbl">{tickets[0]?.title ?? 'Amplified'}</span></div>
 			{#if !isInjector}
 				<div class="tile wide-only">
@@ -414,8 +421,8 @@
 					<div class="chead">{@render title('readings', 'Readings', readingsSub)}<span class="lbl">Latest value Amplified has for each</span></div>
 					<div class="mrow head" aria-hidden="true"><span>Reading</span><span class="r">Value</span><span class="r">As of</span></div>
 					{#if isInjector}
-						<div class="mrow"><span>Injection pressure</span><span class="ops-num r">{num(data.live?.injectionPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(row.checkIn, data.now)}</span></div>
-						<div class="mrow"><span>Casing pressure{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` (${data.live.casingSensor})` : ''}</span><span class="ops-num r">{casingSensorText(data.live) ?? casingPsi(data.live?.casingPressure)}</span><span class="ops-num r dim">sensor meter</span></div>
+						<div class="mrow"><span>Injection pressure</span><span class="ops-num r">{num(data.live?.injectionPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(data.live?.injectionPressureAt ?? null, data.now)}</span></div>
+						<div class="mrow"><span>Casing pressure{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` (${data.live.casingSensor})` : ''}</span><span class="ops-num r">{casingSensorText(data.live) ?? casingPsi(data.live?.casingPressure)}</span><span class="ops-num r dim">{checkInText(data.live?.casingPressureAt ?? null, data.now)}</span></div>
 						<div class="mrow"><span>Average injection pressure, {day}</span><span class="ops-num r">{num(data.reportDays?.at(-1)?.pressure, ' psi')}</span><span class="ops-num r dim">daily average</span></div>
 					{:else}
 						<div class="mrow"><span>Casing pressure</span><span class="ops-num r" class:dim={data.live?.casingPressure == null}>{num(data.live?.casingPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(row.checkIn, data.now)}</span></div>
