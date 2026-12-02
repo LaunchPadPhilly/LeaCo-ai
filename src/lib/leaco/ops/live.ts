@@ -38,8 +38,34 @@ export type LiveWell = {
 	status: LiveRunStatus | null;
 	/** Runtime % for the previous calendar day, Central time (Amplified definition). */
 	runtimeYesterday: number | null;
+	/** Producers only: injectors report no tubing pressure (see injectionPressure). */
 	tubingPressure: number | null;
+	/**
+	 * Producers: the well's casing_pressure tag. Injectors: the static_pressure of the
+	 * stand-alone casing-head sensor meter (MLM-<n>-CHP) for the same well number.
+	 */
 	casingPressure: number | null;
+	/** Injectors only: injection_pressure, psig (the same reading as tubing pressure on an injector). */
+	injectionPressure?: number | null;
+	/** Injectors only: when that injection_pressure reading was taken (UTC, as Amplified reports it). */
+	injectionPressureAt?: string | null;
+	/**
+	 * When casingPressure was read (UTC, as Amplified reports it): the casing_pressure tag for a
+	 * producer, the casing sensor's static_pressure for an injector.
+	 */
+	casingPressureAt?: string | null;
+	/** Producers only: when tubingPressure was read (UTC). */
+	tubingPressureAt?: string | null;
+	/**
+	 * Injectors only: the casing sensor's meter id when one is matched, 'none' when Amplified
+	 * has no casing sensor for the well, 'unconfirmed' when a sensor probably belongs to it but
+	 * the match is not confirmed (its reading is then not used). Absent for producers.
+	 */
+	casingSensor?: string | 'none' | 'unconfirmed';
+	/** Injectors only: daily average injection pressure, psig, per complete UTC day (oldest first). */
+	pressureDaily?: LiveWellDay[];
+	/** Injectors only: the casing sensor's own last check-in (UTC, as Amplified reports it). */
+	casingSensorLastConnection?: string | null;
 	/** Last time the well's device checked in (UTC, as Amplified reports it). */
 	lastConnection: string | null;
 	tickets: LiveTicket[];
@@ -89,6 +115,11 @@ export type LiveSnapshot = {
 	notLinked: Record<string, string>;
 	/** Requests that failed for part of the data; the rest is still shown. */
 	warnings: string[];
+	/**
+	 * UTC days whose injection-pressure daily averages have been read (all injectors at once).
+	 * Carried from sync to sync so only new days are fetched; optional for older snapshots.
+	 */
+	pressureDaysRead?: string[];
 };
 
 export type LiveState =
@@ -192,6 +223,30 @@ export function parseAmplifiedTime(t: string | null): number | null {
 	if (!t) return null;
 	const ms = Date.parse(`${t.trim().replace(' ', 'T')}Z`);
 	return Number.isNaN(ms) ? null : ms;
+}
+
+export type CheckInSource = 'device' | 'casing sensor' | 'injection pressure';
+
+/**
+ * The well's last check-in for display. Amplified returns no last_connection for several MLM
+ * injectors (71, 103, 141, 204, 244, 246 in Dec 2026). For those, use the newer of the casing
+ * sensor's check-in and the latest injection-pressure reading, and name which it is. The
+ * sensor is a separate device, so its check-in shows the site is reporting, not the injector.
+ * Offline detection (isOffline, the OFFLINE issue) keeps using the device's own check-in.
+ */
+export function checkInOf(
+	w: Pick<LiveWell, 'lastConnection' | 'casingSensorLastConnection' | 'injectionPressureAt'> | null | undefined
+): { at: string | null; source: CheckInSource | null } {
+	if (!w) return { at: null, source: null };
+	if (parseAmplifiedTime(w.lastConnection) !== null) return { at: w.lastConnection, source: 'device' };
+	const candidates = [
+		{ at: w.casingSensorLastConnection ?? null, source: 'casing sensor' as const },
+		{ at: w.injectionPressureAt ?? null, source: 'injection pressure' as const }
+	]
+		.map((c) => ({ ...c, t: parseAmplifiedTime(c.at) }))
+		.filter((c): c is typeof c & { t: number } => c.t !== null)
+		.sort((a, b) => b.t - a.t);
+	return candidates.length ? { at: candidates[0].at, source: candidates[0].source } : { at: null, source: null };
 }
 
 /** True when the well's device last checked in more than a day before `now` (or never). */

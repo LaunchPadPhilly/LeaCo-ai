@@ -48,6 +48,8 @@ export async function getSessionUser(token: string | undefined) {
 	}
 
 	if (!session || session.expiresAt.getTime() < Date.now()) return null;
+	// A removed person is signed out even if a session row survived (src/lib/server/userRemoval.ts).
+	if (session.user.status === 'DISABLED') return null;
 
 	// Best-effort activity tracking; not on the critical auth path if it fails.
 	prisma.authSession

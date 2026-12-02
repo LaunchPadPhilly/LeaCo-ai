@@ -13,7 +13,7 @@
 
 	// Visibility rules live in one place and mirror exactly what the server-side guards
 	// allow — a link that would 403 is never rendered. A scope-gated domain page is added
-	// as `{ href: '/reports', label: 'Reports', show: user.scopes.includes('REPORTS_READ') }`.
+	// as `{ href: '/things', label: 'Things', show: user.scopes.includes('THINGS_READ') }`.
 	const navLinks = $derived.by(() => {
 		const user = data.user;
 		if (!user) return [];
@@ -21,10 +21,10 @@
 		return [
 			// The Overview (the operations dashboard) is the signed-in home page.
 			{ href: '/', label: 'Overview', show: true },
+			{ href: '/wells', label: 'Wells', show: true },
 			// Everyone signed in sees issues; only admins change them (server-checked).
 			{ href: '/issues', label: 'Issues', show: true },
 			{ href: '/map', label: 'Map', show: true },
-			{ href: '/reports', label: 'Reports', show: true },
 			{ href: '/admin', label: 'Admin', show: user.isAdmin },
 			{ href: '/settings', label: 'Settings', show: true }
 		].filter((link) => link.show);

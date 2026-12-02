@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { agoText, isOffline, leaseArea, dayPoints, parseAmplifiedTime, todaySoFar, todayToShow } from '../../src/lib/leaco/ops/live';
+import { agoText, checkInOf, isOffline, leaseArea, dayPoints, parseAmplifiedTime, todaySoFar, todayToShow } from '../../src/lib/leaco/ops/live';
 import type { LiveSnapshot } from '../../src/lib/leaco/ops/live';
 
 const NOW = Date.parse('2026-11-20T21:15:00Z');
@@ -117,5 +117,31 @@ describe('todayToShow', () => {
 	});
 	it('drops a zero injector count but keeps the water total', () => {
 		expect(todayToShow({ ...today, injectorsTaking: [0, 22] }, at('2026-11-30T21:00:00Z'), true)).toEqual({ ...today, injectorsTaking: null });
+	});
+});
+
+describe('checkInOf', () => {
+	it("uses the device's own check-in when it sends one", () => {
+		expect(checkInOf({ lastConnection: '2026-12-02 19:16:00', casingSensorLastConnection: '2026-12-02 19:30:00', injectionPressureAt: null })).toEqual({
+			at: '2026-12-02 19:16:00',
+			source: 'device'
+		});
+	});
+
+	it('falls back to the newer of the casing sensor and the injection-pressure reading', () => {
+		// MLM-141-INJ on Dec 2: no last_connection; sensor 18:19, pressure reading 16:29.
+		expect(checkInOf({ lastConnection: null, casingSensorLastConnection: '2026-12-02 18:19:54', injectionPressureAt: '2026-12-02 16:29:00' })).toEqual({
+			at: '2026-12-02 18:19:54',
+			source: 'casing sensor'
+		});
+		expect(checkInOf({ lastConnection: null, casingSensorLastConnection: '2026-12-01 08:00:00', injectionPressureAt: '2026-12-02 16:29:00' })).toEqual({
+			at: '2026-12-02 16:29:00',
+			source: 'injection pressure'
+		});
+	});
+
+	it('has nothing when no time is known', () => {
+		expect(checkInOf({ lastConnection: null })).toEqual({ at: null, source: null });
+		expect(checkInOf(null)).toEqual({ at: null, source: null });
 	});
 });

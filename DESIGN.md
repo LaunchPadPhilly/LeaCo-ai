@@ -45,7 +45,11 @@ Tokens live in `src/app.css` (app shell, admin, settings) and `src/lib/component
 | Oil | `--ops-oil` | `#7A5A1E` | Oil charts |
 
 Dark and Slate themes (Settings → Appearance) keep the same roles with darker neutrals and a
-lighter teal accent (`#5FB3CC`).
+lighter teal accent (`#5FB3CC`). They apply to every page, the `.ops` screens included: the
+dark/slate values of each `--ops-*` token are in `src/lib/components/ops/ops.css`, and
+component styles use those tokens (text on a solid status fill is `--ops-on-fill`) rather
+than literal colors, so a new color goes in as a token with all three values. The map's
+base tiles stay as published.
 
 ## Type
 
@@ -84,13 +88,15 @@ Circles are producing wells, triangles are injectors. The status key (`StatusKey
 
 ## Layout
 
-- **App header:** white bar, 56px. Brand left; menu Overview · Issues · Map · Reports · Admin ·
+- **App header:** white bar, 56px. Brand left; menu Overview · Wells · Issues · Map · Admin ·
   Settings (each shown only when the page exists and the person may open it); active item on
   the soft-accent pill. Phones collapse the menu behind a button.
 - **Overview:** date and data freshness with the period picker; "Recent issues" (the five newest
   stops, Working yesterday · Working last 7 days, and "See all … issues by location" to Issues)
   beside "Right now · live from Amplified"; headline numbers with 14-day bars, each card with a
-  three-line note area so the bars line up along the bottom of a row; property cards; map.
+  three-line note area so the bars line up along the bottom of a row; clicking a day's bar
+  shows that day across the page (the period picker switches to that date, and "Recent issues"
+  shows what had stopped by then, from Amplified's daily values); property cards; map.
 - **Issues:** a Locations list (property, then each Amplified lease under it, with counts; a
   select on narrow screens), a kind filter (wells · injectors · tickets), and one card per
   property with its issues under lease headings.

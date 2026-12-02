@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { fmt } from '$lib/leaco/ops/format';
-	import { agoText, isOffline, type LiveWell } from '$lib/leaco/ops/live';
+	import { casingSensorText } from '$lib/leaco/ops/injectorPressure';
+	import { agoText, checkInOf, isOffline, type LiveWell } from '$lib/leaco/ops/live';
+	import { readingTimeText } from '$lib/leaco/wells/list';
 
 	/** A well's live Amplified readings inside its detail drawer. */
 	let {
@@ -11,9 +13,15 @@
 	}: { well: LiveWell | null; notLinked: string | null; syncedAt: string | null; now: number } = $props();
 
 	const statusColor = (s: LiveWell['status']) =>
-		s === 'Running' ? 'var(--ops-good)' : s === 'Shutdown' ? 'var(--ops-danger)' : s === 'Idle' ? '#9a6b00' : 'var(--ops-muted)';
+		s === 'Running' ? 'var(--ops-good)' : s === 'Shutdown' ? 'var(--ops-danger)' : s === 'Idle' ? 'var(--ops-warn)' : 'var(--ops-muted)';
 	const psi = (v: number | null) => (v === null ? 'No data' : `${fmt(v, 1)} psi`);
+	// An injector without its own check-in shows its casing sensor's or pressure reading's (see checkInOf).
+	const checkIn = $derived(checkInOf(well));
 </script>
+
+{#snippet readAt(value: number | null | undefined, at: string | null | undefined)}
+	{#if value !== null && value !== undefined}<span class="at">{readingTimeText(at, now)}</span>{/if}
+{/snippet}
 
 <section class="livebox" aria-labelledby="livebox-title">
 	<h3 id="livebox-title">Live from Amplified{syncedAt ? ` · ${agoText(syncedAt, now)}` : ''}</h3>
@@ -30,9 +38,16 @@
 		<table>
 			<tbody>
 				<tr><th scope="row">Runtime yesterday (Central time)</th><td>{well.runtimeYesterday === null ? 'No data' : `${fmt(well.runtimeYesterday, 1)}%`}</td></tr>
-				<tr><th scope="row">Tubing pressure</th><td>{psi(well.tubingPressure)}</td></tr>
-				<tr><th scope="row">Casing pressure</th><td>{psi(well.casingPressure)}</td></tr>
-				<tr><th scope="row">Last check-in</th><td>{well.lastConnection ? `${well.lastConnection} UTC` : 'No data'}</td></tr>
+				{#if well.casingSensor !== undefined}
+					<tr><th scope="row">Injection pressure</th><td>{psi(well.injectionPressure ?? null)}{@render readAt(well.injectionPressure, well.injectionPressureAt)}</td></tr>
+				{:else}
+					<tr><th scope="row">Tubing pressure</th><td>{psi(well.tubingPressure)}{@render readAt(well.tubingPressure, well.tubingPressureAt)}</td></tr>
+				{/if}
+				<tr><th scope="row">Casing pressure</th><td>{casingSensorText(well) ?? psi(well.casingPressure)}{#if !casingSensorText(well)}{@render readAt(well.casingPressure, well.casingPressureAt)}{/if}</td></tr>
+				<tr>
+					<th scope="row">Last check-in</th>
+					<td>{checkIn.at ? `${checkIn.at} UTC` : 'No data'}{#if checkIn.at && checkIn.source !== 'device'}<span class="at">from its {checkIn.source}; the injector sends none</span>{/if}</td>
+				</tr>
 			</tbody>
 		</table>
 		{#if well.tickets.length}
@@ -88,6 +103,14 @@
 	td {
 		padding: 3px 0;
 		font-weight: 600;
+	}
+
+	/* When the value was read, under it. */
+	.at {
+		display: block;
+		font-size: 12px;
+		font-weight: 400;
+		color: var(--ops-muted);
 	}
 
 	.tickets {

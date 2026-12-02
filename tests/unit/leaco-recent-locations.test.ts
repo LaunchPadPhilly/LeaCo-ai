@@ -79,6 +79,39 @@ describe('recentIssues', () => {
 		expect(recentIssues(items, live, 1).map((r) => r.key)).toEqual(['A', 'B']);
 	});
 
+	it('on the latest day, behaves as without a picked day', () => {
+		expect(recentIssues(items, live, 7, '2026-11-29').map((r) => r.key)).toEqual(['A', 'B', 'C']);
+	});
+
+	it('on an earlier day, reads the daily values up to that day', () => {
+		const history = snapshot([
+			// Ran Nov 25, zero on the picked day (Nov 26), running again since.
+			well('P', 'Wills Federal', [
+				{ day: '2026-11-25', value: 88 },
+				{ day: '2026-11-26', value: 0 },
+				{ day: '2026-11-29', value: 95 }
+			]),
+			// An injector that last took water four days before the picked day.
+			well('Q-INJ', null, [
+				{ day: '2026-11-22', value: 980 },
+				{ day: '2026-11-26', value: 0 },
+				{ day: '2026-11-29', value: 0 }
+			]),
+			// Running on the picked day: not an issue then, even if it is now.
+			well('R', null, [
+				{ day: '2026-11-26', value: 70 },
+				{ day: '2026-11-29', value: 0 }
+			])
+		]);
+		const rows = recentIssues([need('R', 'shutdown')], history, 7, '2026-11-26', null, (d) => d.slice(5));
+		expect(rows.map((r) => [r.key, r.kind, r.assetKind, r.lastWorking])).toEqual([
+			['P', 'shutdown', 'well', '2026-11-25'],
+			['Q-INJ', 'stuck', 'injector', '2026-11-22']
+		]);
+		expect(rows[0]).toMatchObject({ detail: 'ran 0% on 11-26', lease: 'Wills Federal' });
+		expect(recentIssues([], history, 1, '2026-11-26').map((r) => r.key)).toEqual(['P']);
+	});
+
 	it('leaves out tickets and returns nothing without a snapshot', () => {
 		expect(recentIssues([need('A', 'ticket')], live, 7)).toEqual([]);
 		expect(recentIssues(items, null, 7)).toEqual([]);

@@ -46,7 +46,7 @@ resource "aws_ecs_task_definition" "web" {
       name      = key
       valueFrom = "${aws_secretsmanager_secret.app.arn}:${key}::"
     }], local.db_secrets)
-    environment = local.db_environment
+    environment = concat(local.db_environment, local.web_environment)
     logConfiguration = {
       logDriver = "awslogs"
       options = {
