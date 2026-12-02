@@ -146,6 +146,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 					tubingPressure: live.tubingPressure,
 					casingPressure: live.casingPressure,
 					injectionPressure: live.injectionPressure ?? null,
+					injectionPressureAt: live.injectionPressureAt ?? null,
+					casingPressureAt: live.casingPressureAt ?? null,
 					casingSensor: live.casingSensor,
 					lastConnection: live.lastConnection,
 					tickets: live.tickets,
