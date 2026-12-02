@@ -22,10 +22,19 @@ test('a well page opens from the Issues page and shows status, history and IDs',
 	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Run and stop history' })).toBeVisible();
 	await expect(page.getByRole('list', { name: 'Status by day' }).getByRole('listitem')).toHaveCount(14);
-	await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
+	if (info.project.name === 'desktop') await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible(); // phones fold sections instead of a jump bar
 	await expect(page.getByRole('heading', { name: 'Identifiers' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Issues and tickets' })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Wells', exact: true }).last()).toBeVisible();
+	if (info.project.name === 'phone') {
+		// Sections after the charts start folded and open from their heading.
+		const fold = page.getByRole('button', { name: /^Issues and tickets/ });
+		await expect(fold).toHaveAttribute('aria-expanded', 'false');
+		await expect(page.getByText('LeaCo issues')).toBeHidden();
+		await fold.click();
+		await expect(fold).toHaveAttribute('aria-expanded', 'true');
+		await expect(page.getByText('LeaCo issues')).toBeVisible();
+	}
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-31-well.png`, fullPage: true });
 	expect(errors).toEqual([]);
 });
