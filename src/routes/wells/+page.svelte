@@ -107,9 +107,12 @@
 		<div class="top">
 			<div>
 				<h1>Wells</h1>
-				<p class="sub">
+				<p class="sub wide">
 					Every producing well and injector, with its status from Amplified.
-					{#if data.syncedAt}Amplified synced <b>{agoText(data.syncedAt, data.now)}</b>{/if}{#if data.latestDay}{data.syncedAt ? ' · ' : ''}figures are for <b>{day}</b>, the latest complete day.{/if}
+					{#if data.syncedAt}Amplified synced <b class="nowrap">{agoText(data.syncedAt, data.now)}</b>{/if}{#if data.latestDay}{data.syncedAt ? ' · ' : ''}figures are for <b class="nowrap">{day}</b>, the latest complete day.{/if}
+				</p>
+				<p class="sub phone-only">
+					From Amplified{#if data.syncedAt}, synced {agoText(data.syncedAt, data.now)}{/if}{#if data.latestDay}{` · ${day}`}{/if}
 				</p>
 			</div>
 			<div class="seg" role="group" aria-label="Kind of well">
@@ -215,6 +218,7 @@
 				Circles are producing wells, triangles are injectors. Runtime is Amplified’s measured daily runtime; water is each injector’s daily injected volume. Both are complete UTC days, and check-in times are UTC. A value
 				Amplified didn’t send shows as “No data”, never estimated.
 			</p>
+			<p class="phone-only">Right column: {day} runtime or water injected, then last check-in (UTC).</p>
 			<p>Winkler Ranch and Crawford Ranch are land with no wells.</p>
 		</footer>
 	</main>
@@ -602,6 +606,26 @@
 		color: var(--ops-muted);
 	}
 
+	.nowrap {
+		white-space: nowrap;
+	}
+
+	.phone-only {
+		display: none;
+	}
+
+	/* On desktop the property header is a plain heading (the artboard's); only phones fold. */
+	@media (min-width: 721px) {
+		summary {
+			cursor: default;
+			pointer-events: none;
+		}
+
+		summary a {
+			pointer-events: auto;
+		}
+	}
+
 	/* Phones (the "Wells, phone" artboard): one line per well, properties fold. */
 	@media (max-width: 720px) {
 		.body {
@@ -613,15 +637,43 @@
 			font-size: 24px;
 		}
 
+		.sub {
+			margin-top: 2px;
+			font-size: 14px;
+		}
+
+		.phone-only {
+			display: block;
+		}
+
+		.top {
+			gap: 12px;
+		}
+
 		.top,
 		.seg {
 			width: 100%;
 		}
 
 		.seg button {
-			flex: 1;
+			flex: 1 1 auto;
 			padding: 0 6px;
 			font-size: 14px;
+			white-space: nowrap;
+		}
+
+		.chips {
+			gap: 6px;
+		}
+
+		.chip {
+			flex-shrink: 0;
+			gap: 6px;
+		}
+
+		.chip :global(svg.sym) {
+			width: 12px;
+			height: 12px;
 		}
 
 		.seg .ops-num {
@@ -651,8 +703,16 @@
 
 		summary {
 			align-items: center;
+			flex-wrap: nowrap;
+			gap: 10px;
 			min-height: 56px;
 			padding: 10px 14px;
+		}
+
+		.gright {
+			flex: none;
+			gap: 8px;
+			align-items: center;
 		}
 
 		summary h2 {
