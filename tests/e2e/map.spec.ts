@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-/** Full Map page (direction A phase 4): the reference LeaCo Map's filter panel and the sidebar. */
-test('Map page has the reference filter groups, with layers not loaded yet shown greyed out', async ({ page }, info) => {
+/** Full Map page (direction A phase 4): the reference LeaCo Map's filter panel, its layers, and the sidebar. */
+test('Map page has the reference filter groups and draws the public-record layers', async ({ page }, info) => {
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	page.on('console', (m) => {
@@ -17,9 +17,16 @@ test('Map page has the reference filter groups, with layers not loaded yet shown
 		await expect(panel.getByText(group, { exact: true })).toBeVisible();
 	}
 	await expect(panel.getByRole('button', { name: 'Land & rights' })).toBeVisible();
-	await expect(panel.getByLabel(/TX survey sections/)).toBeDisabled();
 	await expect(panel.getByText('Public roads (U.S. Census)')).toHaveCount(0); // decision A6
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-40-map.png` });
+
+	// Public records load on first use, then show their counts.
+	await panel.getByRole('button', { name: 'Everything' }).click();
+	await expect(panel.getByLabel(/TX survey sections/)).toBeChecked();
+	await expect(panel.locator('label', { hasText: 'NM wells, other operators' }).locator('.ct')).toHaveText(/^\d+$/);
+	await expect(panel.locator('label', { hasText: 'Texas pipelines, in service' }).locator('.ct')).toHaveText(/^\d+$/);
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-42-map-everything.png` });
+	await panel.getByRole('button', { name: 'Operations' }).click();
 
 	if (info.project.name === 'phone') {
 		await page.getByRole('button', { name: /^Layers/ }).click(); // close the panel

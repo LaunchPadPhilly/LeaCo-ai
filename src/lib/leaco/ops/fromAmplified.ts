@@ -162,6 +162,8 @@ export function opsFromAmplified(s: LiveSnapshot): OpsData {
 		texas: polygons(layers.texas as Geometry),
 		routes: layers.routes.map((r) => ({ from: r.a, to: r.b, miles: r.mi, via: r.via as [string, number][], lines: r.g as LonLat[][] })),
 		roadGaps: layers.roadGaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g as LonLat[] })),
+		// LeaCo's own map files are never committed, so their layers aren't available here.
+		landFeatures: {},
 		// Reconciliation checks a daily report's rows against its total; there are no reports here.
 		reconciliation: {},
 		source: 'Amplified Customer API (live) and NM OCD state well records (locations)'

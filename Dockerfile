@@ -62,6 +62,9 @@ COPY --from=build /app/build ./build
 COPY prisma/schema.prisma ./prisma/schema.prisma
 COPY prisma/migrations ./prisma/migrations
 COPY prisma.config.ts ./prisma.config.ts
+# prisma.config.ts builds the connection from the RDS-managed secret's parts when ECS injects
+# them (the migration task), so the migrate command needs this one source file too.
+COPY src/lib/server/databaseUrl.ts ./src/lib/server/databaseUrl.ts
 
 # node_modules and the copied files above are owned by root (installed/copied
 # before this point); `prisma migrate deploy` runs as `sveltekit` in the

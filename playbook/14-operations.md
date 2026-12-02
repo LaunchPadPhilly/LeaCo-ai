@@ -81,8 +81,8 @@ Then force-redeploy both services (section C). **EVIDENCE 14.D** — the dry-run
 and `STABLE`.
 
 **`repair` only checks the string's shape (encoding, port format) — it cannot tell you the
-password itself is stale.** RDS rotates a managed master password on its own schedule with
-no warning, and `repair` will happily report `Already well-formed; nothing to change` on a
+password itself is stale.** RDS rotates a managed master password every 7 days (see the
+secret's `NextRotationDate`), and `repair` will happily report `Already well-formed; nothing to change` on a
 `DATABASE_URL` holding a password Postgres no longer accepts. The actual symptom is both
 `web` and `mcp` logging the same error on completely unrelated requests:
 
@@ -129,6 +129,51 @@ Then force-redeploy **both** services (section C) — this has broken sign-in, s
 every MCP tool call simultaneously both times it has happened, since `web` and `mcp` share
 the one `DATABASE_URL`. Re-run the compare script after redeploying; `MATCH: true` is the
 actual proof, not just a clean deploy.
+
+### Preventing it: read the password from the RDS secret (UAT since Dec 2026)
+
+UAT went down on 2026-12-01 when AWS rotated the master password at 06:34 UTC and
+`DATABASE_URL` still held the old one. With `db_credentials_from_rds_secret = true` (the UAT
+default), the containers no longer use a copy:
+
+- ECS injects `DB_USERNAME` and `DB_PASSWORD` from the RDS-managed secret's own `username` and
+  `password` keys at every task start, beside `DB_HOST`, `DB_PORT`, `DB_NAME` and
+  `DB_SECRET_ARN` as plain environment (`infra/modules/environment/locals.tf`). The deploy's
+  migration task and the hourly sync start fresh, so they always get the current password.
+- The running `web` and `mcp` servers re-read the password from that secret with the task role,
+  cached for one minute (`src/lib/server/rdsPassword.ts`). After a rotation, new connections
+  use the new password within a minute, with no redeploy.
+- When `DB_HOST` and `DB_PASSWORD` are set they win over `DATABASE_URL`
+  (`src/lib/server/databaseUrl.ts`). `DATABASE_URL` stays in the secret for local tooling and as
+  a fallback, but a stale value there no longer matters.
+
+**Turning it on (once):** the order matters, because the deploy's migration task needs the new
+task definitions.
+
+1. Merge the change into `dev`.
+2. Terraform apply from an up-to-date checkout (section G, with `TF_VAR_ingest_alert_email`
+   exported). Expect both task definitions **replaced** (an intended replacement: they gain
+   `DB_*`), two policy changes on the execution role and one new task-role policy, and nothing
+   destroyed besides the old task-definition revisions. `terraform.tfvars` pins the image that is
+   already running, so the new revisions change nothing until the deploy.
+3. Promote `dev` to `uat` (or force-redeploy both services, section C). The migration task then
+   connects with the injected credential.
+
+**Check it:**
+
+```bash
+aws ecs describe-task-definition --task-definition <slug>-uat-web \
+  --query 'taskDefinition.containerDefinitions[0].{env:environment[].name,secrets:secrets[].name}'
+MSYS_NO_PATHCONV=1 aws logs tail /ecs/<slug>-uat-web --since 30m | grep -c AuthenticationFailed   # 0
+```
+
+The first lists `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_SECRET_ARN` and the secrets
+`DB_USERNAME`, `DB_PASSWORD`. If `[db] could not re-read the RDS secret` appears in a log, the
+task role lacks `secretsmanager:GetSecretValue` on the RDS secret: the server then keeps the
+password it started with, which works until the next rotation.
+
+**EVIDENCE 14.D2**: the task definition's `DB_*` names, and zero `AuthenticationFailed` lines
+after the next rotation (the secret's `NextRotationDate`).
 
 ## E. Run a schema migration or a one-off command inside the VPC
 

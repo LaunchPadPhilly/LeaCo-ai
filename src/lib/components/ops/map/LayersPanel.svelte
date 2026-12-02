@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { LAYER_GROUPS, VIEWS, allLayers, viewsOf, viewState, type LayerId, type LayerState, type LayerView } from '$lib/leaco/ops/layers';
 	import { INJECTOR_STATUS, WELL_STATUS } from '$lib/leaco/ops/status';
+	import { NM_WELL_COLORS, PIPE_LEGEND } from '$lib/leaco/ops/mapFeatures';
 	import AssetGlyph from './AssetGlyph.svelte';
 
 	/**
@@ -17,7 +18,7 @@
 	}: {
 		layers: LayerState;
 		counts: Partial<Record<LayerId, number>>;
-		/** Drawable layers with no data in this environment, and why (e.g. Winkler Ranch deployed). */
+		/** Layers with no data to draw right now, and why (LeaCo map files when deployed; public records loading or failed). */
 		unavailable?: Partial<Record<LayerId, string>>;
 		/** Open on load (the Map page on desktop, like the reference map). */
 		startOpen?: boolean;
@@ -66,7 +67,7 @@
 				<fieldset>
 					<legend>{group.title}</legend>
 					{#each group.layers as l (l.id)}
-						<label class="layer">
+						<label class="layer" class:pending={unavailable[l.id]}>
 							<input type="checkbox" checked={layers[l.id]} onchange={(e) => toggle(l.id, e.currentTarget.checked)} />
 							<span class="sw" aria-hidden="true">
 								{#if l.id === 'injectors'}
@@ -85,6 +86,10 @@
 									<svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="#fff" stroke-width="6" /><line x1="1" y1="5" x2="21" y2="5" stroke="#5b3cc4" stroke-width="3.4" /></svg>
 								{:else if l.id === 'state'}
 									<svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="var(--ops-ink-2)" stroke-width="2.4" stroke-dasharray="10 3 2 3" /></svg>
+								{:else if l.swatch}
+									<!-- Static SVG from layers.ts, never data. -->
+									<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+									{@html l.swatch}
 								{/if}
 							</span>
 							<span class="nm">
@@ -111,21 +116,25 @@
 							<ul class="lg">
 								<li><svg width="18" height="8" aria-hidden="true"><line x1="1" y1="4" x2="17" y2="4" stroke="#c53030" stroke-width="2.5" stroke-dasharray="4 3" /></svg>no mapped road (last stretch)</li>
 							</ul>
+						{:else if l.id === 'nmw' && layers.nmw && !unavailable.nmw}
+							<ul class="lg">
+								{#each Object.entries(NM_WELL_COLORS).slice(0, 4) as [name, color] (name)}
+									<li><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="3" fill={color} /></svg>{name}</li>
+								{/each}
+							</ul>
+						{:else if l.id === 'pipes' && layers.pipes && !unavailable.pipes}
+							<ul class="lg">
+								{#each PIPE_LEGEND as [name, color] (name)}
+									<li><svg width="18" height="8" aria-hidden="true"><line x1="1" y1="4" x2="17" y2="4" stroke={color} stroke-width="2.5" /></svg>{name}</li>
+								{/each}
+							</ul>
 						{/if}
-					{/each}
-					{#each group.pending ?? [] as p (p.key)}
-						<!-- Reference-map layer whose data isn't loaded here yet (decision A4). Static SVG from layers.ts. -->
-						<label class="layer pending" title="Not loaded in this environment yet">
-							<input type="checkbox" disabled aria-describedby="pending-note" />
-							<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-							<span class="sw" aria-hidden="true">{@html p.swatch}</span>
-							<span class="nm">{p.name}<small><em class="na">Not loaded yet</em> · {p.source}</small></span>
-							<span class="ct"></span>
-						</label>
 					{/each}
 				</fieldset>
 			{/each}
-			<p class="note" id="pending-note">Greyed-out layers are on the LeaCo Map but their data isn’t loaded here yet.</p>
+			{#if Object.values(unavailable).some((v) => v?.includes('not loaded here'))}
+				<p class="note">Layers marked “not loaded here” come from LeaCo’s own map files, which are kept off the server.</p>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -316,9 +325,9 @@
 		color: var(--ops-muted);
 	}
 
+	/* No data to draw here (yet): still switchable, so a saved choice survives, but muted. */
 	.layer.pending {
 		color: var(--ops-muted);
-		cursor: default;
 	}
 
 	.layer.pending .sw {

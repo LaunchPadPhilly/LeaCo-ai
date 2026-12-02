@@ -5,6 +5,9 @@
  * never a stand-in for zero (brief §4 rule 1).
  */
 
+import type { LandLayerId } from './layers';
+import type { LandFeature } from './mapFeatures';
+
 export type AreaKey = 'mlmu' | 'eeu' | 'rw';
 export type PropertyKey = AreaKey | 'winkler' | 'crawford';
 export type LonLat = [number, number];
@@ -112,6 +115,12 @@ export type OpsData = {
 	texas: Polygon[];
 	routes: Route[];
 	roadGaps: RoadGap[];
+	/**
+	 * Layers from LeaCo's own map files and contracts (Winkler planned features, Oncor, ONEOK, XRI
+	 * supply area). Only where data/private/ exists; empty in Amplified mode, where the layers
+	 * panel says they aren't loaded.
+	 */
+	landFeatures: Partial<Record<LandLayerId, LandFeature[]>>;
 	/** Daily-report reconciliation result per date (rule 4), where the parsed report exists. */
 	reconciliation: Record<string, 'exact' | 'rounding' | 'mismatch' | 'no-data'>;
 	source: string;
