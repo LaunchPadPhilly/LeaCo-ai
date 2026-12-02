@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { fmt } from '$lib/leaco/ops/format';
+	import { casingSensorText } from '$lib/leaco/ops/injectorPressure';
 	import { agoText, isOffline, type LiveWell } from '$lib/leaco/ops/live';
 
 	/** A well's live Amplified readings inside its detail drawer. */
@@ -30,8 +31,12 @@
 		<table>
 			<tbody>
 				<tr><th scope="row">Runtime yesterday (Central time)</th><td>{well.runtimeYesterday === null ? 'No data' : `${fmt(well.runtimeYesterday, 1)}%`}</td></tr>
-				<tr><th scope="row">Tubing pressure</th><td>{psi(well.tubingPressure)}</td></tr>
-				<tr><th scope="row">Casing pressure</th><td>{psi(well.casingPressure)}</td></tr>
+				{#if well.casingSensor !== undefined}
+					<tr><th scope="row">Injection pressure</th><td>{psi(well.injectionPressure ?? null)}</td></tr>
+				{:else}
+					<tr><th scope="row">Tubing pressure</th><td>{psi(well.tubingPressure)}</td></tr>
+				{/if}
+				<tr><th scope="row">Casing pressure</th><td>{casingSensorText(well) ?? psi(well.casingPressure)}</td></tr>
 				<tr><th scope="row">Last check-in</th><td>{well.lastConnection ? `${well.lastConnection} UTC` : 'No data'}</td></tr>
 			</tbody>
 		</table>

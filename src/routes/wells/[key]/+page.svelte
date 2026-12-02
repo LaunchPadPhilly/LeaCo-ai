@@ -4,6 +4,7 @@
 	import { dayText, KIND_GLYPH, KIND_LABEL, REASON_LABEL, sinceText, STATUS_LABEL } from '$lib/leaco/issues/labels';
 	import { appleDirectionsUrl, coordinates, googleDirectionsUrl, LOCATION_CAVEAT } from '$lib/leaco/ops/directions';
 	import { fmt } from '$lib/leaco/ops/format';
+	import { casingSensorText } from '$lib/leaco/ops/injectorPressure';
 	import { agoText, isOffline } from '$lib/leaco/ops/live';
 	import { shortDay } from '$lib/leaco/ops/period';
 	import type { PageProps } from './$types';
@@ -40,6 +41,10 @@
 			? data.reportDays.map((d) => ({ label: shortDay(d.date), s: STATUS_WORD[d.status] }))
 			: data.days.map((d, i) => ({ label: shortDay(d), s: data.recorded[i] ? STATUS_WORD[data.recorded[i]!] : null }))
 	);
+
+	/** Label every nth day so a 30-day strip stays readable. */
+	const labelEvery = $derived(Math.max(1, Math.ceil(strip.length / 10)));
+	const source = $derived(data.mode === 'amplified' ? 'Amplified' : 'Daily reports');
 
 	const maxOf = (vals: (number | null)[]) => Math.max(1, ...vals.filter((v): v is number => v !== null));
 	const volumes = $derived(data.reportDays?.map((d) => d.volume) ?? []);
@@ -109,7 +114,9 @@
 			{#if isInjector}
 				{@const last = data.reportDays?.at(-1)}
 				<div class="tile"><span class="lbl">Water, latest report</span><span class="ops-num val">{last?.volume !== null && last?.volume !== undefined ? `${fmt(last.volume)} bbl` : 'No data'}</span><span class="lbl">{last ? shortDay(last.date) : 'no report on hand'}</span></div>
-				<div class="tile"><span class="lbl">Pressure, latest report</span><span class="ops-num val">{last?.pressure !== null && last?.pressure !== undefined ? `${fmt(last.pressure)} psi` : 'No data'}</span><span class="lbl">daily report</span></div>
+				<div class="tile"><span class="lbl">Pressure, latest report</span><span class="ops-num val">{last?.pressure !== null && last?.pressure !== undefined ? `${fmt(last.pressure)} psi` : 'No data'}</span><span class="lbl">{data.mode === 'amplified' ? 'daily average, Amplified' : 'daily report'}</span></div>
+				<div class="tile"><span class="lbl">Injection pressure</span><span class="ops-num val">{data.live?.injectionPressure !== null && data.live?.injectionPressure !== undefined ? `${fmt(data.live.injectionPressure)} psi` : 'No data'}</span><span class="lbl">Amplified, now</span></div>
+				<div class="tile"><span class="lbl">Casing pressure</span><span class="ops-num val">{casingSensorText(data.live) ?? (data.live?.casingPressure !== null && data.live?.casingPressure !== undefined ? `${fmt(data.live.casingPressure)} psi` : 'No data')}</span><span class="lbl">Amplified{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` · ${data.live.casingSensor}` : ''}</span></div>
 			{:else}
 				<div class="tile"><span class="lbl">Runtime yesterday</span><span class="ops-num val">{data.live?.runtimeYesterday !== null && data.live?.runtimeYesterday !== undefined ? `${fmt(data.live.runtimeYesterday, 0)}%` : 'No data'}</span><span class="lbl">Amplified</span></div>
 				<div class="tile"><span class="lbl">Casing pressure</span><span class="ops-num val">{data.live?.casingPressure !== null && data.live?.casingPressure !== undefined ? `${fmt(data.live.casingPressure)} psi` : 'No data'}</span><span class="lbl">Amplified</span></div>
@@ -122,14 +129,14 @@
 			<div class="main">
 				<section class="card" aria-labelledby="hist">
 					<div class="chead">
-						<h2 id="hist">Status, last 14 days</h2>
-						<span class="lbl">{data.reportDays ? 'From the daily reports' : 'Recorded from Amplified at each 15-minute check'}</span>
+						<h2 id="hist">Status, last {strip.length} days</h2>
+						<span class="lbl">{data.reportDays ? (data.mode === 'amplified' ? 'From Amplified daily volumes' : 'From the daily reports') : 'Recorded from Amplified at each 15-minute check'}</span>
 					</div>
-					<ol class="strip" aria-label="Status by day">
+					<ol class="strip" aria-label="Status by day" style:grid-template-columns="repeat({strip.length}, minmax(0, 1fr))">
 						{#each strip as d, i (i)}
 							<li title="{d.label}: {d.s ? d.s.word : 'not recorded'}">
 								<span class="cell {d.s ? d.s.tone : 'hatch'}"></span>
-								<span class="dl">{i === 0 || i === strip.length - 1 || i % 3 === 0 ? d.label : ''}</span>
+								<span class="dl">{i === 0 || i === strip.length - 1 || (i % labelEvery === 0 && strip.length - 1 - i >= labelEvery) ? d.label : ''}</span>
 								<span class="ops-sr">{d.label}: {d.s ? d.s.word : 'not recorded'}</span>
 							</li>
 						{/each}
@@ -139,11 +146,27 @@
 
 				{#if isInjector && data.reportDays}
 					<section class="card" aria-labelledby="vol">
-						<div class="chead"><h2 id="vol">Water taken, bbl/day</h2><span class="lbl">Daily reports</span></div>
+						<div class="chead"><h2 id="vol">Water taken, bbl/day</h2><span class="lbl">{source}</span></div>
 						<div class="bars" aria-hidden="true">
 							{#each volumes as v, i (i)}<span class:gap={v === null} style:height={v === null ? '100%' : `${Math.max(3, (v / maxOf(volumes)) * 100)}%`} style:background={v === null ? undefined : 'var(--ops-water)'}></span>{/each}
 						</div>
 						<p class="lbl">{data.reportDays.length ? `${shortDay(data.reportDays[0].date)} – ${shortDay(data.reportDays.at(-1)!.date)}` : ''} · hatched = no reading</p>
+					</section>
+
+					<section class="card" aria-labelledby="dbd">
+						<div class="chead"><h2 id="dbd">Day by day</h2><span class="lbl">{source}{data.mode === 'amplified' ? ' · pressure is the day’s average injection pressure (UTC day)' : ''}</span></div>
+						<table class="daytable">
+							<thead><tr><th scope="col">Day</th><th scope="col" class="r">Water</th><th scope="col" class="r">Pressure</th></tr></thead>
+							<tbody>
+								{#each [...data.reportDays].reverse() as d (d.date)}
+									<tr>
+										<td>{shortDay(d.date)}</td>
+										<td class="r ops-num">{d.volume !== null ? `${fmt(d.volume)} bbl` : 'No data'}</td>
+										<td class="r ops-num">{d.pressure !== null ? `${fmt(d.pressure)} psi` : 'No data'}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
 					</section>
 				{:else if data.production}
 					<section class="card" aria-labelledby="prod">
@@ -477,7 +500,7 @@
 	.strip {
 		display: grid;
 		grid-template-columns: repeat(14, minmax(0, 1fr));
-		gap: 4px;
+		gap: 3px;
 		margin: 4px 0;
 	}
 
@@ -523,6 +546,28 @@
 		color: var(--ops-muted);
 		min-height: 14px;
 		white-space: nowrap;
+	}
+
+	.daytable {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 13px;
+	}
+
+	.daytable th,
+	.daytable td {
+		padding: 5px 8px;
+		border-bottom: 1px solid var(--ops-line);
+		text-align: left;
+	}
+
+	.daytable th {
+		font-weight: 600;
+		color: var(--ops-muted);
+	}
+
+	.daytable .r {
+		text-align: right;
 	}
 
 	.bars {

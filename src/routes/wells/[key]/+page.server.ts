@@ -26,18 +26,19 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const live = snap?.wells[key] ?? null;
 	if (!asset && !live) throw error(404, 'No well or injector with that ID');
 
+	// The whole history on hand: every day the dashboard has (30 in Amplified mode), at least 14.
 	const now = Date.now();
-	const days = lastDays(14, now);
+	const shown = Math.max(14, ops?.dates.length ?? 0);
+	const days = lastDays(shown, now);
 	const [events, issues] = await Promise.all([
 		statusHistory(key, new Date(Date.parse(`${days[0]}T00:00:00Z`))).catch(() => []),
 		issuesForAsset(key).catch(() => [])
 	]);
 
-	// Day-by-day from the daily reports, when this asset has them (report mode, or Dropbox reports).
+	// Day by day for every day on hand: the daily reports (report mode) or Amplified (injectors).
 	const reportDays =
-		ops && asset && asset.days.some((d) => d.status !== null)
-			? ops.dates.slice(-14).map((date, j) => {
-					const i = ops.dates.length - Math.min(14, ops.dates.length) + j;
+		ops && asset && asset.days.some((d) => d.status !== null || d.pressure !== null)
+			? ops.dates.map((date, i) => {
 					const p = { s: i, e: i };
 					const day = asset.days[i];
 					return {
@@ -52,8 +53,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const area = asset?.area ?? null;
 	const production =
 		ops && area
-			? ops.dates.slice(-14).map((date, j) => {
-					const row = ops.areas[area][ops.dates.length - Math.min(14, ops.dates.length) + j];
+			? ops.dates.map((date, i) => {
+					const row = ops.areas[area][i];
 					return { date, oil: row?.oil ?? null, producedWater: row?.producedWater ?? null, water: row?.water ?? null };
 				})
 			: null;
@@ -97,6 +98,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 					runtimeYesterday: live.runtimeYesterday,
 					tubingPressure: live.tubingPressure,
 					casingPressure: live.casingPressure,
+					injectionPressure: live.injectionPressure ?? null,
+					casingSensor: live.casingSensor,
 					lastConnection: live.lastConnection,
 					tickets: live.tickets,
 					link: live.link,

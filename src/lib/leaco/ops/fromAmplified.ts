@@ -17,7 +17,8 @@ import type { AreaDay, AreaKey, AssetDay, DayTotal, OpsAsset, OpsData, Polygon, 
  *   the injectors with a reading that day. A day with no readings is null.
  * - Each producer's status is Amplified's current reading (`liveStatus`). Each injector's day is
  *   "taking water" above zero barrels, "idle" at zero, and no data without a reading; Amplified
- *   can't tell "stuck" (pressure but no flow) day by day, so that is never set here.
+ *   can't tell "stuck" (pressure but no flow) day by day, so that is never set here. An
+ *   injector's daily pressure is its average injection_pressure over that UTC day.
  * - Location, API number, operator and land type come from NM OCD records, through the
  *   reviewed link in reference/wells.json. Unlinked wells have none: listed, not mapped.
  */
@@ -32,15 +33,16 @@ const areaOfLease = (leaseName: string | null): AreaKey => leaseArea((leaseName 
 
 export const isInjector = (w: Pick<LiveWell, 'customerAssetId' | 'name'>) => /-INJ$/i.test(w.customerAssetId) || /injector/i.test(w.name);
 
-/** An injector's days lined up with `dates`, from its daily barrels. */
+/** An injector's days lined up with `dates`, from its daily barrels and daily average injection pressure. */
 function injectorDays(w: LiveWell, dates: string[]): AssetDay[] {
 	const byDay = new Map((w.daily ?? []).map((d) => [d.day, d.value]));
+	const psiByDay = new Map((w.pressureDaily ?? []).map((d) => [d.day, d.value]));
 	return dates.map((day) => {
 		const v = byDay.get(day) ?? null;
 		return {
 			status: v === null ? null : v > 0 ? 'take' : 'idle',
 			volume: v,
-			pressure: null,
+			pressure: psiByDay.get(day) ?? null,
 			volumeSource: v === null ? 'no-reading' : 'reading',
 			groupedSmall: false,
 			runtime: null,
@@ -141,7 +143,7 @@ export function opsFromAmplified(s: LiveSnapshot): OpsData {
 			runtime7: null,
 			runtime13: null,
 			controlMode: null,
-			days: isInjector(w) && w.daily?.length ? injectorDays(w, dates) : [],
+			days: isInjector(w) && (w.daily?.length || w.pressureDaily?.length) ? injectorDays(w, dates) : [],
 			liveStatus: w.status
 		};
 	});

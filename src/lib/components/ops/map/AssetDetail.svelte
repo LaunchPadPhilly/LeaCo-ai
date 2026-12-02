@@ -83,7 +83,23 @@
 		}
 		return null;
 	});
-	const runtimeDays = $derived(asset.days.map((d, i) => ({ d, i })).filter(({ d }) => d.runtime !== null).reverse());
+	/** The map shows the 7 days ending on the selected day; the full history is on the well page. */
+	const MAP_DAYS = 7;
+	const recent = $derived.by(() => {
+		const start = Math.max(0, period.e - MAP_DAYS + 1);
+		return {
+			start,
+			days: asset.days.slice(start, period.e + 1),
+			dates: dates.slice(start, period.e + 1),
+			period: { s: Math.max(period.s, start) - start, e: period.e - start }
+		};
+	});
+	const runtimeDays = $derived(
+		asset.days
+			.map((d, i) => ({ d, i }))
+			.filter(({ d, i }) => d.runtime !== null && i >= recent.start && i <= period.e)
+			.reverse()
+	);
 
 	const notesInPeriod = $derived(asset.days.map((d, i) => ({ d, i })).filter(({ d, i }) => d.notes.length && inPeriod(i, period)).reverse());
 	const notesOutside = $derived(asset.days.filter((d, i) => d.notes.length && !inPeriod(i, period)).length);
@@ -180,13 +196,13 @@
 
 	{#if asset.kind === 'injector' && !noHistory}
 		<section>
-			<h3>Daily injection <span class="ops-muted">(shaded = {pText})</span></h3>
-			<InjectorChart days={asset.days} {dates} {period} />
+			<h3>Daily injection, last {recent.days.length} days <span class="ops-muted">(shaded = {pText})</span></h3>
+			<InjectorChart days={recent.days} dates={recent.dates} period={recent.period} />
 			{#if anyGrouped}<p class="fine">{GROUPED_EXPLAINER}</p>{/if}
 		</section>
 	{:else if runtimeDays.length}
 		<section>
-			<h3>Runtime mentioned in daily reports</h3>
+			<h3>Runtime mentioned in daily reports, last {recent.days.length} days</h3>
 			<table class="rows">
 				<tbody>
 					{#each runtimeDays as { d, i } (i)}

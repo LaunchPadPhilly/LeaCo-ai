@@ -35,3 +35,12 @@ test('Map page has the reference filter groups, with layers not loaded yet shown
 	}
 	expect(errors).toEqual([]);
 });
+
+test('an injector on the map shows only the last 7 days', async ({ page }, info) => {
+	await page.goto('/map?asset=MLMU-204');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: /^Daily injection, last 7 days/ })).toBeVisible();
+	const rows = page.locator('table.days tbody tr');
+	expect(await rows.count()).toBe(7);
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-23-map-injector.png`, fullPage: true });
+});
