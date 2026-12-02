@@ -23,6 +23,8 @@
 	const openIssues = $derived(data.issues.filter((i) => i.status === 'OPEN'));
 	const offline = $derived(data.live ? data.live.status !== null && isOffline(data.live, data.now) : false);
 	const day = $derived(data.latestDay ? shortDay(data.latestDay) : 'Latest day');
+	/** " (casing sensor)" when the check-in isn't the device's own (injectors only; see checkInOf). */
+	const fromText = $derived(row.checkInSource && row.checkInSource !== 'device' ? ` (${row.checkInSource})` : '');
 	const when = (iso: string) =>
 		new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }).replace(',', '');
 	/** When a reading was taken: "16:29 UTC · 3 h ago" (or a date for an older one). */
@@ -121,7 +123,7 @@
 					<p class="now">
 						<b class="tone-{st.tone}">{st.word}</b>{#if data.since}&nbsp;since {when(data.since)} UTC{/if}
 						{#if latestValue !== null}· {isInjector ? `took ${fmt(latestValue)} bbl` : `ran ${fmt(latestValue, 0)}%`} on {day}{/if}
-						{#if row.checkIn}· checked in {checkInText(row.checkIn, data.now)}{/if}
+						{#if row.checkIn}· checked in {checkInText(row.checkIn, data.now)}{fromText}{/if}
 						{#if data.syncedAt}<span class="dim"> · Amplified synced {agoText(data.syncedAt, data.now)}</span>{/if}
 					</p>
 				</div>
@@ -194,7 +196,7 @@
 					{:else}<span class="lbl">Amplified measured runtime</span>{/if}
 				</div>
 			{/if}
-			<div class="tile"><span class="lbl">Last check-in</span><b class="val ops-num" class:tone-danger={offline}>{checkInText(row.checkIn, data.now)}</b><span class="lbl">UTC · Amplified syncs every 15 min</span></div>
+			<div class="tile"><span class="lbl">Last check-in</span><b class="val ops-num" class:tone-danger={offline}>{checkInText(row.checkIn, data.now)}</b><span class="lbl">{row.checkIn && row.checkInSource && row.checkInSource !== 'device' ? `UTC · from its ${row.checkInSource}; the injector sends none` : 'UTC · Amplified syncs every 15 min'}</span></div>
 			<div class="tile"><span class="lbl">Open tickets</span><b class="val ops-num">{data.live ? tickets.length : 'No data'}</b><span class="lbl">{tickets[0]?.title ?? 'Amplified'}</span></div>
 			{#if !isInjector}
 				<div class="tile">

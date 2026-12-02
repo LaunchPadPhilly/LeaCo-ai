@@ -1,4 +1,4 @@
-import { isOffline, leaseArea, parseAmplifiedTime, type LiveSnapshot, type LiveWell } from '../ops/live';
+import { checkInOf, isOffline, leaseArea, parseAmplifiedTime, type CheckInSource, type LiveSnapshot, type LiveWell } from '../ops/live';
 import { injectorPeriod, INJECTOR_STATUS, wellStatus, WELL_STATUS, type StatusStyle } from '../ops/status';
 import type { AreaKey, OpsAsset, OpsData } from '../ops/types';
 import { KIND_LABEL } from '../issues/labels';
@@ -57,8 +57,10 @@ export type WellRow = {
 	state: WellState;
 	/** Latest complete day: runtime % (producer) or barrels injected (injector). */
 	value: number | null;
-	/** Amplified's last check-in, as it reports it (UTC). */
+	/** Last check-in as Amplified reports it (UTC); for an injector without one, see checkInOf. */
 	checkIn: string | null;
+	/** Where checkIn came from: the device itself, or (injectors) its casing sensor or pressure reading. */
+	checkInSource: CheckInSource | null;
 	note: WellNote | null;
 	lon: number | null;
 	lat: number | null;
@@ -123,6 +125,7 @@ export function wellRows(ops: OpsData | null, live: LiveSnapshot | null, issues:
 		const kind = asset?.kind ?? (w && isInjector(w) ? 'injector' : 'well');
 		const fromDaily = latest ? (w?.daily?.find((d) => d.day === latest)?.value ?? null) : null;
 		const lastDay = asset?.days.at(-1);
+		const check = checkInOf(w);
 		const value = kind === 'injector' && lastDay ? (lastDay.volumeSource === 'reading' ? lastDay.volume : fromDaily) : fromDaily;
 		rows.push({
 			key,
@@ -132,7 +135,8 @@ export function wellRows(ops: OpsData | null, live: LiveSnapshot | null, issues:
 			lease: w?.leaseName ?? null,
 			state: stateOf(kind, asset, w, value, now),
 			value,
-			checkIn: w?.lastConnection ?? null,
+			checkIn: check.at,
+			checkInSource: check.source,
 			note: noteFor(key, w, issues, now),
 			lon: asset?.lon ?? null,
 			lat: asset?.lat ?? null

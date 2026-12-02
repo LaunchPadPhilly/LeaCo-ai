@@ -120,7 +120,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		canChange: isAdmin(locals.user),
 		syncedAt: snap?.syncedAt ?? null,
 		mode: ops?.mode ?? null,
-		row: { name: row.name, kind, state: row.state, lease: row.lease, area: row.area, property: PROPERTIES[row.area].name, value: row.value, checkIn: row.checkIn },
+		row: { name: row.name, kind, state: row.state, lease: row.lease, area: row.area, property: PROPERTIES[row.area].name, value: row.value, checkIn: row.checkIn, checkInSource: row.checkInSource },
 		latestDay: dates.at(-1) ?? null,
 		prev: prev ? { key: prev.key, name: prev.name } : null,
 		next: next ? { key: next.key, name: next.name } : null,
