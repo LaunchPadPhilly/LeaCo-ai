@@ -1,4 +1,5 @@
-import { parseAmplifiedTime, type LiveSnapshot } from '../ops/live';
+import { isInjector } from '../ops/fromAmplified';
+import { parseAmplifiedTime, type LiveSnapshot, type LiveWell } from '../ops/live';
 import { presetPeriod, shortDay } from '../ops/period';
 import { PROPERTIES } from '../ops/properties';
 import { attention } from '../ops/summary';
@@ -12,7 +13,18 @@ import { parsePriority, priorityCounts, type Rules } from './rules';
  * `observed` lists the kinds this run actually had data for. An issue of a kind that wasn't
  * observed (e.g. Amplified was unreachable) is left alone, never resolved by mistake.
  */
-export type IssueKind = 'SHUTDOWN' | 'IDLE' | 'OFFLINE' | 'TICKET' | 'STUCK' | 'WATER_DROP' | 'REPORT_LATE';
+export type IssueKind =
+	| 'SHUTDOWN'
+	| 'IDLE'
+	| 'OFFLINE'
+	| 'TICKET'
+	| 'STUCK'
+	| 'WATER_DROP'
+	| 'REPORT_LATE'
+	| 'UNDER_CAPACITY'
+	| 'NO_VOLUME'
+	| 'BAD_GAUGE'
+	| 'NOTE_CONFLICT';
 
 export type Condition = {
 	assetKey: string;
@@ -103,7 +115,11 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 
 	// ---------- from Amplified's live snapshot
 	if (live) {
-		for (const k of ['SHUTDOWN', 'IDLE', 'OFFLINE', 'TICKET'] as const) observed.add(k);
+		for (const k of ['SHUTDOWN', 'IDLE', 'OFFLINE', 'TICKET', 'UNDER_CAPACITY'] as const) observed.add(k);
+		// Only when this snapshot read pressure and notes (older snapshots, or a failed request, didn't).
+		const wellsList = Object.values(live.wells);
+		if (wellsList.some((w) => isInjector(w) && w.injectionPressure !== undefined)) observed.add('NO_VOLUME').add('BAD_GAUGE');
+		if (wellsList.some((w) => w.latestNote !== undefined)) observed.add('NOTE_CONFLICT');
 		const offlineAfter = (rules.device_offline.threshold ?? 24) * HOUR;
 		const ticketRule = parsePriority(rules.ticket.option);
 		for (const w of Object.values(live.wells)) {
@@ -120,6 +136,19 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 			if (rules.device_offline.enabled && w.status !== null && (seen === null || now - seen >= offlineAfter)) {
 				add({ ...base, kind: 'OFFLINE', detail: w.lastConnection ? `no check-in since ${w.lastConnection.slice(0, 16)} UTC; status may be out of date` : 'device has never checked in', source: 'Amplified' });
 			}
+			if (isInjector(w)) {
+				const under = rules.injector_under_capacity.enabled ? underCapacity(w, rules.injector_under_capacity.threshold ?? 5) : null;
+				if (under) add({ ...base, kind: 'UNDER_CAPACITY', detail: under, source: 'Amplified' });
+				const noVolume = rules.injector_no_volume.enabled ? pressureWithoutVolume(w, rules.injector_no_volume.threshold ?? 3, now) : null;
+				if (noVolume) add({ ...base, kind: 'NO_VOLUME', detail: noVolume, source: 'Amplified' });
+				const limit = rules.injector_bad_gauge.threshold ?? 3000;
+				if (rules.injector_bad_gauge.enabled && typeof w.injectionPressure === 'number' && w.injectionPressure > limit) {
+					add({ ...base, kind: 'BAD_GAUGE', detail: `reads ${fmt(w.injectionPressure)} psi, above the ${fmt(limit)} psi limit; most likely a bad pressure gauge`, source: 'Amplified' });
+				}
+			} else if (rules.well_note_conflict.enabled) {
+				const conflict = runsAgainstNote(w);
+				if (conflict) add({ ...base, kind: 'NOTE_CONFLICT', detail: conflict, source: 'Amplified pumper note' });
+			}
 			if (rules.ticket.enabled) {
 				for (const t of w.tickets) {
 					if (!priorityCounts(t.priority, ticketRule)) continue;
@@ -131,6 +160,69 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 	}
 
 	return { conditions: [...out.values()], observed: [...observed] };
+}
+
+const DAY = 24 * HOUR;
+const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+const fmtBbl = (n: number) => (n < 10 && n > 0 ? n.toFixed(1) : fmt(n));
+
+/** An injector needs to have taken this much on its best day before "far below its best" means lost capacity. */
+export const UNDER_CAPACITY_MIN_BEST = 500;
+/** "Far below" is under this share of the best day. */
+export const UNDER_CAPACITY_SHARE = 0.1;
+/** Below this, an injection pressure reading is noise, not a sign of water moving. */
+export const NO_VOLUME_MIN_PSI = 100;
+
+/**
+ * Greg: "#244 took almost nothing (1.2 bbl at 808 psi). Thirty-first report in a row under 140
+ * bbl/day (it took 1,844 bbl on Oct 22)." Days with no reading neither extend nor break the run.
+ */
+export function underCapacity(w: Pick<LiveWell, 'daily'>, minDays: number): string | null {
+	const days = (w.daily ?? []).filter((d): d is { day: string; value: number } => d.value !== null);
+	if (!days.length) return null;
+	const best = days.reduce((b, d) => (d.value > b.value ? d : b));
+	if (best.value < UNDER_CAPACITY_MIN_BEST) return null;
+	const floor = best.value * UNDER_CAPACITY_SHARE;
+	let run = 0;
+	for (let i = days.length - 1; i >= 0 && days[i].value < floor; i--) run++;
+	if (run < minDays) return null;
+	const last = days.at(-1)!;
+	return `${run} days in a row under ${fmt(floor)} bbl/day (10% of its best, ${fmt(best.value)} bbl on ${shortDay(best.day)}); took ${fmtBbl(last.value)} bbl on ${shortDay(last.day)}`;
+}
+
+/**
+ * Greg: "#25 and #28 showing pressure but no volume… Either those two injectors are taking water
+ * their meters don't record, or the tank was also hauled." Pressure now, and no volume reading on
+ * any of the last `minDays` complete days. A zero reading is a reading (not taking water), not this.
+ */
+export function pressureWithoutVolume(w: Pick<LiveWell, 'daily' | 'injectionPressure'>, minDays: number, now: number): string | null {
+	if (typeof w.injectionPressure !== 'number' || w.injectionPressure < NO_VOLUME_MIN_PSI) return null;
+	const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+	const recent = new Set(Array.from({ length: minDays }, (_, i) => new Date(today - (i + 1) * DAY).toISOString().slice(0, 10)));
+	if ((w.daily ?? []).some((d) => recent.has(d.day) && d.value !== null)) return null;
+	const lastReading = (w.daily ?? []).filter((d) => d.value !== null).at(-1);
+	const since = lastReading ? `; last reading ${fmtBbl(lastReading.value!)} bbl on ${shortDay(lastReading.day)}` : '; no volume reading this month';
+	return `${fmt(w.injectionPressure)} psi but no volume reading for ${minDays}+ days${since}. It may be taking water its meter doesn't record`;
+}
+
+// Pumpers write it several ways: "Shut in due to…", "Shut well off", "shut unit off", "Well shut down".
+const SHUT_IN = /\b(shut[\s-]?in|shut\s+down|shut\s+(?:\w+\s+)?off|do\s+not\s+(run|start|turn\s+on)|don'?t\s+(run|start|turn\s+on)|keep\s+(it\s+)?off|lock(ed)?\s*out)\b/i;
+const BACK_ON = /\b(back\s+(on|online|up)|turned\s+(back\s+)?on|restart(ed)?|returned\s+to\s+production|ok\s+to\s+run)\b/i;
+
+/**
+ * Greg: "#24 is still running (38% yesterday) under a 'shut in due to leaking surface casing'
+ * note… worth confirming the note is out of date." Only the latest note counts, so a later
+ * "back on" note clears it.
+ */
+export function runsAgainstNote(w: Pick<LiveWell, 'latestNote' | 'runtimeYesterday' | 'status'>): string | null {
+	const note = w.latestNote;
+	if (!note || !SHUT_IN.test(note.text) || BACK_ON.test(note.text)) return null;
+	const ran = w.runtimeYesterday !== null && w.runtimeYesterday > 0;
+	if (!ran && w.status !== 'Running') return null;
+	const how = ran ? `ran ${Math.round(w.runtimeYesterday!)}% yesterday` : 'running right now';
+	const text = note.text.length > 120 ? `${note.text.slice(0, 118).trimEnd()}…` : note.text;
+	const when = note.at ? ` (${shortDay(note.at.slice(0, 10))})` : '';
+	return `${how} under the pumper note “${text}”${when}`;
 }
 
 /** Hours a condition must last before its issue shows (rules with a duration). */

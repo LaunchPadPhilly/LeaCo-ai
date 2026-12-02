@@ -30,7 +30,7 @@ const polygons = (g: Geometry): Polygon[] => (g.type === 'Polygon' ? [g.coordina
 /** Amplified lease names use spaces ("Myers Langlie Mattix Unit"); the area rule reads either form. */
 const areaOfLease = (leaseName: string | null): AreaKey => leaseArea((leaseName ?? '').replace(/\s+/g, '_'));
 
-const isInjector = (w: Pick<LiveWell, 'customerAssetId' | 'name'>) => /-INJ$/i.test(w.customerAssetId) || /injector/i.test(w.name);
+export const isInjector = (w: Pick<LiveWell, 'customerAssetId' | 'name'>) => /-INJ$/i.test(w.customerAssetId) || /injector/i.test(w.name);
 
 /** An injector's days lined up with `dates`, from its daily barrels. */
 function injectorDays(w: LiveWell, dates: string[]): AssetDay[] {

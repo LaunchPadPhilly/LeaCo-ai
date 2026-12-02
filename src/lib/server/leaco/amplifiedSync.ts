@@ -10,6 +10,7 @@ import {
 	type LiveRunStatus,
 	type LiveSnapshot,
 	type LiveState,
+	type LiveNote,
 	type LiveTicket,
 	type LiveWell,
 	type LiveWellDay,
@@ -105,6 +106,15 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 	};
 }
 
+/** The latest pumper note. An asset with no note answers one Bad point with a null value. */
+function latestNote(d: TagData | undefined): LiveNote | null {
+	const v = good(d);
+	if (!v || typeof v !== 'object') return null;
+	const note = v as Record<string, unknown>;
+	const text = str(note.text);
+	return text ? { text, at: str(note.created), author: str(note.author) } : null;
+}
+
 function toLease(r: AssetResult, todayUtc: string): LiveLease {
 	const byDay = new Map<string, { oil: number | null; water: number | null; injected: number | null }>();
 	for (const [tag, field] of [
@@ -193,6 +203,24 @@ async function runSync(): Promise<LiveState> {
 			const r = dailyById.get(w.customerAssetId);
 			w.daily = wellDays(r, kinds.get(w.customerAssetId) ?? false, todayUtc);
 			for (const e of r?.errors ?? []) warnings.push(`${w.customerAssetId}: ${e}`);
+		}
+
+		// Latest injection pressure (injectors) and pumper note (every well), for the issue rules
+		// (src/lib/leaco/issues/conditions.ts). Optional: if this part fails the rules that need it
+		// skip this run instead of resolving their issues.
+		try {
+			const latest = await getData({
+				assets: [...kinds].map(([id, injector]) => ({ type: 'well' as const, customer_asset_id: id, tags: injector ? ['injection_pressure', 'notes'] : ['notes'] }))
+			});
+			const latestById = new Map(latest.map((r) => [r.metadata.customer_asset_id ?? '', r]));
+			for (const w of Object.values(wells)) {
+				const r = latestById.get(w.customerAssetId);
+				if (!r) continue;
+				if (kinds.get(w.customerAssetId)) w.injectionPressure = num(good(r.data.injection_pressure));
+				w.latestNote = latestNote(r.data.notes);
+			}
+		} catch (err) {
+			warnings.push(`Injection pressure and pumper notes: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
 		}
 
 		const leaseResults = await getData({

@@ -49,7 +49,16 @@ export type LiveWell = {
 	 * snapshots saved before this field existed lack it.
 	 */
 	daily?: LiveWellDay[];
+	/**
+	 * Injectors: the current wellhead injection pressure (psi), null when the gauge gives nothing.
+	 * Undefined in snapshots saved before this field existed, so the rules that need it don't run.
+	 */
+	injectionPressure?: number | null;
+	/** The well's most recent pumper note, null when it has none. Undefined in older snapshots. */
+	latestNote?: LiveNote | null;
 };
+
+export type LiveNote = { text: string; at: string | null; author: string | null };
 
 export type LiveWellDay = { day: string; value: number | null };
 

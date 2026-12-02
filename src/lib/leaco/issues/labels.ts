@@ -8,8 +8,15 @@ export const KIND_LABEL: Record<IssueKind, string> = {
 	TICKET: 'Open ticket',
 	STUCK: 'Not taking water',
 	WATER_DROP: 'Water drop',
-	REPORT_LATE: 'Report late'
+	REPORT_LATE: 'Report late',
+	UNDER_CAPACITY: 'Below its best',
+	NO_VOLUME: 'No volume reading',
+	BAD_GAUGE: 'Bad gauge',
+	NOTE_CONFLICT: 'Running against note'
 };
+
+/** Kinds about injectors, for the Issues page's "Injectors" filter. */
+export const INJECTOR_KINDS: ReadonlySet<IssueKind> = new Set(['STUCK', 'UNDER_CAPACITY', 'NO_VOLUME', 'BAD_GAUGE']);
 
 /** Symbol shape for each kind (DESIGN.md → Status). */
 export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'warn' | 'offline'; shape: 'circle' | 'square' }> = {
@@ -19,7 +26,11 @@ export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'war
 	TICKET: { mark: '!', tone: 'warn', shape: 'square' },
 	STUCK: { mark: '✕', tone: 'danger', shape: 'square' },
 	WATER_DROP: { mark: '▼', tone: 'danger', shape: 'square' },
-	REPORT_LATE: { mark: '!', tone: 'warn', shape: 'square' }
+	REPORT_LATE: { mark: '!', tone: 'warn', shape: 'square' },
+	UNDER_CAPACITY: { mark: '▼', tone: 'warn', shape: 'square' },
+	NO_VOLUME: { mark: '?', tone: 'offline', shape: 'square' },
+	BAD_GAUGE: { mark: '?', tone: 'offline', shape: 'square' },
+	NOTE_CONFLICT: { mark: '!', tone: 'danger', shape: 'circle' }
 };
 
 export const STATUS_LABEL = {

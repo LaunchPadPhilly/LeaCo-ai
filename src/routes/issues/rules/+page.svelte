@@ -19,7 +19,11 @@
 		well_idle: 'IDLE',
 		device_offline: 'OFFLINE',
 		ticket: 'TICKET',
+		well_note_conflict: 'NOTE_CONFLICT',
 		injector_stuck: 'STUCK',
+		injector_under_capacity: 'UNDER_CAPACITY',
+		injector_no_volume: 'NO_VOLUME',
+		injector_bad_gauge: 'BAD_GAUGE',
 		water_drop: 'WATER_DROP',
 		report_late: 'REPORT_LATE'
 	};
