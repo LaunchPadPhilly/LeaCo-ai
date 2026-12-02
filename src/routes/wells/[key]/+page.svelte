@@ -25,6 +25,11 @@
 	const day = $derived(data.latestDay ? shortDay(data.latestDay) : 'Latest day');
 	const when = (iso: string) =>
 		new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }).replace(',', '');
+	/**
+	 * Casing-sensor pressure, one decimal: these sensors read about −12 to +57 psig, so whole
+	 * numbers hide real changes (0.4 → "0"). A value that rounds to zero shows as 0.0, never −0.0.
+	 */
+	const casingPsi = (v: number | null | undefined) => (v === null || v === undefined ? 'No data' : `${fmt(Math.round(v * 10) / 10 || 0, 1)} psi`);
 	const num = (v: number | null | undefined, unit: string, digits?: number) => (v === null || v === undefined ? 'No data' : `${fmt(v, digits)}${unit}`);
 
 	// ---------- daily chart: runtime % (producer) or water injected (injector)
@@ -215,7 +220,7 @@
 				</div>
 				<div class="tile"><span class="lbl">Injection pressure</span><b class="val ops-num">{num(data.live?.injectionPressure, ' psi')}</b><span class="lbl">Amplified, now</span></div>
 				<div class="tile">
-					<span class="lbl">Casing pressure</span><b class="val ops-num">{casingSensorText(data.live) ?? num(data.live?.casingPressure, ' psi')}</b>
+					<span class="lbl">Casing pressure</span><b class="val ops-num">{casingSensorText(data.live) ?? casingPsi(data.live?.casingPressure)}</b>
 					<span class="lbl">Amplified{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` · ${data.live.casingSensor}` : ''}</span>
 				</div>
 			{:else}
@@ -410,7 +415,7 @@
 					<div class="mrow head" aria-hidden="true"><span>Reading</span><span class="r">Value</span><span class="r">As of</span></div>
 					{#if isInjector}
 						<div class="mrow"><span>Injection pressure</span><span class="ops-num r">{num(data.live?.injectionPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(row.checkIn, data.now)}</span></div>
-						<div class="mrow"><span>Casing pressure{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` (${data.live.casingSensor})` : ''}</span><span class="ops-num r">{casingSensorText(data.live) ?? num(data.live?.casingPressure, ' psi')}</span><span class="ops-num r dim">sensor meter</span></div>
+						<div class="mrow"><span>Casing pressure{data.live?.casingSensor && data.live.casingSensor !== 'none' && data.live.casingSensor !== 'unconfirmed' ? ` (${data.live.casingSensor})` : ''}</span><span class="ops-num r">{casingSensorText(data.live) ?? casingPsi(data.live?.casingPressure)}</span><span class="ops-num r dim">sensor meter</span></div>
 						<div class="mrow"><span>Average injection pressure, {day}</span><span class="ops-num r">{num(data.reportDays?.at(-1)?.pressure, ' psi')}</span><span class="ops-num r dim">daily average</span></div>
 					{:else}
 						<div class="mrow"><span>Casing pressure</span><span class="ops-num r" class:dim={data.live?.casingPressure == null}>{num(data.live?.casingPressure, ' psi')}</span><span class="ops-num r dim">{checkInText(row.checkIn, data.now)}</span></div>
