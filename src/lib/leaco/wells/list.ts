@@ -1,4 +1,4 @@
-import { checkInOf, isOffline, leaseArea, parseAmplifiedTime, type CheckInSource, type LiveSnapshot, type LiveWell } from '../ops/live';
+import { agoText, checkInOf, isOffline, leaseArea, parseAmplifiedTime, type CheckInSource, type LiveSnapshot, type LiveWell } from '../ops/live';
 import { injectorPeriod, INJECTOR_STATUS, wellStatus, WELL_STATUS, type StatusStyle } from '../ops/status';
 import type { AreaKey, OpsAsset, OpsData } from '../ops/types';
 import { KIND_LABEL } from '../issues/labels';
@@ -147,6 +147,12 @@ export function wellRows(ops: OpsData | null, live: LiveSnapshot | null, issues:
 
 export const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'en', { numeric: true });
 export const byAttention = (a: Pick<WellRow, 'state' | 'name'>, b: Pick<WellRow, 'state' | 'name'>) => STATE[a.state].rank - STATE[b.state].rank || byName(a, b);
+
+/** When a reading was taken: "16:29 UTC · 4 h ago" (a date instead of a time when it's older than today). */
+export function readingTimeText(at: string | null | undefined, now: number): string {
+	const t = parseAmplifiedTime(at ?? null);
+	return t === null ? 'Reading time not sent' : `${checkInText(at!, now)} UTC · ${agoText(new Date(t).toISOString(), now)}`;
+}
 
 /** "07:40" for a check-in earlier today (UTC), "Nov 28" for an older one, "No data" without one. */
 export function checkInText(lastConnection: string | null, now: number): string {

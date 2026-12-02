@@ -49,8 +49,13 @@ export type LiveWell = {
 	injectionPressure?: number | null;
 	/** Injectors only: when that injection_pressure reading was taken (UTC, as Amplified reports it). */
 	injectionPressureAt?: string | null;
-	/** Injectors only: when the casing sensor's static_pressure reading was taken (UTC). */
+	/**
+	 * When casingPressure was read (UTC, as Amplified reports it): the casing_pressure tag for a
+	 * producer, the casing sensor's static_pressure for an injector.
+	 */
 	casingPressureAt?: string | null;
+	/** Producers only: when tubingPressure was read (UTC). */
+	tubingPressureAt?: string | null;
 	/**
 	 * Injectors only: the casing sensor's meter id when one is matched, 'none' when Amplified
 	 * has no casing sensor for the well, 'unconfirmed' when a sensor probably belongs to it but

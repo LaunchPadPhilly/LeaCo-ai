@@ -120,7 +120,9 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 		runtimeYesterday: num(good(r.data.daily_runtime)),
 		tubingPressure: injector ? null : num(good(r.data.tubing_pressure)),
 		casingPressure: injector ? null : num(good(r.data.casing_pressure)),
-		...(injector ? { injectionPressure: num(good(r.data.injection_pressure)), injectionPressureAt: readAt(r.data.injection_pressure) } : {}),
+		...(injector
+			? { injectionPressure: num(good(r.data.injection_pressure)), injectionPressureAt: readAt(r.data.injection_pressure) }
+			: { tubingPressureAt: readAt(r.data.tubing_pressure), casingPressureAt: readAt(r.data.casing_pressure) }),
 		lastConnection: str(good(r.data.last_connection)),
 		tickets: tickets(r.data.tickets)
 	};
