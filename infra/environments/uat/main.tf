@@ -81,4 +81,8 @@ module "environment" {
   # The database credential comes from the RDS-managed secret itself, so AWS's 7-day rotation
   # no longer leaves a stale password in DATABASE_URL (Play 14 section D).
   db_credentials_from_rds_secret = var.db_credentials_from_rds_secret
+
+  # Companies not on Google Workspace whose people sign in with a Google account for their work
+  # address, no invite needed (SECURITY.md).
+  google_allowed_email_domains = var.google_allowed_email_domains
 }

@@ -14,7 +14,15 @@
 - Sessions are `httpOnly`, `SameSite=Lax`, `Secure` in production. Tokens are stored
   only as SHA-256 hashes and shown to the user exactly once.
 - Google login checks the signed `hd` claim against `GOOGLE_ALLOWED_DOMAIN`, never the
-  email string alone. The one other way in is an address an admin invited by name in `/admin`
+  email string alone, with one recorded exception: `GOOGLE_ALLOWED_EMAIL_DOMAINS` (UAT:
+  `leacooperating.com`, decided 2026-12-02) admits a Google account whose **verified** email is
+  on a listed company domain, for a company whose mail is not on Google Workspace. Google marks
+  such an address verified only after a code sent to that mailbox is entered. Accepted risk: the
+  Google account outlives the person's job at that company, so offboarding them **must** include
+  Remove user here. Public webmail domains (gmail.com, me.com, outlook.com, …) are ignored in the
+  list; exact domains only, no subdomains. It is plain Terraform configuration on the web
+  container (`google_allowed_email_domains`), not a secret. The other way in is an address an
+  admin invited by name in `/admin`
   (an existing `INVITED` or `ACTIVE` user row), and only with Google's `email_verified`; this
   is how people outside the allowed domains, including personal Google accounts, sign in
   (`src/lib/server/auth/loginPolicy.ts`). Removing a domain does not lock out people from it

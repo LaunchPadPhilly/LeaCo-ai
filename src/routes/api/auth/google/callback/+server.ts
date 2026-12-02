@@ -37,9 +37,9 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		where: { email: { equals: identity.email, mode: 'insensitive' } }
 	});
 
-	// A Workspace account on GOOGLE_ALLOWED_DOMAIN, or an address an admin invited by name
-	// (src/lib/server/auth/loginPolicy.ts). Anyone else is turned away before a row is created.
-	if (loginDecision(identity, config.allowedDomains, existingUser?.status ?? null) === 'rejected') {
+	// A Workspace account on GOOGLE_ALLOWED_DOMAIN, a verified email on GOOGLE_ALLOWED_EMAIL_DOMAINS,
+	// or an address an admin invited by name (src/lib/server/auth/loginPolicy.ts). Anyone else is turned away before a row is created.
+	if (loginDecision(identity, config.allowedDomains, existingUser?.status ?? null, config.allowedEmailDomains) === 'rejected') {
 		await prisma.auditEvent.create({
 			data: {
 				action: 'login_rejected_domain',

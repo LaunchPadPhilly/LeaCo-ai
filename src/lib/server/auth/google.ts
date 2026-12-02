@@ -1,5 +1,6 @@
 import { env } from '$env/dynamic/private';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { parseEmailDomains } from './loginPolicy';
 
 export const googleOAuthStateCookie = { name: 'google_oauth_state', path: '/api/auth/google' } as const;
 export const googleRedirectCookie = { name: 'google_oauth_redirect', path: '/api/auth/google' } as const;
@@ -24,11 +25,19 @@ export function getGoogleAuthConfig() {
 		.filter(Boolean);
 	if (allowedDomains.length === 0) throw new Error('GOOGLE_ALLOWED_DOMAIN must list at least one domain');
 
+	// Optional: verified-email domains for companies not on Google Workspace (loginPolicy.ts).
+	const emailDomains = parseEmailDomains(env.GOOGLE_ALLOWED_EMAIL_DOMAINS);
+	if (emailDomains.ignored.length && !warnedIgnored) {
+		warnedIgnored = true;
+		console.warn(`[auth] GOOGLE_ALLOWED_EMAIL_DOMAINS: ignoring ${emailDomains.ignored.join(', ')} (not a company domain). Invite those people by address instead.`);
+	}
+
 	return {
 		clientId: required('GOOGLE_CLIENT_ID'),
 		clientSecret: required('GOOGLE_CLIENT_SECRET'),
 		redirectUri: required('GOOGLE_REDIRECT_URI'),
 		allowedDomains,
+		allowedEmailDomains: emailDomains.domains,
 		initialAdminEmail: required('INITIAL_ADMIN_EMAIL')
 	};
 }
@@ -49,6 +58,8 @@ export function createGoogleAuthorizationUrl(state: string) {
 }
 
 export { isAllowedHostedDomain } from './loginPolicy';
+
+let warnedIgnored = false;
 
 export async function exchangeGoogleAuthorizationCode(code: string): Promise<GoogleIdentity> {
 	const config = getGoogleAuthConfig();
