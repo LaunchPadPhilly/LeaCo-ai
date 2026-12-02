@@ -75,17 +75,17 @@
 								{:else if l.id === 'wells'}
 									<svg width="16" height="16" viewBox="-8 -8 16 16"><AssetGlyph kind="well" style={WELL_STATUS.run} /></svg>
 								{:else if l.id === 'areas'}
-									<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" rx="4" fill="#fff" stroke="#1b2127" stroke-dasharray="4 2" /></svg>
+									<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" rx="4" fill="var(--ops-panel)" stroke="var(--ops-ink)" stroke-dasharray="4 2" /></svg>
 								{:else if l.id === 'dp'}
-									<svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="#fff" stroke="#dd6b20" stroke-width="2.4" /></svg>
+									<svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="var(--ops-panel)" stroke="#dd6b20" stroke-width="2.4" /></svg>
 								{:else if l.id === 'winkler'}
-									<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" fill="#fff" stroke="#1b2127" stroke-width="1.8" /></svg>
+									<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" fill="var(--ops-panel)" stroke="var(--ops-ink)" stroke-width="1.8" /></svg>
 								{:else if l.id === 'crawford'}
-									<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" fill="#fff" stroke="#1b2127" stroke-width="1.8" stroke-dasharray="5 2" /></svg>
+									<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" fill="var(--ops-panel)" stroke="var(--ops-ink)" stroke-width="1.8" stroke-dasharray="5 2" /></svg>
 								{:else if l.id === 'routes'}
 									<svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="#fff" stroke-width="6" /><line x1="1" y1="5" x2="21" y2="5" stroke="#5b3cc4" stroke-width="3.4" /></svg>
 								{:else if l.id === 'state'}
-									<svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="#3b3f45" stroke-width="2.4" stroke-dasharray="10 3 2 3" /></svg>
+									<svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="var(--ops-ink-2)" stroke-width="2.4" stroke-dasharray="10 3 2 3" /></svg>
 								{:else if l.swatch}
 									<!-- Static SVG from layers.ts, never data. -->
 									<!-- eslint-disable-next-line svelte/no-at-html-tags -->
@@ -317,7 +317,7 @@
 
 	.nm em {
 		font-style: normal;
-		color: #8a6417;
+		color: var(--ops-note-label);
 	}
 
 	.ct {

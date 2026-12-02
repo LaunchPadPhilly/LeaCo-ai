@@ -38,8 +38,23 @@ export type LiveWell = {
 	status: LiveRunStatus | null;
 	/** Runtime % for the previous calendar day, Central time (Amplified definition). */
 	runtimeYesterday: number | null;
+	/** Producers only: injectors report no tubing pressure (see injectionPressure). */
 	tubingPressure: number | null;
+	/**
+	 * Producers: the well's casing_pressure tag. Injectors: the static_pressure of the
+	 * stand-alone casing-head sensor meter (MLM-<n>-CHP) for the same well number.
+	 */
 	casingPressure: number | null;
+	/** Injectors only: injection_pressure, psig (the same reading as tubing pressure on an injector). */
+	injectionPressure?: number | null;
+	/**
+	 * Injectors only: the casing sensor's meter id when one is matched, 'none' when Amplified
+	 * has no casing sensor for the well, 'unconfirmed' when a sensor probably belongs to it but
+	 * the match is not confirmed (its reading is then not used). Absent for producers.
+	 */
+	casingSensor?: string | 'none' | 'unconfirmed';
+	/** Injectors only: daily average injection pressure, psig, per complete UTC day (oldest first). */
+	pressureDaily?: LiveWellDay[];
 	/** Last time the well's device checked in (UTC, as Amplified reports it). */
 	lastConnection: string | null;
 	tickets: LiveTicket[];
@@ -89,6 +104,11 @@ export type LiveSnapshot = {
 	notLinked: Record<string, string>;
 	/** Requests that failed for part of the data; the rest is still shown. */
 	warnings: string[];
+	/**
+	 * UTC days whose injection-pressure daily averages have been read (all injectors at once).
+	 * Carried from sync to sync so only new days are fetched; optional for older snapshots.
+	 */
+	pressureDaysRead?: string[];
 };
 
 export type LiveState =

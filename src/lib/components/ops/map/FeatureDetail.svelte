@@ -131,9 +131,9 @@
 
 	.question {
 		font-size: 12.5px;
-		background: #fbf4e4;
-		color: #6b4f15;
-		border-left: 3px solid #d39b2a;
+		background: var(--ops-note-bg);
+		color: var(--ops-note-ink);
+		border-left: 3px solid var(--ops-note-edge);
 		border-radius: 6px;
 		padding: 6px 9px;
 	}

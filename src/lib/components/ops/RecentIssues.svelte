@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { googleDirectionsUrl } from '$lib/leaco/ops/directions';
 	import type { LiveSnapshot } from '$lib/leaco/ops/live';
-	import { recentIssues, type NeedItem, type RecentWindow } from '$lib/leaco/ops/needs';
+	import { latestDailyDay, recentIssues, type NeedItem, type RecentWindow } from '$lib/leaco/ops/needs';
+	import type { OpsData } from '$lib/leaco/ops/types';
 	import { shortDay } from '$lib/leaco/ops/period';
 
 	/**
@@ -10,16 +11,29 @@
 	 * the Issues page for everything else. Shapes follow the status key, so color is never the
 	 * only signal.
 	 */
-	let { items, live }: { items: NeedItem[]; live: LiveSnapshot | null } = $props();
+	let {
+		items,
+		live,
+		asOf = null,
+		ops = null
+	}: {
+		items: NeedItem[];
+		live: LiveSnapshot | null;
+		/** The Overview's picked day (YYYY-MM-DD) when it isn't its latest; an earlier day shows what had stopped by then. */
+		asOf?: string | null;
+		ops?: OpsData | null;
+	} = $props();
 
 	const LIMIT = 5;
 	let window = $state<RecentWindow>(7);
-	const rows = $derived(recentIssues(items, live, window));
+	const latest = $derived(latestDailyDay(live));
+	const past = $derived(asOf !== null && latest !== null && asOf < latest);
+	const rows = $derived(recentIssues(items, live, window, asOf, ops, shortDay));
 	const shown = $derived(rows.slice(0, LIMIT));
-	const WINDOWS: { value: RecentWindow; label: string }[] = [
-		{ value: 1, label: 'Working yesterday' },
-		{ value: 7, label: 'Working last 7 days' }
-	];
+	const WINDOWS = $derived<{ value: RecentWindow; label: string }[]>([
+		{ value: 1, label: past ? 'Working the day before' : 'Working yesterday' },
+		{ value: 7, label: past ? 'Working the 7 days before' : 'Working last 7 days' }
+	]);
 
 	const worked = (r: (typeof rows)[number]) =>
 		r.assetKind === 'injector' ? `Took ${Math.round(r.lastValue).toLocaleString('en-US')} bbl on ${shortDay(r.lastWorking)}` : `Ran ${Math.round(r.lastValue)}% on ${shortDay(r.lastWorking)}`;
@@ -29,7 +43,9 @@
 	<div class="head">
 		<div>
 			<h2 id="needs-title">Recent issues</h2>
-			<p class="sub">Wells and injectors that were working and have stopped · newest first</p>
+			<p class="sub">
+				{#if past && asOf}Wells and injectors that had stopped on {shortDay(asOf)} after working · newest first{:else}Wells and injectors that were working and have stopped · newest first{/if}
+			</p>
 		</div>
 		<div class="seg" role="group" aria-label="Was working">
 			{#each WINDOWS as w (w.value)}
@@ -43,7 +59,10 @@
 			<span class="tick" aria-hidden="true">
 				<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12l5 5 9-10" /></svg>
 			</span>
-			<p><b>Nothing new.</b> No well or injector that was working {window === 1 ? 'yesterday' : 'in the last 7 days'} has stopped.</p>
+			<p>
+				<b>Nothing new.</b>
+				{#if past && asOf}No well or injector that was working {window === 1 ? 'the day before' : 'in the 7 days before'} had stopped on {shortDay(asOf)}.{:else}No well or injector that was working {window === 1 ? 'yesterday' : 'in the last 7 days'} has stopped.{/if}
+			</p>
 		</div>
 	{:else}
 		<ul>
@@ -164,7 +183,7 @@
 		width: 24px;
 		height: 24px;
 		border-radius: 50%;
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-size: 13px;
 		font-weight: 700;
 		background: var(--ops-danger);

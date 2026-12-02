@@ -279,7 +279,7 @@
 		margin-top: 1px;
 		border-radius: 50%;
 		background: var(--ops-danger);
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-size: 11px;
 		font-weight: 700;
 	}
@@ -356,7 +356,7 @@
 			padding: 0 18px !important;
 			border-radius: 999px;
 			background: var(--ops-ink) !important;
-			color: #fff;
+			color: var(--ops-panel);
 			font-weight: 600;
 			box-shadow: var(--ops-shadow-float);
 			white-space: nowrap;
