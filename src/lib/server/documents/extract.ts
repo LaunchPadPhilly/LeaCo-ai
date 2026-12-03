@@ -250,19 +250,25 @@ function parseCoordinates(raw: unknown): [number, number][] {
 	return out;
 }
 
-function geometryOf(node: XmlNode): { type: string; coords: [number, number][] } | null {
-	const first = (key: string) => (node[key] as XmlNode[] | undefined)?.[0];
-	const point = first('Point');
-	if (point) return { type: 'Point', coords: parseCoordinates(point.coordinates) };
-	const line = first('LineString');
-	if (line) return { type: 'LineString', coords: parseCoordinates(line.coordinates) };
-	const polygon = first('Polygon');
-	if (polygon) {
-		const ring = ((polygon.outerBoundaryIs as XmlNode | undefined)?.LinearRing as XmlNode[] | undefined)?.[0];
-		return { type: 'Polygon', coords: parseCoordinates(ring?.coordinates) };
-	}
-	const multi = node.MultiGeometry as XmlNode | undefined;
-	return multi ? geometryOf(multi) : null;
+type Geometry = { type: string; coords: [number, number][] };
+
+/**
+ * Every geometry in a placemark (or MultiGeometry), points first, then lines, then polygons
+ * (outer ring only). A MultiGeometry placemark, such as a pad drawn as a point plus its outline,
+ * yields one entry per part; empty parts are dropped.
+ */
+function geometriesOf(node: XmlNode): Geometry[] {
+	const all = (key: string) => (node[key] as XmlNode[] | undefined) ?? [];
+	const out: Geometry[] = [
+		...all('Point').map((p) => ({ type: 'Point', coords: parseCoordinates(p.coordinates) })),
+		...all('LineString').map((l) => ({ type: 'LineString', coords: parseCoordinates(l.coordinates) })),
+		...all('Polygon').map((polygon) => {
+			const ring = ((polygon.outerBoundaryIs as XmlNode | undefined)?.LinearRing as XmlNode[] | undefined)?.[0];
+			return { type: 'Polygon', coords: parseCoordinates(ring?.coordinates) };
+		})
+	];
+	for (const multi of [node.MultiGeometry ?? []].flat() as XmlNode[]) out.push(...geometriesOf(multi));
+	return out.filter((g) => g.coords.length);
 }
 
 function extendedData(node: XmlNode): string | null {
@@ -296,19 +302,21 @@ export function parseKml(kml: string): Place[] {
 
 	const walk = (node: XmlNode, folderPath: string[]) => {
 		for (const placemark of (node.Placemark as XmlNode[] | undefined) ?? []) {
-			const geometry = geometryOf(placemark);
-			if (!geometry || !geometry.coords.length) continue;
-			const [lon, lat] = geometry.coords[0];
+			const geometries = geometriesOf(placemark);
+			if (!geometries.length) continue;
 			const description = [text(placemark.description), extendedData(placemark)].filter(Boolean).map((d) => cleanText(stripHtml(d!))).join(' — ');
-			places.push({
-				name: text(placemark.name),
-				description: description || null,
-				kmlFolder: folderPath.length ? folderPath.join('/') : null,
-				geometryType: geometry.type,
-				latitude: lat,
-				longitude: lon,
-				coordinates: geometry.type === 'Point' ? null : geometry.coords
-			});
+			for (const geometry of geometries) {
+				const [lon, lat] = geometry.coords[0];
+				places.push({
+					name: text(placemark.name),
+					description: description || null,
+					kmlFolder: folderPath.length ? folderPath.join('/') : null,
+					geometryType: geometry.type,
+					latitude: lat,
+					longitude: lon,
+					coordinates: geometry.type === 'Point' ? null : geometry.coords
+				});
+			}
 		}
 		for (const key of ['Document', 'Folder'] as const) {
 			for (const child of (node[key] as XmlNode[] | undefined) ?? []) {
