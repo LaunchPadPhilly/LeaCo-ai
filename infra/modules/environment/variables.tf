@@ -272,15 +272,15 @@ variable "db_parameter_group_name" {
 
 # ------------------------------------------------------- scheduled ingestion
 variable "ingest_schedule_enabled" {
-  description = "Run scripts/ingest-documents.ts hourly in the mcp family via EventBridge Scheduler (Play 14 section L). false removes the schedule, its role, queue, metrics and alarms."
+  description = "Run scripts/ingest-documents.ts every 15 minutes (ingest_schedule_expression) in the mcp family via EventBridge Scheduler (Play 14 section L). false removes the schedule, its role, queue, metrics and alarms."
   type        = bool
   default     = false
 }
 
 variable "ingest_schedule_expression" {
-  description = "EventBridge Scheduler expression for the document sync, in UTC."
+  description = "EventBridge Scheduler expression for the document sync, in UTC. Every 15 minutes, the same beat as the dashboard's Amplified refresh, so new Dropbox map files reach the map quickly; a quiet run only lists the folder."
   type        = string
-  default     = "rate(1 hour)"
+  default     = "rate(15 minutes)"
 }
 
 variable "ingest_alert_email" {

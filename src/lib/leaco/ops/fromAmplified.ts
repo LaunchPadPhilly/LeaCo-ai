@@ -1,5 +1,6 @@
 import layers from '../reference/layers.json' with { type: 'json' };
 import reference from '../reference/wells.json' with { type: 'json' };
+import { NO_LAND, type LandLayers } from './landPlaces';
 import { leaseArea, type LiveSnapshot, type LiveWell } from './live';
 import type { AreaDay, AreaKey, AssetDay, DayTotal, OpsAsset, OpsData, Polygon, Ring, LonLat } from './types';
 
@@ -64,7 +65,8 @@ function countOn(wells: LiveWell[], day: string): [number, number] | null {
 	return read ? [on, read] : null;
 }
 
-export function opsFromAmplified(s: LiveSnapshot): OpsData {
+/** `land` is LeaCo's land layers from the synced Dropbox KMZs (server/leaco/landLayers.ts); none by default. */
+export function opsFromAmplified(s: LiveSnapshot, land: LandLayers = NO_LAND): OpsData {
 	const allDays = [...new Set(s.leases.flatMap((l) => l.days.map((d) => d.day)))].sort();
 	const shown = allDays.slice(-SHOWN_DAYS);
 	const dates = shown.length ? shown : [s.syncedAt.slice(0, 10)];
@@ -155,15 +157,15 @@ export function opsFromAmplified(s: LiveSnapshot): OpsData {
 		areas,
 		assets,
 		hulls: layers.hulls as Record<AreaKey, Ring>,
-		winklerBoundary: [],
-		winklerBoundaryLabel: null,
+		winklerBoundary: land.winklerBoundary,
+		winklerBoundaryLabel: land.winklerBoundaryLabel,
 		crawford: polygons(layers.crawford as Geometry),
 		stateLine: layers.stateLine as LonLat[][],
 		texas: polygons(layers.texas as Geometry),
 		routes: layers.routes.map((r) => ({ from: r.a, to: r.b, miles: r.mi, via: r.via as [string, number][], lines: r.g as LonLat[][] })),
 		roadGaps: layers.roadGaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g as LonLat[] })),
-		// LeaCo's own map files are never committed, so their layers aren't available here.
-		landFeatures: {},
+		// LeaCo's own map files are never committed; these come from the Dropbox KMZs the sync stores.
+		landFeatures: land.landFeatures,
 		// Reconciliation checks a daily report's rows against its total; there are no reports here.
 		reconciliation: {},
 		source: 'Amplified Customer API (live) and NM OCD state well records (locations)'

@@ -133,7 +133,7 @@
 				</fieldset>
 			{/each}
 			{#if Object.values(unavailable).some((v) => v?.includes('not loaded here'))}
-				<p class="note">Layers marked “not loaded here” come from LeaCo’s own map files, which are kept off the server.</p>
+				<p class="note">Layers marked “not loaded here” come from LeaCo’s own map files and contracts. They appear once that data is in LeaCo’s Dropbox folder and has synced.</p>
 			{/if}
 		</div>
 	{/if}

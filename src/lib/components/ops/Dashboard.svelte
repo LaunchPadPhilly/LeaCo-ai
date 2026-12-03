@@ -69,7 +69,8 @@
 
 	// In Amplified mode the whole view is rebuilt from each live refresh, so every number stays
 	// current; in report mode it's the server's report data and the live panel sits on top.
-	const ops = $derived<OpsData>(serverOps.mode === 'amplified' && liveSnap ? opsFromAmplified(liveSnap) : serverOps);
+	// A refreshed snapshot is rebuilt here; the land layers (from the synced Dropbox KMZs) carry over from the server's copy.
+	const ops = $derived<OpsData>(serverOps.mode === 'amplified' && liveSnap ? opsFromAmplified(liveSnap, serverOps) : serverOps);
 	const notOnMap = $derived(ops.assets.filter((a) => a.lat === null || a.lon === null));
 	const notInAmplified = $derived(amplifiedMode && liveSnap ? referenceNotInAmplified(liveSnap) : []);
 
