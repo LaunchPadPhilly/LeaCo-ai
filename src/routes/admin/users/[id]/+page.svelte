@@ -109,7 +109,7 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each data.scopeHistory as grant (grant.scope + grant.grantedAt)}
+						{#each data.scopeHistory as grant (grant.scope)}
 							<tr>
 								<td>{grant.scope}</td>
 								<td>
@@ -140,7 +140,7 @@
 						<tr><th>Action</th><th>When</th></tr>
 					</thead>
 					<tbody>
-						{#each data.auditEvents as event (event.action + event.createdAt)}
+						{#each data.auditEvents as event (event.id)}
 							<tr>
 								<td>{event.action}</td>
 								<td>{formatDate(event.createdAt)}</td>
