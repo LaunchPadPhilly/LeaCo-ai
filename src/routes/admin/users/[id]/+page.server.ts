@@ -55,6 +55,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			lastUsedAt: token.lastUsedAt
 		})),
 		auditEvents: auditEvents.map((event) => ({
+			id: event.id,
 			action: event.action,
 			createdAt: event.createdAt,
 			metadata: event.metadata

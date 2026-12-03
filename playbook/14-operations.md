@@ -139,7 +139,7 @@ default), the containers no longer use a copy:
 - ECS injects `DB_USERNAME` and `DB_PASSWORD` from the RDS-managed secret's own `username` and
   `password` keys at every task start, beside `DB_HOST`, `DB_PORT`, `DB_NAME` and
   `DB_SECRET_ARN` as plain environment (`infra/modules/environment/locals.tf`). The deploy's
-  migration task and the hourly sync start fresh, so they always get the current password.
+  migration task and the scheduled sync start fresh, so they always get the current password.
 - The running `web` and `mcp` servers re-read the password from that secret with the task role,
   cached for one minute (`src/lib/server/rdsPassword.ts`). After a rotation, new connections
   use the new password within a minute, with no redeploy.
@@ -207,7 +207,7 @@ MSYS_NO_PATHCONV=1 aws logs tail /ecs/<slug>-uat-mcp --since 15m
 ```
 
 Add `"--force"` to the command only to re-index every file (after a parser change). The
-hourly schedule (section L) never uses it. A manual run while a scheduled one is in
+15-minute schedule (section L) never uses it. A manual run while a scheduled one is in
 progress steps aside with `ALREADY_RUNNING`. Add any new script to `Dockerfile.mcp`
 alongside the files it imports.
 
@@ -282,7 +282,7 @@ change to `web_secret_keys`/`mcp_secret_keys` re-registers task definitions but 
 move the services: follow with `aws ecs update-service --task-definition <family>` for each.
 
 **Stop if the plan changes `aws_ecs_task_definition.mcp` and you did not mean to.** The
-hourly ingestion schedule (section L) runs the latest revision of the `mcp` family, so a
+15-minute ingestion schedule (section L) runs the latest revision of the `mcp` family, so a
 Terraform-registered revision carrying an old `image_uris` pin would become what scheduled
 runs use, until the next deploy registers a newer one.
 
@@ -324,27 +324,35 @@ line is the bug.
 - **Environment state lost:** the S3 bucket is versioned; restore the previous object version of `environments/<env>/terraform.tfstate`.
 - **Repository transferred to another owner:** the OIDC subject changes. Re-run Play 06 step 3 and re-apply `global`, or every deploy fails at assume-role.
 
-## L. Scheduled ingestion (hourly, incremental)
+## L. Scheduled ingestion (every 15 minutes, incremental)
 
-EventBridge Scheduler starts `scripts/ingest-documents.ts` in the `mcp` family every hour
+EventBridge Scheduler starts `scripts/ingest-documents.ts` in the `mcp` family every 15 minutes
 (`infra/modules/environment/ingest-schedule.tf`, enabled per environment root with
 `ingest_schedule_enabled`; UAT defaults to `true`). Each run lists the Dropbox folder
 (ADR 0003) and reads only new or changed files; new subfolders inside the root folder are
-picked up the same way. A quiet hour writes nothing but its sync record. The schedule
+picked up the same way. A quiet run writes nothing but its sync record. The schedule
 never passes `--force`, and runs never overlap: a run that finds another in progress logs
 `outcome: SKIPPED` and exits 3, which does not alert.
 
 The task definition is given without a revision, so each run uses the latest `mcp`
 revision, which is the image of the last deploy. A deploy that changes the sync code takes
-effect at the next hour.
+effect at the next run.
+
+The deployed dashboard's LeaCo land layers (Winkler Ranch boundary and planned features,
+Oncor, ONEOK) are read from the KMZ placemarks this sync stores, so a new or edited KMZ in
+Dropbox reaches the map within one run plus five minutes. **Once, after the deploy that
+stores every part of a multi-part placemark** (pads and ponds as point plus outline, the
+765 kV route's 20 lines), start one manual run with `--force` (section E) so the KMZs
+already stored are read again; their content hash has not changed, so a normal run skips
+them. Until then pads and ponds show as points only.
 
 **Enable or change it:** section G, with `TF_VAR_ingest_alert_email` exported. The first
 apply creates the schedule, its IAM role, a dead-letter queue, two log metric filters and,
 with an email set, an SNS topic plus three alarms. AWS emails a subscription confirmation,
-and no alert is delivered until someone clicks it. Cost is a minute or two of one task per
-hour, well under a dollar a month.
+and no alert is delivered until someone clicks it. Cost is a minute or two of one task every
+15 minutes (96 runs a day), a few dollars a month.
 
-The schedule's first run is one hour after the apply. Until a run has logged, the
+The schedule's first run is 15 minutes after the apply. Until a run has logged, the
 `<slug>-uat-ingest-missed` alarm has no data, counts that as missed, and goes to ALARM within a
 minute of the apply, so the first email after confirming is a false alert (the other two alarms
 report OK). It clears at the first run. To clear it at once, start one manual run (section E): it
@@ -361,7 +369,7 @@ MSYS_NO_PATHCONV=1 aws logs filter-log-events --log-group-name /ecs/<slug>-uat-m
 
 Each run (scheduled or manual) logs one `ingest.run` JSON line with its outcome (`OK`,
 `PARTIAL`, `FAILED`, `SKIPPED`) and counts, never file names. The
-`document_source_changes` MCP tool should report no pending changes within an hour of a
+`document_source_changes` MCP tool should report no pending changes within 15 minutes of a
 Dropbox change.
 
 **Alerts** (email, sent on entering ALARM and again on recovery):

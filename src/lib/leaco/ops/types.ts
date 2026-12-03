@@ -117,8 +117,9 @@ export type OpsData = {
 	roadGaps: RoadGap[];
 	/**
 	 * Layers from LeaCo's own map files and contracts (Winkler planned features, Oncor, ONEOK, XRI
-	 * supply area). Only where data/private/ exists; empty in Amplified mode, where the layers
-	 * panel says they aren't loaded.
+	 * supply area). Locally from data/private/; in Amplified mode from the Dropbox KMZs the document
+	 * sync stores (no XRI supply area: it comes from a contract, not a KMZ). A layer with no features
+	 * is shown in the layers panel as not loaded.
 	 */
 	landFeatures: Partial<Record<LandLayerId, LandFeature[]>>;
 	/** Daily-report reconciliation result per date (rule 4), where the parsed report exists. */
