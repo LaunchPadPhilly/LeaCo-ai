@@ -53,6 +53,8 @@ export function ruleSentence(kind: IssueKind, rules: Rules): string | null {
 	if (s.includes('{n}')) {
 		const n = rule.threshold ?? def.default.threshold;
 		if (n == null) return null;
+		// "after it has been shut down for 0 hours" reads as nonsense: say it plainly.
+		s = n === 0 ? s.replace(/after it has been (.+?) for \{n\} hours/, 'as soon as it is $1') : s;
 		s = s.replace('{n}', String(n));
 	}
 	if (s.includes('{option}')) {

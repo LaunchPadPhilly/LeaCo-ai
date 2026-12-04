@@ -88,9 +88,23 @@ describe('dispatch message', () => {
 	it('has a fixed template for when Claude cannot draft', () => {
 		const f = buildFacts({ issue: issue('STUCK'), lease: 'Myers Langlie Mattix Unit', asset: { kind: 'injector', ...LOC }, live: null, rules: defaultRules() });
 		const t = templateDescription(f);
-		expect(t).toContain('MLM-204-INJ (injector, Myers Langlie Mattix Unit): not taking water.');
-		expect(t).toContain('Took no water on Nov 29');
-		expect(t).toContain('The dashboard flags it');
+		expect(t).toBe(
+			'MLM-204-INJ, an injector on the Myers Langlie Mattix Unit: not taking water, took no water on Nov 29 after 980 bbl on Nov 26. First seen Nov 29. The dashboard flags it when the daily report shows it not taking water.'
+		);
+	});
+
+	it('does not repeat the issue name the detail already gives, and says "as soon as" for a zero threshold', () => {
+		const f = buildFacts({
+			issue: { ...issue('SHUTDOWN', { assetName: 'Myers Langlie Mattix Unit 273', detail: 'Shut down right now (Amplified)' }), firstSeenAt: '2026-11-25T10:00:00Z' },
+			lease: 'Myers Langlie Mattix Unit',
+			asset: { kind: 'well', ...LOC },
+			live: null,
+			rules: defaultRules()
+		});
+		expect(templateDescription(f)).toBe(
+			'Myers Langlie Mattix Unit 273, a producing well on the Myers Langlie Mattix Unit: shut down right now. First seen Nov 25. The dashboard flags it as soon as it is shut down.'
+		);
+		expect(ruleSentence('SHUTDOWN', mergeRules([{ key: 'well_shutdown', enabled: true, threshold: 6, option: null }]))).toBe('The dashboard flags it after it has been shut down for 6 hours');
 	});
 });
 
