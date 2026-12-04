@@ -92,7 +92,7 @@
 						style:width="{nav.indicator.current.width}px"
 					></span>
 					{#each navLinks as link (link.href)}
-						<NavLink href={link.href} label={link.label} exact={link.href === '/'} badge={link.href === '/issues' ? data.openIssues : null} register={nav.register} />
+						<NavLink href={link.href} label={link.label} exact={link.href === '/'} badge={link.href === '/issues' ? data.openIssues : null} replies={link.href === '/issues' ? data.newReplies : null} register={nav.register} />
 					{/each}
 				</div>
 				<form class="site-header__signout" method="POST" action="/api/auth/logout" title="Signed in as {data.user.displayName ?? data.user.email}">
