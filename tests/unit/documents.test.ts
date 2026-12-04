@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { cleanText, extract, kindOf, parseKml, stripHtml } from '../../src/lib/server/documents/extract.ts';
-import { folderOf, planChanges, relativePath, toSections, type ExistingDocument } from '../../src/lib/server/documents/plan.ts';
+import { DEFAULT_MAX_FILE_MB, folderOf, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument } from '../../src/lib/server/documents/plan.ts';
 import type { DropboxFile } from '../../src/lib/server/dropbox/client.ts';
 
 const KML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -180,5 +180,63 @@ describe('toSections', () => {
 	});
 	it('hard-splits a single paragraph longer than the limit', () => {
 		expect(toSections('x'.repeat(450), 200).map((s) => s.length)).toEqual([200, 200, 50]);
+	});
+});
+
+describe('sync scope', () => {
+	it('reads every folder with the default size cap when nothing is set', () => {
+		const scope = parseSyncScope({});
+		expect(scope.includeFolders).toEqual([]);
+		expect(scope.maxFileBytes).toBe(DEFAULT_MAX_FILE_MB * 1_048_576);
+		expect(inScope('Accounting/2026/invoice.pdf', scope)).toBe(true);
+	});
+
+	it('includes only listed folders, matching whole folder names case-insensitively', () => {
+		const scope = parseSyncScope({ DOCUMENTS_INCLUDE_FOLDERS: JSON.stringify(['Engineering', '/Customers Strategic Partners/XRI/', 'Launchpad\\Daily Reports']) });
+		expect(scope.includeFolders).toEqual(['engineering', 'customers strategic partners/xri', 'launchpad/daily reports']);
+		expect(inScope('Engineering/Injection Wells/MLMU 204.pdf', scope)).toBe(true);
+		expect(inScope('engineering/Well Files/a.docx', scope)).toBe(true);
+		expect(inScope('Customers Strategic Partners/XRI/Diligence/a.pdf', scope)).toBe(true);
+		expect(inScope('Launchpad/Daily Reports/2026-12-01.pdf', scope)).toBe(true);
+		// Not a prefix of a different folder name, and not the parent of a listed subfolder.
+		expect(inScope('Engineering Archive/a.pdf', scope)).toBe(false);
+		expect(inScope('Customers Strategic Partners/EOG/contract.pdf', scope)).toBe(false);
+		expect(inScope('Accounting/invoice.pdf', scope)).toBe(false);
+		// A file directly in a listed folder's parent is out.
+		expect(inScope('Engineering', scope)).toBe(false);
+	});
+
+	it('always includes map files, wherever they are', () => {
+		const scope = parseSyncScope({ DOCUMENTS_INCLUDE_FOLDERS: '["Engineering"]' });
+		expect(inScope('Customers Strategic Partners/EOG/acreage.kmz', scope)).toBe(true);
+		expect(inScope('Acquisitions/Pilot Water/From Pilot/route.KML', scope)).toBe(true);
+		expect(inScope('Acquisitions/Pilot Water/From Pilot/route.pdf', scope)).toBe(false);
+	});
+
+	it('takes a size cap in megabytes', () => {
+		expect(parseSyncScope({ DOCUMENTS_MAX_FILE_MB: '10' }).maxFileBytes).toBe(10 * 1_048_576);
+		expect(parseSyncScope({ DOCUMENTS_MAX_FILE_MB: ' 0.5 ' }).maxFileBytes).toBe(524_288);
+	});
+
+	it('refuses malformed settings instead of falling back to everything', () => {
+		expect(() => parseSyncScope({ DOCUMENTS_INCLUDE_FOLDERS: 'Engineering,Land' })).toThrow(/JSON array/);
+		expect(() => parseSyncScope({ DOCUMENTS_INCLUDE_FOLDERS: '{"a":1}' })).toThrow(/array of strings/);
+		expect(() => parseSyncScope({ DOCUMENTS_INCLUDE_FOLDERS: '["", "/"]' })).toThrow(/no folders/);
+		expect(() => parseSyncScope({ DOCUMENTS_MAX_FILE_MB: 'lots' })).toThrow(/positive number/);
+		expect(() => parseSyncScope({ DOCUMENTS_MAX_FILE_MB: '0' })).toThrow(/positive number/);
+	});
+
+	it('marks stored files that fall out of scope as removed', () => {
+		const root = { pathLower: '/leaco' };
+		const file = (id: string, path: string): DropboxFile => ({ id, name: path.split('/').pop()!, pathDisplay: `/LeaCo/${path}`, pathLower: `/leaco/${path.toLowerCase()}`, size: 1, contentHash: 'h', serverModified: '' });
+		const listed = [file('id:1', 'Engineering/a.pdf'), file('id:2', 'Accounting/b.pdf')];
+		const existing: ExistingDocument[] = [
+			{ id: 'd1', sourceFileId: 'id:1', path: 'Engineering/a.pdf', contentHash: 'h', status: 'ACTIVE' },
+			{ id: 'd2', sourceFileId: 'id:2', path: 'Accounting/b.pdf', contentHash: 'h', status: 'ACTIVE' }
+		];
+		const scope = parseSyncScope({ DOCUMENTS_INCLUDE_FOLDERS: '["Engineering"]' });
+		const plan = planChanges(root, listed.filter((f) => inScope(relativePath(root, f), scope)), existing);
+		expect(plan.unchanged.map((p) => p.path)).toEqual(['Engineering/a.pdf']);
+		expect(plan.removed.map((d) => d.id)).toEqual(['d2']);
 	});
 });

@@ -1,10 +1,10 @@
 <script lang="ts">
 	import '$lib/components/ops/ops.css';
-	import { enhance } from '$app/forms';
+	import { deserialize, enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { appConfig } from '$lib/appConfig';
-	import { dayText, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
-	import { goto } from '$app/navigation';
+	import { dayText, INJECTOR_KINDS, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { groupByLocation, leaseOf, NO_LEASE, OTHER, propertyOf } from '$lib/leaco/issues/locations';
 	import type { PageProps } from './$types';
 
@@ -38,7 +38,7 @@
 	const leaseSel = $derived(page.url.searchParams.get('lease'));
 	const ofKind = (r: (typeof data.issues)[number]) =>
 		kindSel === 'all' ||
-		(kindSel === 'tickets' ? r.kind === 'TICKET' : kindSel === 'injectors' ? r.kind === 'STUCK' : r.kind !== 'TICKET' && r.kind !== 'STUCK' && r.assetKey !== 'ALL' && r.assetKey !== 'REPORTS');
+		(kindSel === 'tickets' ? r.kind === 'TICKET' : kindSel === 'injectors' ? INJECTOR_KINDS.has(r.kind) : r.kind !== 'TICKET' && !INJECTOR_KINDS.has(r.kind) && r.assetKey !== 'ALL' && r.assetKey !== 'REPORTS');
 	const kindRows = $derived(tabRows.filter(ofKind));
 	const rows = $derived(kindRows.filter((r) => (!locSel || propertyOf(r) === locSel) && (!leaseSel || leaseOf(r) === leaseSel)));
 	const groups = $derived(groupByLocation(rows, data.locations));
@@ -76,12 +76,14 @@
 		void leaseSel;
 		selected = [];
 		archiving = null;
+		texting = null;
 	});
 
 	const nameOf = (id: string) => data.issues.find((i) => i.id === id)?.assetName ?? '';
 	const archiveTitle = $derived(archiving ? (archiving.length === 1 ? `Archive ${nameOf(archiving[0])}?` : `Archive ${archiving.length} issues?`) : '');
 
 	function openArchive(ids: string[]) {
+		texting = null;
 		archiving = ids;
 		reason = 'NOT_URGENT';
 		returnOn = '';
@@ -99,6 +101,94 @@
 			archiving = null;
 		};
 	};
+
+	/* Text contractor: the panel, its draft (Claude, or the fixed template), and who it goes to. */
+	let texting = $state<{ id: string; name: string } | null>(null);
+	let draftText = $state('');
+	let draftByClaude = $state(false);
+	let draftFixed = $state<string[]>([]);
+	let drafting = $state(false);
+	let draftFailed = $state(false);
+	let contractorId = $state('');
+	let newName = $state('');
+	let newCompany = $state('');
+	let newPhone = $state('');
+	let newConsent = $state('');
+
+	/** Run a page action from code (not a form) and return its data, or null when it failed. */
+	async function action(name: string, fields: Record<string, string>): Promise<Record<string, unknown> | null> {
+		const body = new FormData();
+		for (const [k, v] of Object.entries(fields)) body.set(k, v);
+		try {
+			const res = await fetch(`?/${name}`, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
+			const result = deserialize(await res.text());
+			return result.type === 'success' ? (result.data ?? {}) : null;
+		} catch {
+			return null;
+		}
+	}
+
+	async function loadDraft(id: string) {
+		drafting = true;
+		draftFailed = false;
+		const data = await action('draft', { id });
+		if (texting?.id !== id) return; // closed, or moved to another issue meanwhile
+		const draft = data?.draft as { text: string; byClaude: boolean; fixed: string[] } | undefined;
+		if (draft) {
+			draftText = draft.text;
+			draftByClaude = draft.byClaude;
+			draftFixed = draft.fixed;
+		} else draftFailed = true;
+		drafting = false;
+	}
+
+	function openTexting(id: string) {
+		archiving = null;
+		texting = { id, name: nameOf(id) };
+		draftText = '';
+		draftByClaude = false;
+		draftFixed = [];
+		contractorId = data.contractors.find((c) => !c.optedOut)?.id ?? '';
+		newName = newCompany = newPhone = newConsent = '';
+		void loadDraft(id);
+	}
+
+	const sentText = () => {
+		busy = true;
+		return async ({ result, update }: { result: { type: string }; update: () => Promise<void> }) => {
+			await update();
+			busy = false;
+			if (result.type === 'success') texting = null;
+		};
+	};
+
+	const draftNote = $derived(
+		drafting
+			? 'Drafting from the issue and its last 3 days of readings…'
+			: draftFailed
+				? 'Couldn’t load a draft. Write the message yourself, or try Redraft.'
+				: draftByClaude
+					? 'Drafted from the issue and its last 3 days of readings. Check it before sending.'
+					: data.texting.claude
+						? 'Couldn’t draft with Claude; this is the fixed wording. Check this text.'
+						: 'Fixed wording (Claude drafting isn’t set up on this server). Check it before sending.'
+	);
+
+	/* Text threads under an issue (admins). Opening one clears its "New reply" marker. */
+	let openThreads = $state<string[]>([]);
+	const threadsOf = (id: string) => data.threads[id] ?? [];
+	const unreadOf = (id: string) => threadsOf(id).reduce((n, t) => n + t.events.filter((e) => e.unread).length, 0);
+	const reportOf = (id: string) => threadsOf(id).flatMap((t) => t.events).find((e) => e.isReport) ?? null;
+
+	async function toggleThread(id: string) {
+		const open = openThreads.includes(id);
+		openThreads = open ? openThreads.filter((t) => t !== id) : [...openThreads, id];
+		if (!open && unreadOf(id) > 0) {
+			await action('seen', { id });
+			await invalidateAll();
+		}
+	}
+	const DELIVERY: Record<string, string> = { queued: 'Sending', accepted: 'Sending', sending: 'Sending', sent: 'Sent', delivered: 'Delivered', undelivered: 'Not delivered', failed: 'Failed' };
 </script>
 
 {#snippet row(r: (typeof data.issues)[number])}
@@ -110,6 +200,7 @@
 		<span class="glyph {g.tone} {g.shape}" aria-hidden="true">{g.mark}</span>
 		<span class="who">
 			{#if r.assetKey === 'ALL' || r.assetKey === 'REPORTS'}<b>{r.assetName}</b>{:else}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{/if}
+			{#if unreadOf(r.id)}<span class="newreply">New reply</span>{/if}
 		</span>
 		<span class="what">
 			<span><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · {r.detail.length > 140 ? `${r.detail.slice(0, 138).trimEnd()}…` : r.detail}</span>
@@ -124,11 +215,8 @@
 		</span>
 		{#if data.canChange && tab !== 'resolved'}
 			<span class="acts">
-				{#if tab === 'open'}
-					<form method="POST" action="?/contractor" use:enhance={submitted}>
-						<input type="hidden" name="id" value={r.id} />
-						<button type="submit" class="btn" disabled={busy}>Contractor sent</button>
-					</form>
+				{#if tab === 'open' || tab === 'sent'}
+					<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Send again' : 'Send to contractor'}</button>
 				{/if}
 				{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
 				{#if tab !== 'open'}
@@ -139,8 +227,60 @@
 				{/if}
 			</span>
 		{/if}
+		{#if threadsOf(r.id).length}
+			{@const report = reportOf(r.id)}
+			{@const isOpen = openThreads.includes(r.id)}
+			<div class="thread">
+				<button type="button" class="threadtoggle" aria-expanded={isOpen} onclick={() => toggleThread(r.id)}>
+					<span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+					Texts with {threadsOf(r.id).map((t) => t.contractor).join(', ')}
+					{#if report && !isOpen}<span class="small">· Repair report: “{report.body.length > 90 ? `${report.body.slice(0, 88).trimEnd()}…` : report.body}”</span>{/if}
+				</button>
+				{#if isOpen}
+					{#each threadsOf(r.id) as t (t.workOrderId)}
+						<div class="job">
+							<p class="small">To <b>{t.contractor}</b>{t.company ? `, ${t.company}` : ''} · {t.phone} · texted {sinceText(t.sentAt)} ago</p>
+							<ol class="msgs">
+								{#each t.events as e (e.id)}
+									<li class="msg {e.direction === 'OUTBOUND' ? 'out' : 'in'}" class:report={e.isReport}>
+										<span class="meta small">
+											{e.direction === 'OUTBOUND' ? 'LeaCo' : t.contractor} · {sinceText(e.at)} ago
+											{#if e.direction === 'OUTBOUND' && e.deliveryStatus} · {DELIVERY[e.deliveryStatus] ?? e.deliveryStatus}{/if}
+											{#if e.isReport}<b class="tag">Repair report</b>{/if}
+										</span>
+										<span class="text">{e.body}</span>
+										{#if e.photos}
+											<span class="photos">
+												{#each Array.from({ length: e.photos }, (_, i) => i) as i (i)}
+													<a href="/issues/media/{e.id}/{i}" target="_blank" rel="noopener"><img src="/issues/media/{e.id}/{i}" alt="Photo {i + 1} from {t.contractor}" loading="lazy" /></a>
+												{/each}
+											</span>
+										{/if}
+										{#if e.direction === 'INBOUND' && !e.isReport}
+											<form method="POST" action="?/report" use:enhance={submitted}>
+												<input type="hidden" name="id" value={e.id} />
+												<button type="submit" class="linkbtn" disabled={busy}>Mark as report</button>
+											</form>
+										{/if}
+									</li>
+								{/each}
+							</ol>
+						</div>
+					{/each}
+				{/if}
+			</div>
+		{/if}
 	</li>
 {/snippet}
+
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && (texting || archiving)) {
+			texting = null;
+			archiving = null;
+		}
+	}}
+/>
 
 <svelte:head>
 	<title>Issues · {appConfig.displayName}</title>
@@ -151,8 +291,9 @@
 		<div class="title">
 			<h1>Issues</h1>
 			<p>
-				Everything the Overview flags.{data.canChange ? ' Mark what you’ve sent a contractor to, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
+				Everything the Overview flags.{data.canChange ? ' Send an issue to a contractor by text, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
 				<a href="/issues/rules">{data.canChange ? 'Change when issues open' : 'When issues open'}</a>
+				{#if data.canChange}· <a href="/issues/contractors">Contractors</a>{/if}
 			</p>
 		</div>
 
@@ -220,7 +361,7 @@
 			</select>
 		</label>
 
-		<div class="layout" class:with-panel={archiving !== null}>
+		<div class="layout" class:with-panel={archiving !== null || texting !== null}>
 			<section class="list" aria-label="{TABS.find((t) => t.key === tab)?.label} issues">
 				{#if data.canChange && selected.length && tab !== 'resolved'}
 					<div class="bulk" role="toolbar" aria-label="Selected issues">
@@ -276,6 +417,68 @@
 				{/if}
 			</section>
 
+			{#if texting}
+				<aside class="panel" aria-labelledby="text-title">
+					<form method="POST" action="?/text" use:enhance={sentText}>
+						<input type="hidden" name="id" value={texting.id} />
+						<div class="phead">
+							<h2 id="text-title">Send {texting.name} to a contractor</h2>
+							<button type="button" class="x" aria-label="Close" onclick={() => (texting = null)}>
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+							</button>
+						</div>
+						{#if !data.texting.sms}<p class="banner info">Texting isn’t set up on this server yet (Twilio keys), so Send is off. You can still check the draft.</p>{/if}
+						<fieldset>
+							<legend>Send to</legend>
+							<select name="contractorId" bind:value={contractorId} aria-label="Contractor">
+								{#each data.contractors as c (c.id)}
+									<option value={c.id} disabled={c.optedOut}>{c.name}{c.company ? `, ${c.company}` : ''} · {c.phone}{c.optedOut ? ' (replied STOP)' : ''}</option>
+								{/each}
+								<option value="">New contractor…</option>
+							</select>
+							<p class="small">
+								{data.contractors.length
+									? 'Saved contractors are listed first. New contractor… asks for their details and saves them for next time.'
+									: 'No saved contractors yet. The first one you send to is saved here for next time.'}
+							</p>
+							{#if contractorId === ''}
+								<label class="note">Name<input name="name" required maxlength="120" bind:value={newName} autocomplete="off" /></label>
+								<label class="note"><span>Company <span class="small">(optional)</span></span><input name="company" maxlength="120" bind:value={newCompany} autocomplete="off" /></label>
+								<label class="note">Mobile number<input name="phone" type="tel" inputmode="tel" required maxlength="24" placeholder="(505) 555-0142" bind:value={newPhone} autocomplete="off" /></label>
+								<label class="note">How did they agree to texts?<input name="consent" required minlength="3" maxlength="200" placeholder="Said yes on the phone, Dec 4" bind:value={newConsent} autocomplete="off" /></label>
+								<p class="small">Only text people who said yes. Carriers require a record of it.</p>
+							{/if}
+						</fieldset>
+						<div class="note">
+							<div class="msghead">
+								<label for="text-msg">Message{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
+								<button type="button" class="linkbtn" disabled={drafting} onclick={() => texting && loadDraft(texting.id)}>Redraft</button>
+							</div>
+							<textarea id="text-msg" name="description" rows="7" maxlength="600" required bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
+							<p class="small" id="text-msg-note" aria-live="polite">{draftNote}</p>
+						</div>
+						{#if draftFixed.length}
+							<details class="fixedlines">
+								<summary class="small">+ location, map link, reply and STOP lines (added to every text)</summary>
+								<pre>{draftFixed.join('\n')}</pre>
+							</details>
+						{/if}
+						<p class="small">It comes from LeaCo’s number and marks the issue contractor sent. Their reply lands on this issue, under Contractor sent.</p>
+						<div class="pacts sticky">
+							<button type="submit" class="btn primary" disabled={busy || drafting || !data.texting.sms || !draftText.trim()}>Send text</button>
+							<button type="button" class="btn" onclick={() => (texting = null)}>Cancel</button>
+						</div>
+					</form>
+					{#if data.issues.find((i) => i.id === texting?.id)?.status !== 'CONTRACTOR_SENT'}
+						<form method="POST" action="?/contractor" class="marksent" use:enhance={sentText}>
+							<input type="hidden" name="id" value={texting.id} />
+							<span class="small">Already reached them another way?</span>
+							<button type="submit" class="linkbtn" disabled={busy}>Mark as sent without texting</button>
+						</form>
+					{/if}
+				</aside>
+			{/if}
+
 			{#if archiving}
 				<aside class="panel" aria-labelledby="archive-title">
 					<form method="POST" action="?/archive" use:enhance={submitted}>
@@ -301,11 +504,11 @@
 							<label class="date">On <input type="date" name="returnOn" bind:value={returnOn} min={new Date().toISOString().slice(0, 10)} /> <span class="small">(optional)</span></label>
 						</fieldset>
 						<label class="note">Note <span class="small">(optional)</span><textarea name="note" rows="2" maxlength="500" bind:value={note}></textarea></label>
-						<div class="pacts">
+						<p class="small">Archiving only takes it off the open list and the Overview. The well’s status on the map and in the numbers doesn’t change. Who archived it, and why, goes in the activity log.</p>
+						<div class="pacts sticky">
 							<button type="submit" class="btn primary" disabled={busy}>Archive</button>
 							<button type="button" class="btn" onclick={() => (archiving = null)}>Cancel</button>
 						</div>
-						<p class="small">Archiving only takes it off the open list and the Overview. The well’s status on the map and in the numbers doesn’t change. Who archived it, and why, goes in the activity log.</p>
 					</form>
 				</aside>
 			{/if}
@@ -402,9 +605,6 @@
 		align-items: start;
 	}
 
-	.layout.with-panel {
-		grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
-	}
 
 	.list {
 		display: grid;
@@ -747,12 +947,44 @@
 
 	.panel {
 		background: var(--ops-panel);
-		border: 2px solid var(--ops-accent);
-		border-radius: var(--ops-radius);
-		padding: 18px;
+		border-left: 2px solid var(--ops-accent);
+		padding: 18px 20px 0;
 		box-shadow: var(--ops-shadow-float);
+		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 50;
+		width: min(480px, 100vw);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		display: grid;
+		align-content: start;
+		gap: 10px;
+	}
+
+	.pacts.sticky {
 		position: sticky;
-		top: 16px;
+		bottom: 0;
+		padding: 12px 0 16px;
+		background: var(--ops-panel);
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.marksent {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px;
+		padding-bottom: 18px;
+	}
+
+	.marksent .small {
+		display: inline;
+	}
+
+	.panel textarea {
+		min-height: 150px;
 	}
 
 	.panel form {
@@ -854,6 +1086,168 @@
 		gap: 10px;
 	}
 
+	.newreply {
+		justify-self: start;
+		padding: 0 6px;
+		border: 1px solid var(--ops-accent);
+		border-radius: 999px;
+		color: var(--ops-accent);
+		font-size: 12px;
+		font-weight: 700;
+		line-height: 18px;
+	}
+
+	.btn.on {
+		border-color: var(--ops-accent) !important;
+		color: var(--ops-accent);
+	}
+
+	.linkbtn {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ops-accent);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.linkbtn:disabled {
+		opacity: 0.6;
+	}
+
+	.thread {
+		grid-column: 1 / -1;
+		display: grid;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.threadtoggle {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ops-ink-2);
+		font: inherit;
+		font-size: 13.5px;
+		font-weight: 600;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.threadtoggle .small {
+		display: inline;
+	}
+
+	.job {
+		display: grid;
+		gap: 8px;
+		padding: 12px;
+		background: var(--ops-accent-tint);
+		border: 1px solid var(--ops-divider);
+		border-radius: 10px;
+	}
+
+	.msgs {
+		display: grid;
+		gap: 8px;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	li.msg {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 4px;
+		justify-self: start;
+		max-width: min(560px, 92%);
+		padding: 10px 12px;
+		border: 1px solid var(--ops-line);
+		border-radius: 10px;
+		background: var(--ops-panel);
+		font-size: 14px;
+	}
+
+	li.msg.out {
+		justify-self: end;
+		border-color: var(--ops-accent-line);
+	}
+
+	li.msg.report {
+		border: 2px solid var(--ops-good);
+	}
+
+	.msg .text {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.msg .tag {
+		margin-left: 6px;
+		color: var(--ops-good);
+	}
+
+	.photos {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.photos img {
+		width: 96px;
+		height: 96px;
+		object-fit: cover;
+		border-radius: 6px;
+		border: 1px solid var(--ops-line);
+	}
+
+	.msghead {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 10px;
+	}
+
+	.panel select,
+	.panel input:not([type='radio']):not([type='date']):not([type='hidden']) {
+		min-height: 40px;
+		padding: 6px 10px;
+		border: 1px solid var(--ops-line);
+		border-radius: 6px;
+		font: inherit;
+		font-weight: 400;
+		background: var(--ops-panel);
+		width: 100%;
+	}
+
+	.fixedlines {
+		display: grid;
+		gap: 6px;
+	}
+
+	.fixedlines summary {
+		display: list-item;
+		cursor: pointer;
+	}
+
+	.fixedlines pre {
+		margin: 0;
+		padding: 8px 10px;
+		border: 1px dashed var(--ops-line);
+		border-radius: 6px;
+		font: inherit;
+		font-size: 13px;
+		color: var(--ops-ink-2);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
 	.flow {
 		display: grid;
 		gap: 10px;
@@ -905,6 +1299,25 @@
 		--step: var(--ops-good);
 	}
 
+	/* Mid widths: "first seen" and the buttons go under the issue, so the name and description keep room. */
+	@media (min-width: 761px) and (max-width: 1280px) {
+		li {
+			grid-template-columns: auto 26px minmax(150px, 1fr) minmax(0, 2fr);
+		}
+
+		li.nopick {
+			grid-template-columns: 26px minmax(150px, 1fr) minmax(0, 2fr);
+		}
+
+		.when {
+			grid-column: -3;
+		}
+
+		.acts {
+			grid-column: -2;
+		}
+	}
+
 	@media (max-width: 1000px) {
 		.where {
 			grid-template-columns: minmax(0, 1fr);
@@ -918,21 +1331,14 @@
 			display: grid;
 		}
 
-		.layout.with-panel {
-			grid-template-columns: minmax(0, 1fr);
-		}
-
 		.panel {
-			position: fixed;
 			left: 0;
-			right: 0;
-			bottom: 0;
 			top: auto;
-			z-index: 50;
-			max-height: 85vh;
-			overflow-y: auto;
+			width: auto;
+			max-height: 88vh;
+			border-left: 0;
+			border-top: 1px solid var(--ops-accent);
 			border-radius: 16px 16px 0 0;
-			border-width: 1px;
 		}
 	}
 
@@ -954,6 +1360,10 @@
 
 		.acts {
 			justify-content: flex-start;
+		}
+
+		li.msg {
+			max-width: 100%;
 		}
 
 		.btn {

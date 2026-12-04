@@ -5,14 +5,18 @@ import { prisma } from '$lib/server/prisma';
 import { Prisma } from '../../../../prisma/generated/prisma/client.ts';
 import { downloadToFile, getRoot, listAllFiles, type DropboxFile } from '$lib/server/dropbox/client';
 import { extract, kindOf, type DocumentKindName, type Extracted } from './extract.ts';
-import { folderOf, planChanges, toSections, type ExistingDocument, type FilePlan } from './plan.ts';
+import { folderOf, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
 
-export { folderOf, planChanges, relativePath, toSections, type ChangePlan, type ExistingDocument, type FilePlan } from './plan.ts';
+export { folderOf, inScope, parseSyncScope, planChanges, relativePath, toSections, type ChangePlan, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
 
 /**
  * Incremental sync from the Dropbox root folder into the Document tables.
  *
- * - New files and files whose content hash changed are downloaded and read.
+ * - Only files in scope are considered: DOCUMENTS_INCLUDE_FOLDERS (JSON array of folders under
+ *   the root; unset = every folder), with KMZ/KML map files always included. A stored file that
+ *   falls out of scope is marked REMOVED like a deleted one.
+ * - New files and files whose content hash changed are downloaded and read, unless larger than
+ *   DOCUMENTS_MAX_FILE_MB (default 50): those are recorded as UNSUPPORTED without a download.
  * - Renamed or moved files (same Dropbox id, same content) only get their path updated.
  * - Files gone from Dropbox are marked REMOVED, never deleted, so history and citations
  *   keep resolving.
@@ -67,8 +71,15 @@ async function loadExisting(): Promise<ExistingDocument[]> {
 
 /** Lists Dropbox and compares; writes nothing. Shared by --dry-run and the MCP tool. */
 export async function previewChanges(force = false) {
-	const [root, files, existing] = await Promise.all([getRoot(), listAllFiles(), loadExisting()]);
-	return { root, files, plan: planChanges(root, files, existing, force) };
+	const scope = syncScope();
+	const [root, listed, existing] = await Promise.all([getRoot(), listAllFiles(), loadExisting()]);
+	const files = listed.filter((file) => inScope(relativePath(root, file), scope));
+	return { root, files, scope, outOfScope: listed.length - files.length, plan: planChanges(root, files, existing, force) };
+}
+
+/** Read from the process environment on each call, so a changed secret applies on the next task. */
+export function syncScope(): SyncScope {
+	return parseSyncScope(process.env);
 }
 
 export async function runIngest(options: IngestOptions = {}): Promise<IngestResult> {
@@ -111,17 +122,17 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
 	}
 
 	try {
-		const { root, files, plan } = await previewChanges(options.force);
+		const { root, files, scope, outOfScope, plan } = await previewChanges(options.force);
 		counts.listed = files.length;
 		counts.unchanged = plan.unchanged.length;
 		counts.largestFileBytes = Math.max(0, ...files.map((f) => f.size));
-		log(`root=${root.pathDisplay} listed=${files.length} added=${plan.added.length} updated=${plan.updated.length} moved=${plan.moved.length} removed=${plan.removed.length}`);
+		log(`root=${root.pathDisplay} listed=${files.length} outOfScope=${outOfScope} includeFolders=${scope.includeFolders.length || 'all'} maxFileMB=${Math.round(scope.maxFileBytes / 1_048_576)} added=${plan.added.length} updated=${plan.updated.length} moved=${plan.moved.length} removed=${plan.removed.length}`);
 
 		const workDir = await mkdtemp(join(tmpdir(), 'documents-ingest-'));
 		try {
 			for (const [label, items] of [['added', plan.added], ['updated', plan.updated]] as const) {
 				for (const item of items) {
-					const outcome = await ingestFile(item, workDir);
+					const outcome = await ingestFile(item, workDir, scope.maxFileBytes);
 					counts[label]++;
 					counts.attachments += outcome.attachments;
 					if (outcome.extraction === 'FAILED') counts.failed++;
@@ -209,7 +220,7 @@ function pagesFor(kind: DocumentKindName, extracted: Extracted): string[] {
 	return pages.map((page) => (page.length > MAX_PAGE_CHARS ? page.slice(0, MAX_PAGE_CHARS) : page));
 }
 
-async function ingestFile(item: FilePlan, workDir: string): Promise<{ extraction: 'OK' | 'NO_TEXT' | 'UNSUPPORTED' | 'FAILED'; attachments: number }> {
+async function ingestFile(item: FilePlan, workDir: string, maxFileBytes: number): Promise<{ extraction: 'OK' | 'NO_TEXT' | 'UNSUPPORTED' | 'FAILED'; attachments: number }> {
 	const { file, path } = item;
 	const kind = kindOf(file.name);
 	const base = {
@@ -230,6 +241,8 @@ async function ingestFile(item: FilePlan, workDir: string): Promise<{ extraction
 	let failure: string | null = null;
 	if (kind === 'OTHER') {
 		extracted = { status: 'UNSUPPORTED', pages: [], note: 'File type is not read.' };
+	} else if (file.size > maxFileBytes) {
+		extracted = { status: 'UNSUPPORTED', pages: [], note: `Larger than ${Math.round(maxFileBytes / 1_048_576)} MB; not downloaded.` };
 	} else {
 		const tmp = join(workDir, 'file');
 		try {

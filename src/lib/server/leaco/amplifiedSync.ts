@@ -10,6 +10,7 @@ import {
 	type LiveRunStatus,
 	type LiveSnapshot,
 	type LiveState,
+	type LiveNote,
 	type LiveTicket,
 	type LiveWell,
 	type LiveWellDay,
@@ -126,6 +127,15 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 		lastConnection: str(good(r.data.last_connection)),
 		tickets: tickets(r.data.tickets)
 	};
+}
+
+/** The latest pumper note. An asset with no note answers one Bad point with a null value. */
+function latestNote(d: TagData | undefined): LiveNote | null {
+	const v = good(d);
+	if (!v || typeof v !== 'object') return null;
+	const note = v as Record<string, unknown>;
+	const text = str(note.text);
+	return text ? { text, at: str(note.created), author: str(note.author) } : null;
 }
 
 function toLease(r: AssetResult, todayUtc: string): LiveLease {
@@ -313,6 +323,23 @@ async function runSync(): Promise<LiveState> {
 		// Carry earlier daily pressures over (from memory, or the local cache when run from the CLI).
 		const previous = current ?? (await readLocalCache());
 		const pressureDaysRead = await injectorDailyPressures(Object.values(wells), previous, todayUtc, warnings);
+
+		// Latest pumper note per well, for the note-conflict issue rule (src/lib/leaco/issues/conditions.ts).
+		// Injection pressure for the injector rules already comes from the well request above (toWell).
+		// Optional: if this request fails, latestNote stays undefined and that rule skips this run
+		// instead of resolving its issues.
+		try {
+			const latest = await getData({
+				assets: [...kinds].map(([id]) => ({ type: 'well' as const, customer_asset_id: id, tags: ['notes'] }))
+			});
+			const latestById = new Map(latest.map((r) => [r.metadata.customer_asset_id ?? '', r]));
+			for (const w of Object.values(wells)) {
+				const r = latestById.get(w.customerAssetId);
+				if (r) w.latestNote = latestNote(r.data.notes);
+			}
+		} catch (err) {
+			warnings.push(`Pumper notes: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+		}
 
 		const leaseResults = await getData({
 			assets: assets.leases.map((id) => ({ type: 'lease' as const, customer_asset_id: id, tags: LEASE_TAGS })),
