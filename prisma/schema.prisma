@@ -393,6 +393,18 @@ enum LeacoIssueKind {
   BAD_GAUGE
   /// Well ran while its latest pumper note says it should be shut in.
   NOTE_CONFLICT
+  /// Well shows shut down but ran or took water on a later day.
+  STATUS_MISMATCH
+  /// Casing pressure fell by more than the rule allows in a day.
+  CASING_DROP
+  /// Injector took water with no injection pressure.
+  NO_PRESSURE
+  /// Injector's day well below or above every day of the week before (or most injectors at once).
+  INJECTOR_SWING
+  /// Injector meter repeats the exact same volume day after day.
+  METER_STUCK
+  /// Most water ever injected in a day by an injector, a property or the company (good news).
+  RECORD_DAY
 }
 
 enum LeacoIssueStatus {
@@ -465,4 +477,23 @@ model LeacoStatusEvent {
   observedAt DateTime @default(now())
 
   @@index([assetKey, observedAt])
+}
+
+/// Best single day of water injected, per injector, property and the whole company, for the
+/// record-day issue rule (src/lib/leaco/issues/records.ts). Seeded once from up to three years
+/// of Amplified daily volumes, then compared with each newly closed day.
+model LeacoRecord {
+  /// "injector", "property" or "company".
+  scope     String   @db.VarChar(16)
+  /// Asset key (injector), area key (property) or "ALL" (company).
+  key       String
+  /// The record: barrels on its day (YYYY-MM-DD, UTC).
+  bbl       Float
+  day       String   @db.VarChar(10)
+  /// The record before it, for the issue text. Null until a first record is beaten.
+  prevBbl   Float?
+  prevDay   String?  @db.VarChar(10)
+  updatedAt DateTime @updatedAt
+
+  @@id([scope, key])
 }

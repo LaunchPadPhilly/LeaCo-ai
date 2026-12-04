@@ -12,11 +12,27 @@ export const KIND_LABEL: Record<IssueKind, string> = {
 	UNDER_CAPACITY: 'Below its best',
 	NO_VOLUME: 'No volume reading',
 	BAD_GAUGE: 'Bad gauge',
-	NOTE_CONFLICT: 'Running against note'
+	NOTE_CONFLICT: 'Running against note',
+	STATUS_MISMATCH: 'Shut down but reporting',
+	CASING_DROP: 'Casing pressure drop',
+	NO_PRESSURE: 'No injection pressure',
+	INJECTOR_SWING: 'Sharp change',
+	METER_STUCK: 'Meter looks stuck',
+	RECORD_DAY: 'Record day'
 };
 
 /** Kinds about injectors, for the Issues page's "Injectors" filter. */
-export const INJECTOR_KINDS: ReadonlySet<IssueKind> = new Set(['STUCK', 'UNDER_CAPACITY', 'NO_VOLUME', 'BAD_GAUGE']);
+export const INJECTOR_KINDS: ReadonlySet<IssueKind> = new Set([
+	'STUCK',
+	'UNDER_CAPACITY',
+	'NO_VOLUME',
+	'BAD_GAUGE',
+	'CASING_DROP',
+	'NO_PRESSURE',
+	'INJECTOR_SWING',
+	'METER_STUCK',
+	'RECORD_DAY'
+]);
 
 /** Symbol shape for each kind (DESIGN.md → Status). */
 export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'warn' | 'offline'; shape: 'circle' | 'square' }> = {
@@ -30,7 +46,13 @@ export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'war
 	UNDER_CAPACITY: { mark: '▼', tone: 'warn', shape: 'square' },
 	NO_VOLUME: { mark: '?', tone: 'offline', shape: 'square' },
 	BAD_GAUGE: { mark: '?', tone: 'offline', shape: 'square' },
-	NOTE_CONFLICT: { mark: '!', tone: 'danger', shape: 'circle' }
+	NOTE_CONFLICT: { mark: '!', tone: 'danger', shape: 'circle' },
+	STATUS_MISMATCH: { mark: '?', tone: 'warn', shape: 'circle' },
+	CASING_DROP: { mark: '▼', tone: 'warn', shape: 'square' },
+	NO_PRESSURE: { mark: '?', tone: 'offline', shape: 'square' },
+	INJECTOR_SWING: { mark: '↕', tone: 'warn', shape: 'square' },
+	METER_STUCK: { mark: '=', tone: 'offline', shape: 'square' },
+	RECORD_DAY: { mark: '★', tone: 'offline', shape: 'square' }
 };
 
 export const STATUS_LABEL = {

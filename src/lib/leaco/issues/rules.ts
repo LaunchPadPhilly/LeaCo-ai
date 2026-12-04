@@ -8,10 +8,16 @@ export const RULE_KEYS = [
 	'device_offline',
 	'ticket',
 	'well_note_conflict',
+	'well_status_mismatch',
 	'injector_stuck',
 	'injector_under_capacity',
 	'injector_no_volume',
 	'injector_bad_gauge',
+	'injector_no_pressure',
+	'injector_swing',
+	'injector_meter_stuck',
+	'casing_drop',
+	'record_day',
 	'water_drop',
 	'report_late'
 ] as const;
@@ -93,6 +99,29 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		help: 'For example, running under a “shut in due to leaking surface casing” note. Either the note is out of date or the well should be off: both are worth checking.',
 		default: { enabled: true, threshold: null, option: null }
 	},
+	// The rules below come from the client's list of flags to focus on (Dec 2026).
+	well_status_mismatch: {
+		key: 'well_status_mismatch',
+		group: 'wells',
+		title: 'A well shows shut down but still reports data',
+		sentence: 'Open an issue when a well shown as shut down ran or took water on a later day',
+		unit: null,
+		min: 0,
+		max: 0,
+		help: 'Counts only full days after the dashboard first saw it shut down, so a well that stopped this morning doesn’t count. Either the status or the reading is wrong.',
+		default: { enabled: true, threshold: null, option: null }
+	},
+	casing_drop: {
+		key: 'casing_drop',
+		group: 'injectors',
+		title: 'An injector’s casing pressure drops',
+		sentence: 'Open an issue when casing pressure is more than {n}% lower than a day earlier',
+		unit: 'percent',
+		min: 1,
+		max: 90,
+		help: 'Only the MLMU injectors have casing pressure, from their casing-head sensors in Amplified’s meters; producers report none. Only from at least 20 psi and a drop of at least 5 psi, so sensors that sit near zero don’t raise it.',
+		default: { enabled: true, threshold: 10, option: null }
+	},
 	injector_stuck: {
 		key: 'injector_stuck',
 		group: 'injectors',
@@ -137,6 +166,50 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		help: 'Usually a bad pressure gauge rather than a real pressure.',
 		default: { enabled: true, threshold: 3000, option: null }
 	},
+	injector_no_pressure: {
+		key: 'injector_no_pressure',
+		group: 'injectors',
+		title: 'An injector takes water with no pressure',
+		sentence: 'Open an issue after {n} days taking water with no injection pressure',
+		unit: 'days',
+		min: 1,
+		max: 30,
+		help: 'At least 50 bbl a day with a daily average under 5 psi, or no pressure reading at all. Usually a gauge that is out or disconnected. Switch it off if some injectors take water on vacuum.',
+		default: { enabled: true, threshold: 2, option: null }
+	},
+	injector_swing: {
+		key: 'injector_swing',
+		group: 'injectors',
+		title: 'An injector drops or rises sharply',
+		sentence: 'Open an issue when yesterday is more than {n}% below its lowest, or above its highest, day of the 7 before',
+		unit: 'percent',
+		min: 1,
+		max: 90,
+		help: 'Only injectors taking at least 100 bbl a day. When half or more of them drop together, it opens one issue for the water supply instead of one per injector.',
+		default: { enabled: true, threshold: 10, option: null }
+	},
+	injector_meter_stuck: {
+		key: 'injector_meter_stuck',
+		group: 'injectors',
+		title: 'An injector’s meter looks stuck',
+		sentence: 'Open an issue when its meter shows the exact same volume {n} days in a row',
+		unit: 'days',
+		min: 2,
+		max: 30,
+		help: 'Amplified’s lease totals are the sum of these same meters, so a stuck meter can’t be checked against a separate total. An identical reading day after day is the sign that is available.',
+		default: { enabled: true, threshold: 3, option: null }
+	},
+	record_day: {
+		key: 'record_day',
+		group: 'injectors',
+		title: 'A record day',
+		sentence: 'Open an issue when an injector, a property or the company injects its most water ever in a day',
+		unit: null,
+		min: 0,
+		max: 0,
+		help: 'Good news, not a problem: compared with up to three years of Amplified history. It clears by itself the next day.',
+		default: { enabled: true, threshold: null, option: null }
+	},
 	water_drop: {
 		key: 'water_drop',
 		group: 'injectors',
@@ -145,8 +218,8 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		unit: 'percent',
 		min: 1,
 		max: 90,
-		help: 'Compares the latest report with the average of the 7 reports before it.',
-		default: { enabled: true, threshold: 20, option: null }
+		help: 'Compares the latest report with the average of the 7 reports before it. One issue for all injectors together, so a water-supply outage doesn’t open one per well.',
+		default: { enabled: true, threshold: 10, option: null }
 	},
 	report_late: {
 		key: 'report_late',
