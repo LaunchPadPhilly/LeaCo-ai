@@ -18,11 +18,14 @@
 		 * caller doesn't wire one, so NavLink still works standalone. */
 		register = () => ({}),
 		/** A count shown after the label (direction A: open issues on "Issues"). Hidden when null or 0. */
-		badge = null
+		badge = null,
+		/** Contractor replies no admin has read yet (Issues, admins only). Hidden when null or 0. */
+		replies = null
 	}: {
 		href: string;
 		label: string;
 		badge?: number | null;
+		replies?: number | null;
 		exact?: boolean;
 		register?: (node: HTMLElement, key: string) => { destroy?: () => void };
 	} = $props();
@@ -41,7 +44,7 @@
 	aria-current={current ? 'page' : undefined}
 	use:register={href}
 >
-	{label}{#if badge}<span class="nav-link__badge" aria-label="{badge} open">{badge > 99 ? '99+' : badge}</span>{/if}
+	{label}{#if badge}<span class="nav-link__badge" aria-label="{badge} open">{badge > 99 ? '99+' : badge}</span>{/if}{#if replies}<span class="nav-link__replies" aria-label="{replies} new contractor {replies === 1 ? 'reply' : 'replies'}" title="New contractor replies">{replies > 99 ? '99+' : replies} new</span>{/if}
 </a>
 
 <style>
@@ -78,6 +81,19 @@
 		font-weight: 700;
 		line-height: 20px;
 		text-align: center;
+		vertical-align: 1px;
+	}
+
+	.nav-link__replies {
+		display: inline-block;
+		margin-left: 4px;
+		padding: 0 6px;
+		border-radius: 999px;
+		border: 1px solid var(--warm-600);
+		color: var(--warm-600);
+		font-size: 12px;
+		font-weight: 700;
+		line-height: 18px;
 		vertical-align: 1px;
 	}
 </style>

@@ -436,6 +436,7 @@ model LeacoIssue {
   note          String?             @db.VarChar(500)
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
+  workOrders    WorkOrder[]
 
   @@index([status])
   @@index([assetKey, kind])
@@ -465,4 +466,79 @@ model LeacoStatusEvent {
   observedAt DateTime @default(now())
 
   @@index([assetKey, observedAt])
+}
+
+/// Someone LeaCo texts about issues (Text contractor). Phone numbers are E.164 and appear only
+/// on the Issues page to admins, never in logs or audit metadata.
+model Contractor {
+  id             String      @id @default(cuid())
+  name           String      @db.VarChar(120)
+  company        String?     @db.VarChar(120)
+  phone          String      @unique @db.VarChar(16)
+  /// When and how the contractor agreed to texts (A2P 10DLC needs a record of consent).
+  consentAt      DateTime
+  consentMethod  String      @db.VarChar(200)
+  consentById    String?
+  /// Set by a STOP reply, cleared by START. No texts go out while it is set.
+  optedOutAt     DateTime?
+  /// "Which well?": the reply waiting to be filed, and the jobs offered, in the order texted.
+  pendingEventId String?
+  pendingChoices String[]
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  workOrders     WorkOrder[]
+  events         JobEvent[]
+}
+
+enum WorkOrderStatus {
+  OPEN
+  CLOSED
+}
+
+/// One issue texted to one contractor. Their replies in the same text thread are filed here.
+model WorkOrder {
+  id           String          @id @default(cuid())
+  issueId      String
+  contractorId String
+  status       WorkOrderStatus @default(OPEN)
+  sentById     String?
+  sentAt       DateTime        @default(now())
+  closedAt     DateTime?
+  issue        LeacoIssue      @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  contractor   Contractor      @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  events       JobEvent[]
+
+  @@index([contractorId, status])
+  @@index([issueId])
+}
+
+enum JobEventDirection {
+  OUTBOUND
+  INBOUND
+}
+
+/// One text in a contractor thread: the dispatch, or a reply. A reply waiting on "Which well?"
+/// has no work order yet.
+model JobEvent {
+  id             String            @id @default(cuid())
+  contractorId   String
+  workOrderId    String?
+  direction      JobEventDirection
+  body           String            @db.VarChar(1600)
+  /// Twilio media URLs (picture messages); fetched through the app, which holds the credentials.
+  mediaUrls      String[]
+  /// Twilio Message SID.
+  providerSid    String?           @unique @db.VarChar(64)
+  /// Twilio delivery status for outbound texts (queued, sent, delivered, undelivered, failed).
+  deliveryStatus String?           @db.VarChar(20)
+  /// The contractor's account of what was wrong and how they fixed it.
+  isReport       Boolean           @default(false)
+  /// When an admin saw this reply; null shows "New reply".
+  readAt         DateTime?
+  createdAt      DateTime          @default(now())
+  contractor     Contractor        @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  workOrder      WorkOrder?        @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId, createdAt])
+  @@index([direction, readAt])
 }
