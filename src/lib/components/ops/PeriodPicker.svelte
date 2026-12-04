@@ -103,7 +103,7 @@
 
 	.seg button[aria-pressed='true'] {
 		background: var(--ops-accent);
-		color: #fff;
+		color: var(--ops-on-fill);
 		font-weight: 600;
 	}
 

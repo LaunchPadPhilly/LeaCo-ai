@@ -74,6 +74,27 @@ describe('parseKml', () => {
 		expect(byName('Flowline')).toMatchObject({ geometryType: 'LineString', latitude: 32.6, longitude: -103.1 });
 		expect(byName('Flowline').coordinates).toHaveLength(3);
 	});
+	it('keeps every part of a MultiGeometry placemark, one place per part', () => {
+		const multi = parseKml(`<kml><Document>
+		  <Placemark><name>SWD #1</name><MultiGeometry>
+		    <Point><coordinates>-103.21,31.99</coordinates></Point>
+		    <Polygon><outerBoundaryIs><LinearRing><coordinates>-103.211,31.989 -103.209,31.989 -103.209,31.991 -103.211,31.989</coordinates></LinearRing></outerBoundaryIs></Polygon>
+		  </MultiGeometry></Placemark>
+		  <Placemark><name>Route</name><MultiGeometry>
+		    <LineString><coordinates>-103.1,32.1 -103.2,32.2</coordinates></LineString>
+		    <LineString><coordinates>-103.3,32.3 -103.4,32.4</coordinates></LineString>
+		    <LineString><coordinates></coordinates></LineString>
+		  </MultiGeometry></Placemark>
+		</Document></kml>`);
+		expect(multi.map((p) => [p.name, p.geometryType])).toEqual([
+			['SWD #1', 'Point'],
+			['SWD #1', 'Polygon'],
+			['Route', 'LineString'],
+			['Route', 'LineString']
+		]);
+		expect(multi[1].coordinates).toHaveLength(4);
+		expect(multi[3]).toMatchObject({ latitude: 32.3, longitude: -103.3 });
+	});
 });
 
 describe('extract KMZ', () => {

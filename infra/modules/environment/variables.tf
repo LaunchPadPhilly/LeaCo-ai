@@ -272,15 +272,15 @@ variable "db_parameter_group_name" {
 
 # ------------------------------------------------------- scheduled ingestion
 variable "ingest_schedule_enabled" {
-  description = "Run scripts/ingest-documents.ts hourly in the mcp family via EventBridge Scheduler (Play 14 section L). false removes the schedule, its role, queue, metrics and alarms."
+  description = "Run scripts/ingest-documents.ts every 15 minutes (ingest_schedule_expression) in the mcp family via EventBridge Scheduler (Play 14 section L). false removes the schedule, its role, queue, metrics and alarms."
   type        = bool
   default     = false
 }
 
 variable "ingest_schedule_expression" {
-  description = "EventBridge Scheduler expression for the document sync, in UTC."
+  description = "EventBridge Scheduler expression for the document sync, in UTC. Every 15 minutes, the same beat as the dashboard's Amplified refresh, so new Dropbox map files reach the map quickly; a quiet run only lists the folder."
   type        = string
-  default     = "rate(1 hour)"
+  default     = "rate(15 minutes)"
 }
 
 variable "ingest_alert_email" {
@@ -293,4 +293,15 @@ variable "db_credentials_from_rds_secret" {
   description = "Containers read the database credential from the RDS-managed master secret (DB_HOST/DB_PORT/DB_NAME/DB_USERNAME/DB_PASSWORD/DB_SECRET_ARN) instead of a copy inside DATABASE_URL, which went stale at every 7-day rotation. Needs create_rds and db_manage_master_password; create_task_role lets running servers re-read it after a rotation."
   type        = bool
   default     = false
+}
+
+variable "google_allowed_email_domains" {
+  description = "Comma-separated company email domains whose Google-verified addresses may sign in without an invite: for a company whose mail is not on Google Workspace (src/lib/server/auth/loginPolicy.ts). Plain environment on the web container, not a secret. Empty = off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([a-z0-9.-]+(,[a-z0-9.-]+)*)?$", var.google_allowed_email_domains))
+    error_message = "Lowercase domains separated by commas, no spaces or @ (for example \"leacooperating.com\")."
+  }
 }

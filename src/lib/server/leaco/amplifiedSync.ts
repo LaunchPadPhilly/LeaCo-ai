@@ -17,12 +17,20 @@ import {
 	dayPoints,
 	todaySoFar
 } from '../../leaco/ops/live.ts';
+import {
+	dailyAverages,
+	lastCompleteDays,
+	matchCasingSensors,
+	mergeDays,
+	pressureWindows,
+	trustedReadDays
+} from '../../leaco/ops/injectorPressure.ts';
 import reference from '../../leaco/reference/wells.json' with { type: 'json' };
 
 /**
  * The Amplified connector for the dashboard: source → (memory) → dashboard.
  *
- * Pulls every well and lease LeaCo has in Amplified (read-only GET, ~14 requests, well under the
+ * Pulls every well, lease and injector casing sensor LeaCo has in Amplified (read-only GET, ~21 requests, well under the
  * 100/minute limit): current well state, each lease's daily oil, produced water and water
  * injected, and each well's daily measured runtime (producers) or injected barrels (injectors) and keeps the result in this server process's memory, so it works in any
  * container. Wells are tied to public state records (src/lib/leaco/reference/wells.json) only
@@ -39,6 +47,15 @@ const CACHE_DIR = 'data/private/amplified';
 const CACHE_FILE = `${CACHE_DIR}/live.json`;
 
 const WELL_TAGS = ['well_run_status', 'daily_runtime', 'tubing_pressure', 'casing_pressure', 'last_connection', 'tickets'];
+/**
+ * Injectors have no tubing_pressure/casing_pressure (Amplified returns them empty, quality Bad).
+ * Their injection pressure is `injection_pressure`; their casing pressure is a separate
+ * casing-head sensor meter (MLM-<n>-CHP, `static_pressure`), matched in injectorPressure.ts.
+ */
+const INJECTOR_TAGS = ['well_run_status', 'daily_runtime', 'injection_pressure', 'last_connection', 'tickets'];
+const SENSOR_TAGS = ['static_pressure', 'last_connection'];
+/** Daily average injection pressure is kept for the dashboard's 30 shown days. */
+const PRESSURE_DAYS = 30;
 const LEASE_TAGS = ['daily_oil_production', 'daily_water_production', 'daily_water_injected'];
 /** 60 days so 30-day oil totals can be computed for each of the last 30 days. */
 const LEASE_DAYS = 60;
@@ -68,6 +85,8 @@ function links() {
 
 const good = (d: TagData | undefined) => (d && d.quality !== 'Bad' ? d.value : null);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+/** When a good reading was taken (Amplified's UTC timestamp), or null. */
+const readAt = (d: TagData | undefined) => (d && d.quality !== 'Bad' && num(d.value) !== null && typeof d.timestamp === 'string' && d.timestamp.trim() ? d.timestamp : null);
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
 const runStatus = (v: unknown): LiveRunStatus | null => (v === 'Running' || v === 'Shutdown' || v === 'Idle' ? v : null);
 
@@ -89,6 +108,7 @@ function tickets(d: TagData | undefined): LiveTicket[] {
 function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 	const id = r.metadata.customer_asset_id ?? '';
 	const link = ref?.amplified;
+	const injector = isInjectorId(id, r.metadata.asset_name);
 	return {
 		key: ref ? ref.key : `AMP-${id}`,
 		customerAssetId: id,
@@ -99,8 +119,11 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 		linkNote: link?.status === 'probable' ? link.note : null,
 		status: runStatus(good(r.data.well_run_status)),
 		runtimeYesterday: num(good(r.data.daily_runtime)),
-		tubingPressure: num(good(r.data.tubing_pressure)),
-		casingPressure: num(good(r.data.casing_pressure)),
+		tubingPressure: injector ? null : num(good(r.data.tubing_pressure)),
+		casingPressure: injector ? null : num(good(r.data.casing_pressure)),
+		...(injector
+			? { injectionPressure: num(good(r.data.injection_pressure)), injectionPressureAt: readAt(r.data.injection_pressure) }
+			: { tubingPressureAt: readAt(r.data.tubing_pressure), casingPressureAt: readAt(r.data.casing_pressure) }),
 		lastConnection: str(good(r.data.last_connection)),
 		tickets: tickets(r.data.tickets)
 	};
@@ -157,6 +180,95 @@ function wellDays(r: AssetResult | undefined, injector: boolean, todayUtc: strin
 	return [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, value]) => ({ day, value }));
 }
 
+// ---------- injector pressures
+
+/**
+ * Casing pressure for each injector from its casing-head sensor meter (one request for all
+ * sensors). A failure here is a warning; the rest of the sync still goes through.
+ */
+async function injectorPressures(wells: LiveWell[], meterIds: string[], warnings: string[]) {
+	const injectors = wells.filter((w) => isInjectorId(w.customerAssetId, w.name));
+	if (!injectors.length) return;
+	const sensors = matchCasingSensors(injectors.map((w) => w.customerAssetId), meterIds);
+	for (const w of injectors) w.casingSensor = sensors.get(w.customerAssetId) ?? 'none';
+	const matched = [...new Set([...sensors.values()].filter((s) => s !== 'none' && s !== 'unconfirmed'))];
+	if (!matched.length) return;
+	try {
+		const results = await getData({ assets: matched.map((id) => ({ type: 'meter' as const, customer_asset_id: id, tags: SENSOR_TAGS })) });
+		const byId = new Map(results.map((r) => [r.metadata.customer_asset_id ?? '', r]));
+		for (const w of injectors) {
+			const r = w.casingSensor ? byId.get(w.casingSensor) : undefined;
+			if (!r) continue;
+			w.casingPressure = num(good(r.data.static_pressure));
+			w.casingPressureAt = readAt(r.data.static_pressure);
+			w.casingSensorLastConnection = str(good(r.data.last_connection));
+			for (const e of r.errors) warnings.push(`${r.metadata.customer_asset_id}: ${e}`);
+		}
+	} catch (err) {
+		warnings.push(`Casing sensors: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+	}
+}
+
+/**
+ * Daily average injection pressure per injector over the last 30 complete UTC days.
+ *
+ * injection_pressure is minute grain and Amplified has no server-side averaging: a request
+ * returns every raw minute (~1,440 points per injector-day; a week for one injector is ~10k
+ * points and can take 10+ s). So requests are kept small (PRESSURE_REQUEST_DAYS days ×
+ * PRESSURE_GROUP injectors), newest days first, at most PRESSURE_REQUESTS_PER_SYNC per sync.
+ * After a restart the 30 days fill in over a few 15-minute syncs; after that each sync reads
+ * only the newly closed day. Days already read are carried over from the previous snapshot
+ * (memory, plus the local cache in dev). Returns the days fully read.
+ */
+const PRESSURE_REQUEST_DAYS = 2;
+const PRESSURE_GROUP = 10;
+const PRESSURE_REQUESTS_PER_SYNC = 6;
+const PRESSURE_CONCURRENCY = 3;
+
+async function injectorDailyPressures(wells: LiveWell[], previous: LiveSnapshot | null, todayUtc: string, warnings: string[]): Promise<string[]> {
+	const injectors = wells.filter((w) => isInjectorId(w.customerAssetId, w.name));
+	const wanted = lastCompleteDays(todayUtc, PRESSURE_DAYS);
+	const keep = new Set(wanted);
+	for (const w of injectors) w.pressureDaily = mergeDays(previous?.wells[w.key]?.pressureDaily, [], keep);
+	const read = new Set(trustedReadDays(previous?.pressureDaysRead, injectors.map((w) => w.pressureDaily)).filter((d) => keep.has(d)));
+	if (!injectors.length) return [...read].sort();
+
+	const groups: LiveWell[][] = [];
+	for (let i = 0; i < injectors.length; i += PRESSURE_GROUP) groups.push(injectors.slice(i, i + PRESSURE_GROUP));
+	const windowsPerSync = Math.max(1, Math.floor(PRESSURE_REQUESTS_PER_SYNC / groups.length));
+	const windows = pressureWindows(wanted, read, PRESSURE_REQUEST_DAYS).reverse().slice(0, windowsPerSync);
+
+	const tasks = windows.flatMap((win) => groups.map((group) => ({ win, group })));
+	const failed = new Set<string>();
+	let next = 0;
+	const worker = async () => {
+		while (next < tasks.length) {
+			const { win, group } = tasks[next++];
+			try {
+				const results = await getData({
+					assets: group.map((w) => ({ type: 'well' as const, customer_asset_id: w.customerAssetId, tags: ['injection_pressure'] })),
+					start: win.start,
+					end: win.end
+				});
+				const byId = new Map(results.map((r) => [r.metadata.customer_asset_id ?? '', r]));
+				const days = new Set(win.days);
+				for (const w of group) {
+					const r = byId.get(w.customerAssetId);
+					w.pressureDaily = mergeDays(w.pressureDaily, dailyAverages(r?.data.injection_pressure?.values, days), keep);
+					for (const e of r?.errors ?? []) warnings.push(`${w.customerAssetId}: ${e}`);
+				}
+			} catch (err) {
+				failed.add(win.days[0]);
+				warnings.push(`Injection pressure ${win.days[0]}–${win.days.at(-1)}: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(PRESSURE_CONCURRENCY, tasks.length) }, worker));
+	// A window counts as read only when every group's request for it succeeded.
+	for (const win of windows) if (!failed.has(win.days[0])) for (const d of win.days) read.add(d);
+	return [...read].sort();
+}
+
 // ---------- state
 
 let current: LiveSnapshot | null = null;
@@ -176,7 +288,9 @@ async function runSync(): Promise<LiveState> {
 		const assets = await getAssets();
 		const warnings: string[] = [];
 
-		const wellResults = await getData({ assets: assets.wells.map((id) => ({ type: 'well' as const, customer_asset_id: id, tags: WELL_TAGS })) });
+		const wellResults = await getData({
+			assets: assets.wells.map((id) => ({ type: 'well' as const, customer_asset_id: id, tags: isInjectorId(id, null) ? INJECTOR_TAGS : WELL_TAGS }))
+		});
 		const wells: Record<string, LiveWell> = {};
 		for (const r of wellResults) {
 			const amplifiedId = r.metadata.amplified_id;
@@ -205,22 +319,26 @@ async function runSync(): Promise<LiveState> {
 			for (const e of r?.errors ?? []) warnings.push(`${w.customerAssetId}: ${e}`);
 		}
 
-		// Latest injection pressure (injectors) and pumper note (every well), for the issue rules
-		// (src/lib/leaco/issues/conditions.ts). Optional: if this part fails the rules that need it
-		// skip this run instead of resolving their issues.
+		await injectorPressures(Object.values(wells), assets.meters, warnings);
+		// Carry earlier daily pressures over (from memory, or the local cache when run from the CLI).
+		const previous = current ?? (await readLocalCache());
+		const pressureDaysRead = await injectorDailyPressures(Object.values(wells), previous, todayUtc, warnings);
+
+		// Latest pumper note per well, for the note-conflict issue rule (src/lib/leaco/issues/conditions.ts).
+		// Injection pressure for the injector rules already comes from the well request above (toWell).
+		// Optional: if this request fails, latestNote stays undefined and that rule skips this run
+		// instead of resolving its issues.
 		try {
 			const latest = await getData({
-				assets: [...kinds].map(([id, injector]) => ({ type: 'well' as const, customer_asset_id: id, tags: injector ? ['injection_pressure', 'notes'] : ['notes'] }))
+				assets: [...kinds].map(([id]) => ({ type: 'well' as const, customer_asset_id: id, tags: ['notes'] }))
 			});
 			const latestById = new Map(latest.map((r) => [r.metadata.customer_asset_id ?? '', r]));
 			for (const w of Object.values(wells)) {
 				const r = latestById.get(w.customerAssetId);
-				if (!r) continue;
-				if (kinds.get(w.customerAssetId)) w.injectionPressure = num(good(r.data.injection_pressure));
-				w.latestNote = latestNote(r.data.notes);
+				if (r) w.latestNote = latestNote(r.data.notes);
 			}
 		} catch (err) {
-			warnings.push(`Injection pressure and pumper notes: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+			warnings.push(`Pumper notes: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
 		}
 
 		const leaseResults = await getData({
@@ -240,7 +358,7 @@ async function runSync(): Promise<LiveState> {
 			[...kinds].filter(([, injector]) => injector).map(([id]) => dayPoints(dailyById.get(id)?.data[INJECTOR_DAILY_TAG]?.values))
 		);
 
-		current = { syncedAt, wells, leases, today, notLinked, warnings };
+		current = { syncedAt, wells, leases, today, notLinked, warnings, pressureDaysRead };
 		lastError = null;
 		await writeLocalCache(current);
 		return { status: 'ok', snapshot: current };

@@ -1,5 +1,6 @@
 import layers from '../reference/layers.json' with { type: 'json' };
 import reference from '../reference/wells.json' with { type: 'json' };
+import { NO_LAND, type LandLayers } from './landPlaces';
 import { leaseArea, type LiveSnapshot, type LiveWell } from './live';
 import type { AreaDay, AreaKey, AssetDay, DayTotal, OpsAsset, OpsData, Polygon, Ring, LonLat } from './types';
 
@@ -17,7 +18,8 @@ import type { AreaDay, AreaKey, AssetDay, DayTotal, OpsAsset, OpsData, Polygon, 
  *   the injectors with a reading that day. A day with no readings is null.
  * - Each producer's status is Amplified's current reading (`liveStatus`). Each injector's day is
  *   "taking water" above zero barrels, "idle" at zero, and no data without a reading; Amplified
- *   can't tell "stuck" (pressure but no flow) day by day, so that is never set here.
+ *   can't tell "stuck" (pressure but no flow) day by day, so that is never set here. An
+ *   injector's daily pressure is its average injection_pressure over that UTC day.
  * - Location, API number, operator and land type come from NM OCD records, through the
  *   reviewed link in reference/wells.json. Unlinked wells have none: listed, not mapped.
  */
@@ -32,15 +34,16 @@ const areaOfLease = (leaseName: string | null): AreaKey => leaseArea((leaseName 
 
 export const isInjector = (w: Pick<LiveWell, 'customerAssetId' | 'name'>) => /-INJ$/i.test(w.customerAssetId) || /injector/i.test(w.name);
 
-/** An injector's days lined up with `dates`, from its daily barrels. */
+/** An injector's days lined up with `dates`, from its daily barrels and daily average injection pressure. */
 function injectorDays(w: LiveWell, dates: string[]): AssetDay[] {
 	const byDay = new Map((w.daily ?? []).map((d) => [d.day, d.value]));
+	const psiByDay = new Map((w.pressureDaily ?? []).map((d) => [d.day, d.value]));
 	return dates.map((day) => {
 		const v = byDay.get(day) ?? null;
 		return {
 			status: v === null ? null : v > 0 ? 'take' : 'idle',
 			volume: v,
-			pressure: null,
+			pressure: psiByDay.get(day) ?? null,
 			volumeSource: v === null ? 'no-reading' : 'reading',
 			groupedSmall: false,
 			runtime: null,
@@ -62,7 +65,8 @@ function countOn(wells: LiveWell[], day: string): [number, number] | null {
 	return read ? [on, read] : null;
 }
 
-export function opsFromAmplified(s: LiveSnapshot): OpsData {
+/** `land` is LeaCo's land layers from the synced Dropbox KMZs (server/leaco/landLayers.ts); none by default. */
+export function opsFromAmplified(s: LiveSnapshot, land: LandLayers = NO_LAND): OpsData {
 	const allDays = [...new Set(s.leases.flatMap((l) => l.days.map((d) => d.day)))].sort();
 	const shown = allDays.slice(-SHOWN_DAYS);
 	const dates = shown.length ? shown : [s.syncedAt.slice(0, 10)];
@@ -141,7 +145,7 @@ export function opsFromAmplified(s: LiveSnapshot): OpsData {
 			runtime7: null,
 			runtime13: null,
 			controlMode: null,
-			days: isInjector(w) && w.daily?.length ? injectorDays(w, dates) : [],
+			days: isInjector(w) && (w.daily?.length || w.pressureDaily?.length) ? injectorDays(w, dates) : [],
 			liveStatus: w.status
 		};
 	});
@@ -153,15 +157,15 @@ export function opsFromAmplified(s: LiveSnapshot): OpsData {
 		areas,
 		assets,
 		hulls: layers.hulls as Record<AreaKey, Ring>,
-		winklerBoundary: [],
-		winklerBoundaryLabel: null,
+		winklerBoundary: land.winklerBoundary,
+		winklerBoundaryLabel: land.winklerBoundaryLabel,
 		crawford: polygons(layers.crawford as Geometry),
 		stateLine: layers.stateLine as LonLat[][],
 		texas: polygons(layers.texas as Geometry),
 		routes: layers.routes.map((r) => ({ from: r.a, to: r.b, miles: r.mi, via: r.via as [string, number][], lines: r.g as LonLat[][] })),
 		roadGaps: layers.roadGaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g as LonLat[] })),
-		// LeaCo's own map files are never committed, so their layers aren't available here.
-		landFeatures: {},
+		// LeaCo's own map files are never committed; these come from the Dropbox KMZs the sync stores.
+		landFeatures: land.landFeatures,
 		// Reconciliation checks a daily report's rows against its total; there are no reports here.
 		reconciliation: {},
 		source: 'Amplified Customer API (live) and NM OCD state well records (locations)'

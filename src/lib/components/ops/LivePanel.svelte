@@ -69,7 +69,7 @@
 			<div class="bar" role="img" aria-label="{injectors.take} taking water, {injectors.stuck} stuck, {injectors.idle} idle, {injectors.nodata} no reading, of {injectors.total}">
 				{#if injectors.take}<i style:width={pct(injectors.take, injectors.total)} style:background={INJECTOR_STATUS.take.color}></i>{/if}
 				{#if injectors.stuck}<i style:width={pct(injectors.stuck, injectors.total)} style:background={INJECTOR_STATUS.stuck.color}></i>{/if}
-				{#if injectors.idle}<i style:width={pct(injectors.idle, injectors.total)} style:background="#A9C4EA"></i>{/if}
+				{#if injectors.idle}<i style:width={pct(injectors.idle, injectors.total)} style:background="color-mix(in srgb, var(--ops-water) 40%, var(--ops-panel))"></i>{/if}
 				{#if injectors.nodata}<i class="hatch" style:width={pct(injectors.nodata, injectors.total)}></i>{/if}
 			</div>
 			<p class="legend">
@@ -169,7 +169,7 @@
 	}
 
 	.bar i.hatch {
-		background: repeating-linear-gradient(45deg, #9ca3af 0 3px, #e5e7eb 3px 6px);
+		background: var(--ops-hatch-strong);
 	}
 
 	.legend {

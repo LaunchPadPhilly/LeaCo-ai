@@ -222,9 +222,9 @@
 		min-height: 40px;
 		width: 76px;
 		padding: 0 8px;
-		border: 1px solid #c9c4b8;
+		border: 1px solid var(--ops-control-line);
 		border-radius: 6px;
-		background-color: #fff;
+		background-color: var(--ops-panel);
 		font-family: var(--ops-mono);
 	}
 
@@ -266,7 +266,7 @@
 		width: 48px;
 		height: 28px;
 		border-radius: 999px;
-		background: #c9c4b8;
+		background: var(--ops-control-line);
 		position: relative;
 		transition: background 0.15s;
 	}
@@ -322,7 +322,7 @@
 	.btn.primary {
 		background: var(--ops-accent) !important;
 		border-color: var(--ops-accent) !important;
-		color: #fff;
+		color: var(--ops-on-fill);
 	}
 
 	.btn:disabled {

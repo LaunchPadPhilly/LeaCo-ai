@@ -103,3 +103,9 @@ variable "db_credentials_from_rds_secret" {
   type        = bool
   default     = false
 }
+
+variable "google_allowed_email_domains" {
+  description = "Company email domains (comma-separated) whose Google-verified addresses may sign in without an invite. For companies not on Google Workspace; see SECURITY.md."
+  type        = string
+  default     = ""
+}
