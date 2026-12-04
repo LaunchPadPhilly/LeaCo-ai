@@ -75,8 +75,18 @@ export type LiveWell = {
 	 * snapshots saved before this field existed lack it.
 	 */
 	daily?: LiveWellDay[];
+	/**
+	 * casingPressure about 24 hours earlier (the reading closest to then), for the casing-drop
+	 * rule. Null when there was none; undefined when this sync didn't read it.
+	 */
+	casingPressureDayAgo?: number | null;
 	/** The well's most recent pumper note, null when it has none. Undefined in older snapshots. */
 	latestNote?: LiveNote | null;
+	/**
+	 * When Amplified's problem_status says the well was shut off (ISO), for the long-shutdown
+	 * rule. Null when its level isn't shut_off; undefined when this sync didn't read it.
+	 */
+	shutOffSince?: string | null;
 };
 
 export type LiveNote = { text: string; at: string | null; author: string | null };

@@ -16,14 +16,21 @@
 
 	const KIND_OF: Record<RuleKey, string> = {
 		well_shutdown: 'SHUTDOWN',
+		well_long_shutdown: 'LONG_SHUTDOWN',
 		well_idle: 'IDLE',
 		device_offline: 'OFFLINE',
 		ticket: 'TICKET',
 		well_note_conflict: 'NOTE_CONFLICT',
+		well_status_mismatch: 'STATUS_MISMATCH',
 		injector_stuck: 'STUCK',
 		injector_under_capacity: 'UNDER_CAPACITY',
 		injector_no_volume: 'NO_VOLUME',
 		injector_bad_gauge: 'BAD_GAUGE',
+		injector_no_pressure: 'NO_PRESSURE',
+		injector_swing: 'INJECTOR_SWING',
+		injector_meter_stuck: 'METER_STUCK',
+		casing_drop: 'CASING_DROP',
+		record_day: 'RECORD_DAY',
 		water_drop: 'WATER_DROP',
 		report_late: 'REPORT_LATE'
 	};

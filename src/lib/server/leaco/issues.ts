@@ -5,7 +5,8 @@ import { mergeRules, RULE_DEFS, RULE_KEYS, type Rules } from '$lib/leaco/issues/
 import type { DashboardLoad } from '$lib/leaco/ops/live';
 import { prisma } from '$lib/server/prisma';
 import { loadDashboard } from './dashboardLoad';
-import { recordStatuses } from './statusHistory';
+import { recordConditions } from './records';
+import { recordStatuses, shutdownSince } from './statusHistory';
 
 /**
  * Issues (direction A phase 2): the dashboard's problems, kept so people can act on them.
@@ -70,7 +71,11 @@ async function reconcile(dashboard: DashboardLoad): Promise<void> {
 	if (freshLive) await recordStatuses(freshLive);
 	const rules = await loadRules();
 	const now = Date.now();
-	const run = findConditions(dashboard.ops, freshLive, rules, now);
+	// Status-mismatch and record-day rules read stored history; each is skipped (not observed) if its read fails.
+	const [since, records] = freshLive
+		? await Promise.all([shutdownSince().catch(() => undefined), recordConditions(freshLive, dashboard.ops, now)])
+		: [undefined, null];
+	const run = findConditions(dashboard.ops, freshLive, rules, now, { shutdownSince: since, records });
 
 	const rows = await prisma.leacoIssue.findMany({ where: { status: { not: 'RESOLVED' } } });
 	const existing: StoredIssue[] = rows.map((r) => ({

@@ -39,9 +39,9 @@ const run = (wells: LiveWell[], rules = defaultRules()) => {
 };
 
 describe('issue rules', () => {
-	it('defaults: idle 24 h, offline 24 h, water drop 20 %, late report off', () => {
+	it('defaults: idle 24 h, offline 24 h, water drop 10 %, late report off', () => {
 		const r = defaultRules();
-		expect([r.well_idle.threshold, r.device_offline.threshold, r.water_drop.threshold, r.report_late.enabled]).toEqual([24, 24, 20, false]);
+		expect([r.well_idle.threshold, r.device_offline.threshold, r.water_drop.threshold, r.report_late.enabled]).toEqual([24, 24, 10, false]);
 	});
 	it('saved rows override defaults, out-of-range numbers are clamped, unknown keys ignored', () => {
 		const r = mergeRules([

@@ -37,3 +37,15 @@ export async function statusHistory(assetKey: string, since: Date): Promise<Stat
 	]);
 	return [...(before ? [before] : []), ...during].map((e) => ({ status: e.status as RecordedStatus, observedAt: e.observedAt.toISOString() }));
 }
+
+/**
+ * Asset key → when the dashboard first saw its current Shutdown status (ISO), for wells whose
+ * latest recorded status is Shutdown. For the status-mismatch issue rule.
+ */
+export async function shutdownSince(): Promise<Record<string, string>> {
+	const rows = await prisma.$queryRaw<{ assetKey: string; status: string; observedAt: Date }[]>`
+		SELECT DISTINCT ON ("assetKey") "assetKey", "status", "observedAt"
+		FROM "LeacoStatusEvent"
+		ORDER BY "assetKey", "observedAt" DESC`;
+	return Object.fromEntries(rows.filter((r) => r.status === 'Shutdown').map((r) => [r.assetKey, new Date(r.observedAt).toISOString()]));
+}

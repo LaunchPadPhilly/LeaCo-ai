@@ -15,6 +15,7 @@ import {
 	type LiveWell,
 	type LiveWellDay,
 	dayPoints,
+	parseAmplifiedTime,
 	todaySoFar
 } from '../../leaco/ops/live.ts';
 import {
@@ -129,6 +130,16 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 	};
 }
 
+/** problem_status at level shut_off: since when (ISO). Any other level, or no date: null. */
+function shutOffSince(d: TagData | undefined): string | null {
+	const v = good(d);
+	if (!v || typeof v !== 'object') return null;
+	const p = v as Record<string, unknown>;
+	if (p.level !== 'shut_off') return null;
+	const at = typeof p.since === 'string' ? parseAmplifiedTime(p.since) : null;
+	return at === null ? null : new Date(at).toISOString();
+}
+
 /** The latest pumper note. An asset with no note answers one Bad point with a null value. */
 function latestNote(d: TagData | undefined): LiveNote | null {
 	const v = good(d);
@@ -206,6 +217,56 @@ async function injectorPressures(wells: LiveWell[], meterIds: string[], warnings
 		}
 	} catch (err) {
 		warnings.push(`Casing sensors: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+	}
+}
+
+/** Amplified keeps daily volumes for 1098 days (its widest TIME_SERIES window). */
+const HISTORY_DAYS = 1098;
+
+/**
+ * Up to three years of water injected per day, per injector (by customer_asset_id) and per lease,
+ * to seed the record-day bests (src/lib/server/leaco/records.ts). Daily grain, so ~1,100 points
+ * an asset; read once per asset, not every sync. Throws on failure (the caller skips records).
+ */
+export async function fetchInjectionHistory(injectorIds: string[], now = Date.now()): Promise<{ injectors: Record<string, LiveWellDay[]>; leases: LiveLease[] }> {
+	if (!isAmplifiedConfigured()) throw new AmplifiedError('NOT_CONFIGURED', 'AMPLIFIED_API_KEY is not set in this environment.');
+	const todayUtc = new Date(now).toISOString().slice(0, 10);
+	const start = now - HISTORY_DAYS * DAY_MS + 60_000;
+	const assets = await getAssets();
+	const [wellResults, leaseResults] = await Promise.all([
+		injectorIds.length
+			? getData({ assets: injectorIds.map((id) => ({ type: 'well' as const, customer_asset_id: id, tags: [INJECTOR_DAILY_TAG] })), start, end: now })
+			: Promise.resolve([]),
+		getData({ assets: assets.leases.map((id) => ({ type: 'lease' as const, customer_asset_id: id, tags: ['daily_water_injected'] })), start, end: now })
+	]);
+	const injectors: Record<string, LiveWellDay[]> = {};
+	for (const r of wellResults) injectors[r.metadata.customer_asset_id ?? ''] = wellDays(r, true, todayUtc);
+	return { injectors, leases: leaseResults.map((r) => toLease(r, todayUtc)) };
+}
+
+/** Further than this from 24 hours ago, the nearest casing reading doesn't count as "a day earlier". */
+const DAY_AGO_TOLERANCE_MS = 2 * 3_600_000;
+
+/**
+ * Casing pressure about 24 hours ago, for the casing-drop issue rule. Only the MLMU injectors'
+ * casing-head sensors (meters) report casing pressure: producers' casing_pressure tag answers
+ * Bad with no value (no sensor). One CLOSEST request: the reading nearest that instant.
+ * Optional: if it fails, casingPressureDayAgo stays undefined and the rule skips this run.
+ */
+async function casingDayAgo(wells: LiveWell[], now: number, warnings: string[]) {
+	const sensed = wells.filter((w) => w.casingSensor && w.casingSensor !== 'none' && w.casingSensor !== 'unconfirmed');
+	if (!sensed.length) return;
+	const at = now - DAY_MS;
+	try {
+		const results = await getData({ assets: [...new Set(sensed.map((w) => w.casingSensor!))].map((id) => ({ type: 'meter' as const, customer_asset_id: id, tags: ['static_pressure'] })), start: at });
+		const byId = new Map(results.map((r) => [r.metadata.customer_asset_id ?? '', r]));
+		for (const w of sensed) {
+			const d = byId.get(w.casingSensor!)?.data.static_pressure;
+			const when = d?.timestamp ? Date.parse(`${String(d.timestamp).trim().replace(' ', 'T')}Z`) : NaN;
+			w.casingPressureDayAgo = Number.isFinite(when) && Math.abs(when - at) <= DAY_AGO_TOLERANCE_MS ? num(good(d)) : null;
+		}
+	} catch (err) {
+		warnings.push(`Casing pressure a day earlier: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
 	}
 }
 
@@ -328,18 +389,30 @@ async function runSync(): Promise<LiveState> {
 		// Injection pressure for the injector rules already comes from the well request above (toWell).
 		// Optional: if this request fails, latestNote stays undefined and that rule skips this run
 		// instead of resolving its issues.
+		// The same request reads problem_status: when a shut-off well was shut off, for the
+		// long-shutdown rule. If it fails, the previous snapshot's dates are kept so long-shut wells
+		// don't come back as one issue each for a run.
 		try {
 			const latest = await getData({
-				assets: [...kinds].map(([id]) => ({ type: 'well' as const, customer_asset_id: id, tags: ['notes'] }))
+				assets: [...kinds].map(([id]) => ({ type: 'well' as const, customer_asset_id: id, tags: ['notes', 'problem_status'] }))
 			});
 			const latestById = new Map(latest.map((r) => [r.metadata.customer_asset_id ?? '', r]));
 			for (const w of Object.values(wells)) {
 				const r = latestById.get(w.customerAssetId);
-				if (r) w.latestNote = latestNote(r.data.notes);
+				if (r) {
+					w.latestNote = latestNote(r.data.notes);
+					w.shutOffSince = shutOffSince(r.data.problem_status);
+				}
 			}
 		} catch (err) {
 			warnings.push(`Pumper notes: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+			for (const w of Object.values(wells)) {
+				const before = previous?.wells[w.key]?.shutOffSince;
+				if (before !== undefined && w.status === 'Shutdown') w.shutOffSince = before;
+			}
 		}
+
+		await casingDayAgo(Object.values(wells), now, warnings);
 
 		const leaseResults = await getData({
 			assets: assets.leases.map((id) => ({ type: 'lease' as const, customer_asset_id: id, tags: LEASE_TAGS })),
