@@ -58,6 +58,11 @@ variable "mcp_secret_keys" {
     # DROPBOX_PATH_ROOT_NAMESPACE_ID is left out: it is empty (not a team space), and unset
     # means the same to the connector. Add it only if the folder moves into a team space.
     "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN", "DROPBOX_ROOT_FOLDER_ID",
+    # Sync scope (src/lib/server/documents/plan.ts). The folder list names the client's own
+    # folders, so it lives in the secret, not in this public repository. Both keys must be in
+    # uat/leaco/app before this list is applied, or the mcp task (and the scheduled sync) fails
+    # to start.
+    "DOCUMENTS_INCLUDE_FOLDERS", "DOCUMENTS_MAX_FILE_MB",
     "MCP_OAUTH_ISSUER_URL", "MCP_SERVER_TOKEN",
   ]
 }
