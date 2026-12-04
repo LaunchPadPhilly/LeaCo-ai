@@ -1,23 +1,28 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /**
- * Twilio Programmable Messaging, server side only (Text contractor). Texts go out through a
- * Messaging Service, which holds LeaCo's number and handles STOP/START/HELP at the carrier
- * level. Phone numbers, message bodies and credentials never go to the logs.
+ * Twilio Programmable Messaging, server side only (Text contractor). Phone numbers, message
+ * bodies and credentials never go to the logs.
  *
- * Keys (optional; without them the Issues page says texting isn't set up):
- * TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_MESSAGING_SERVICE_SID. Webhook URLs are built
- * from MCP_OAUTH_ISSUER_URL, the web app's public origin.
+ * Keys (optional; without them the Issues page says texting isn't set up): TWILIO_ACCOUNT_SID,
+ * TWILIO_AUTH_TOKEN, and a sender: TWILIO_MESSAGING_SERVICE_SID (preferred: carrier (A2P 10DLC)
+ * registration attaches to a Messaging Service, which also handles STOP/START/HELP) or
+ * TWILIO_FROM_NUMBER (LeaCo's Twilio number in E.164, enough for testing). The service wins
+ * when both are set. Webhook URLs are built from MCP_OAUTH_ISSUER_URL, the web app's public origin.
  */
 
-type Config = { sid: string; token: string; service: string; origin: string | null };
+type Sender = { service: string } | { from: string };
+type Config = { sid: string; token: string; sender: Sender; origin: string | null };
 
 function config(): Config | null {
 	const sid = process.env.TWILIO_ACCOUNT_SID?.trim();
 	const token = process.env.TWILIO_AUTH_TOKEN?.trim();
 	const service = process.env.TWILIO_MESSAGING_SERVICE_SID?.trim();
-	if (!sid || !token || !service) return null;
-	return { sid, token, service, origin: publicOrigin() };
+	const from = process.env.TWILIO_FROM_NUMBER?.trim().replace(/[\s().-]/g, '');
+	if (!sid || !token) return null;
+	const sender: Sender | null = service ? { service } : from && /^\+[1-9]\d{7,14}$/.test(from) ? { from } : null;
+	if (!sender) return null;
+	return { sid, token, sender, origin: publicOrigin() };
 }
 
 function publicOrigin(): string | null {
@@ -40,7 +45,9 @@ export type SendResult = { ok: true; sid: string; status: string } | { ok: false
 export async function sendText(to: string, body: string): Promise<SendResult> {
 	const c = config();
 	if (!c) return { ok: false, message: 'Texting isn’t set up on this server yet.' };
-	const form = new URLSearchParams({ To: to, Body: body, MessagingServiceSid: c.service });
+	const form = new URLSearchParams({ To: to, Body: body });
+	if ('service' in c.sender) form.set('MessagingServiceSid', c.sender.service);
+	else form.set('From', c.sender.from);
 	if (c.origin?.startsWith('https://')) form.set('StatusCallback', `${c.origin}/api/sms/status`);
 	try {
 		const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(c.sid)}/Messages.json`, {
