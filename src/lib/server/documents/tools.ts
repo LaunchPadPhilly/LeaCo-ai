@@ -258,11 +258,13 @@ const changesTool = defineTool({
 	handler: async () => {
 		if (!isDropboxConfigured()) return notConfigured();
 		try {
-			const { root, files, plan } = await previewChanges();
+			const { root, files, scope, outOfScope, plan } = await previewChanges();
 			const sample = (paths: string[]) => ({ count: paths.length, paths: paths.slice(0, 50), truncated: paths.length > 50 });
 			return {
 				root: root.pathDisplay,
-				filesInDropbox: files.length,
+				filesInScope: files.length,
+				filesOutOfScope: outOfScope,
+				scope: { includeFolders: scope.includeFolders.length || 'all', mapFilesAlwaysIncluded: true, maxFileMB: Math.round(scope.maxFileBytes / 1_048_576) },
 				added: sample(plan.added.map((p) => p.path)),
 				updated: sample(plan.updated.map((p) => p.path)),
 				moved: sample(plan.moved.map((p) => `${p.existing?.path} → ${p.path}`)),
