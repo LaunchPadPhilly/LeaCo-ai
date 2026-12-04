@@ -124,3 +124,65 @@ describe('reconcile plan', () => {
 		expect(plan.resolve).toEqual([]);
 	});
 });
+
+// Greg's daily-report checks (src/lib/leaco/issues/rules.ts), on the cases his Nov 18 and 25 reports describe.
+describe("rules from Greg's daily report", () => {
+	// 30 complete days up to Nov 24 (NOW is Nov 25).
+	const series = (values: (number | null)[]) =>
+		values.map((value, i) => ({ day: new Date(Date.UTC(2026, 9, 26 + i)).toISOString().slice(0, 10), value }));
+	const injector = (over: Partial<LiveWell>) =>
+		well({ key: 'MLMU-244', customerAssetId: 'MLM-244-INJ', name: 'MLMU 244', leaseName: 'Myers Langlie Mattix Unit', status: null, runtimeYesterday: null, ...over });
+	const kinds = (wells: LiveWell[]) => run(wells).conditions.map((c) => c.kind);
+
+	it('flags an injector stuck far below its best (MLMU #244: 1,844 bbl once, almost nothing since)', () => {
+		const daily = series([...Array(5).fill(1500), 1844, ...Array(23).fill(0.5), 1.2]);
+		const c = run([injector({ daily, injectionPressure: 808 })]).conditions.find((x) => x.kind === 'UNDER_CAPACITY');
+		expect(c?.detail).toMatch(/^24 days in a row under 184 bbl\/day .*1,844 bbl on Oct 31\); took 1\.2 bbl on Nov 24$/);
+	});
+	it('leaves alone an injector that never took real water, or only just dropped', () => {
+		expect(kinds([injector({ daily: series(Array(30).fill(40)), injectionPressure: 500 })])).not.toContain('UNDER_CAPACITY');
+		expect(kinds([injector({ daily: series([...Array(27).fill(2000), 0, 0, 0]), injectionPressure: 500 })])).not.toContain('UNDER_CAPACITY');
+	});
+	it('flags pressure with no volume reading (East Eumont #25 and #28), but not a zero reading', () => {
+		const noReading = series([...Array(26).fill(null), null, null, null, null]);
+		const c = run([injector({ key: 'EEU-25', customerAssetId: 'EU-025-INJ', daily: noReading, injectionPressure: 482 })]).conditions.find((x) => x.kind === 'NO_VOLUME');
+		expect(c?.detail).toContain("482 psi but no volume reading for 3+ days; no volume reading this month");
+		expect(kinds([injector({ daily: series(Array(30).fill(0)), injectionPressure: 976 })])).not.toContain('NO_VOLUME');
+		expect(kinds([injector({ daily: noReading, injectionPressure: 40 })])).not.toContain('NO_VOLUME');
+	});
+	it('flags an impossible pressure as a bad gauge (East Eumont #41 at 4,461 psi)', () => {
+		const c = run([injector({ key: 'EEU-41', daily: series(Array(30).fill(0)), injectionPressure: 4461 })]).conditions.find((x) => x.kind === 'BAD_GAUGE');
+		expect(c?.detail).toContain('4,461 psi, above the 3,000 psi limit');
+	});
+	it('flags a well running under a shut-in note (WH Rhodes #24), cleared by a later back-on note', () => {
+		const note = (text: string) => ({ text, at: '2026-11-03T12:00:00Z', author: 'pumper' });
+		const c = run([well({ runtimeYesterday: 38, latestNote: note('Shut in due to leaking surface casing') })]).conditions.find((x) => x.kind === 'NOTE_CONFLICT');
+		expect(c?.detail).toBe('ran 38% yesterday under the pumper note “Shut in due to leaking surface casing” (Nov 3)');
+		// How LeaCo's pumpers actually word it (Amplified notes, Sep–Nov 2026).
+		for (const text of ['Shut well off, polish rod hot and not pumping.', 'Well not pumping, no fluid to surface, possible HIT. Well shut off.', 'Well shut down, no pump action.', 'well not pumping shut unit off 9/28/26']) {
+			expect(kinds([well({ runtimeYesterday: 20, latestNote: note(text) })])).toContain('NOTE_CONFLICT');
+		}
+		expect(kinds([well({ runtimeYesterday: 38, latestNote: note('Casing repaired, back online') })])).not.toContain('NOTE_CONFLICT');
+		expect(kinds([well({ runtimeYesterday: 38, latestNote: note('Bucket test 40% oil') })])).not.toContain('NOTE_CONFLICT');
+		expect(kinds([well({ runtimeYesterday: 0, status: 'Shutdown', latestNote: note('Shut in due to leaking surface casing') })])).not.toContain('NOTE_CONFLICT');
+	});
+	it('does not resolve pressure or note issues from a snapshot that never read them', () => {
+		const observed = run([injector({ daily: series(Array(30).fill(0)) })]).observed;
+		expect(observed).toContain('UNDER_CAPACITY');
+		expect(observed).not.toContain('NO_VOLUME');
+		expect(observed).not.toContain('NOTE_CONFLICT');
+	});
+	it('respects a rule switched off or a changed threshold', () => {
+		const rules = mergeRules([
+			{ key: 'injector_bad_gauge', enabled: true, threshold: 5000, option: null },
+			{ key: 'well_note_conflict', enabled: false, threshold: null, option: null }
+		]);
+		const s = snap([
+			injector({ key: 'EEU-41', daily: series(Array(30).fill(0)), injectionPressure: 4461 }),
+			well({ runtimeYesterday: 38, latestNote: { text: 'shut in', at: null, author: null } })
+		]);
+		const found = findConditions(opsFromAmplified(s), s, rules, NOW).conditions.map((c) => c.kind);
+		expect(found).not.toContain('BAD_GAUGE');
+		expect(found).not.toContain('NOTE_CONFLICT');
+	});
+});

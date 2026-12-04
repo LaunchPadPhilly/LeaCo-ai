@@ -75,7 +75,11 @@ export type LiveWell = {
 	 * snapshots saved before this field existed lack it.
 	 */
 	daily?: LiveWellDay[];
+	/** The well's most recent pumper note, null when it has none. Undefined in older snapshots. */
+	latestNote?: LiveNote | null;
 };
+
+export type LiveNote = { text: string; at: string | null; author: string | null };
 
 export type LiveWellDay = { day: string; value: number | null };
 

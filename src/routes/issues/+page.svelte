@@ -3,7 +3,7 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { appConfig } from '$lib/appConfig';
-	import { dayText, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
+	import { dayText, INJECTOR_KINDS, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
 	import { goto } from '$app/navigation';
 	import { groupByLocation, leaseOf, NO_LEASE, OTHER, propertyOf } from '$lib/leaco/issues/locations';
 	import type { PageProps } from './$types';
@@ -38,7 +38,7 @@
 	const leaseSel = $derived(page.url.searchParams.get('lease'));
 	const ofKind = (r: (typeof data.issues)[number]) =>
 		kindSel === 'all' ||
-		(kindSel === 'tickets' ? r.kind === 'TICKET' : kindSel === 'injectors' ? r.kind === 'STUCK' : r.kind !== 'TICKET' && r.kind !== 'STUCK' && r.assetKey !== 'ALL' && r.assetKey !== 'REPORTS');
+		(kindSel === 'tickets' ? r.kind === 'TICKET' : kindSel === 'injectors' ? INJECTOR_KINDS.has(r.kind) : r.kind !== 'TICKET' && !INJECTOR_KINDS.has(r.kind) && r.assetKey !== 'ALL' && r.assetKey !== 'REPORTS');
 	const kindRows = $derived(tabRows.filter(ofKind));
 	const rows = $derived(kindRows.filter((r) => (!locSel || propertyOf(r) === locSel) && (!leaseSel || leaseOf(r) === leaseSel)));
 	const groups = $derived(groupByLocation(rows, data.locations));
