@@ -293,6 +293,7 @@
 			<p>
 				Everything the Overview flags.{data.canChange ? ' Send an issue to a contractor by text, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
 				<a href="/issues/rules">{data.canChange ? 'Change when issues open' : 'When issues open'}</a>
+				{#if data.canChange}· <a href="/issues/contractors">Contractors</a>{/if}
 			</p>
 		</div>
 
