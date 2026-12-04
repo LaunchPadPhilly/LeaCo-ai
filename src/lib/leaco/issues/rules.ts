@@ -4,6 +4,7 @@
  */
 export const RULE_KEYS = [
 	'well_shutdown',
+	'well_long_shutdown',
 	'well_idle',
 	'device_offline',
 	'ticket',
@@ -52,6 +53,17 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		max: 168,
 		help: '0 means as soon as it is seen.',
 		default: { enabled: true, threshold: 0, option: null }
+	},
+	well_long_shutdown: {
+		key: 'well_long_shutdown',
+		group: 'wells',
+		title: 'Wells shut down for a long time',
+		sentence: 'Group wells shut down for more than {n} days into one alert',
+		unit: 'days',
+		min: 1,
+		max: 365,
+		help: 'Counted from when Amplified marked the well shut off. These wells get one alert listing them all instead of a shut-down (or offline) issue each, so they don’t crowd out new problems. Off: every shut-down well keeps its own issue.',
+		default: { enabled: true, threshold: 30, option: null }
 	},
 	well_idle: {
 		key: 'well_idle',

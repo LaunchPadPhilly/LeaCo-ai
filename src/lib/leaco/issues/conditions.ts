@@ -15,6 +15,7 @@ import { parsePriority, priorityCounts, type Rules } from './rules';
  */
 export type IssueKind =
 	| 'SHUTDOWN'
+	| 'LONG_SHUTDOWN'
 	| 'IDLE'
 	| 'OFFLINE'
 	| 'TICKET'
@@ -62,6 +63,9 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 	};
 	const assetOf = (key: string): OpsAsset | null => ops?.assets.find((a) => a.key === key) ?? null;
 	const where = (a: OpsAsset | null) => (a ? PROPERTIES[a.area].name : null);
+	// Wells shut down longer than the rule: one alert for them all, no shut-down or offline issue each.
+	const longShut = rules.well_long_shutdown.enabled && live ? longShutdowns(Object.values(live.wells), rules.well_long_shutdown.threshold ?? 30, now) : [];
+	const isLongShut = new Set(longShut.map((l) => l.key));
 
 	// ---------- from the daily-report view (and Amplified's current status in Amplified mode)
 	if (ops && ops.dates.length) {
@@ -76,6 +80,7 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 		for (const item of attention(ops, period, null, label)) {
 			if (item.severity !== 'high') continue;
 			const a = item.asset;
+			if (isLongShut.has(a.key)) continue;
 			if (a.kind === 'injector') {
 				if (!rules.injector_stuck.enabled) continue;
 				add({ assetKey: a.key, kind: 'STUCK', assetName: a.name, property: where(a), detail: item.text, source: reportDay });
@@ -132,6 +137,7 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 		for (const k of ['SHUTDOWN', 'IDLE', 'OFFLINE', 'TICKET', 'UNDER_CAPACITY'] as const) observed.add(k);
 		// Only when this snapshot read pressure and notes (older snapshots, or a failed request, didn't).
 		const wellsList = Object.values(live.wells);
+		if (wellsList.some((w) => w.shutOffSince !== undefined)) observed.add('LONG_SHUTDOWN');
 		if (wellsList.some((w) => isInjector(w) && w.injectionPressure !== undefined)) observed.add('NO_VOLUME').add('BAD_GAUGE');
 		if (wellsList.some((w) => w.latestNote !== undefined)) observed.add('NOTE_CONFLICT');
 		if (extras.shutdownSince) observed.add('STATUS_MISMATCH');
@@ -151,14 +157,15 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 			const a = assetOf(w.key);
 			const base = { assetKey: w.key, assetName: a?.name ?? w.name, property: where(a) };
 			const runtime = w.runtimeYesterday === null ? null : `ran ${Math.round(w.runtimeYesterday)}% yesterday`;
-			if (w.status === 'Shutdown' && rules.well_shutdown.enabled) {
+			const longShutHere = isLongShut.has(w.key);
+			if (w.status === 'Shutdown' && rules.well_shutdown.enabled && !longShutHere) {
 				add({ ...base, kind: 'SHUTDOWN', detail: runtime ?? 'shut down right now', source: 'Amplified' });
 			}
 			if (w.status === 'Idle' && rules.well_idle.enabled) {
 				add({ ...base, kind: 'IDLE', detail: runtime ?? 'idle right now', source: 'Amplified' });
 			}
 			const seen = parseAmplifiedTime(w.lastConnection);
-			if (rules.device_offline.enabled && w.status !== null && (seen === null || now - seen >= offlineAfter)) {
+			if (rules.device_offline.enabled && !longShutHere && w.status !== null && (seen === null || now - seen >= offlineAfter)) {
 				add({ ...base, kind: 'OFFLINE', detail: w.lastConnection ? `no check-in since ${w.lastConnection.slice(0, 16)} UTC; status may be out of date` : 'device has never checked in', source: 'Amplified' });
 			}
 			if (isInjector(w)) {
@@ -200,6 +207,19 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 					break; // one ticket issue per well; the detail names the first
 				}
 			}
+		}
+
+		if (longShut.length) {
+			const days = rules.well_long_shutdown.threshold ?? 30;
+			const list = longShut.map((l) => `${assetOf(l.key)?.name ?? l.name} (since ${longDay(l.since)})`).join('; ');
+			add({
+				assetKey: 'ALL',
+				kind: 'LONG_SHUTDOWN',
+				assetName: 'Long shut-down wells',
+				property: null,
+				detail: `${longShut.length} ${longShut.length === 1 ? 'well has' : 'wells have'} been shut down for more than ${days} days: ${list}`,
+				source: 'Amplified'
+			});
 		}
 
 		// When half or more of the injectors that take water drop on the same day, the cause is
@@ -407,6 +427,19 @@ export function casingDrop(w: Pick<LiveWell, 'casingPressure' | 'casingPressureD
 	if (drop < CASING_MIN_DROP_PSI || (drop / before) * 100 <= pct) return null;
 	return `casing pressure ${now.toFixed(1)} psi, down ${Math.round((drop / before) * 100)}% from ${before.toFixed(1)} psi a day earlier`;
 }
+
+/**
+ * Wells shut down for more than `days`, longest first: status Shutdown now, and Amplified's
+ * problem_status marked them shut off before the cut-off. Wells without that date aren't counted.
+ */
+export function longShutdowns(wells: Pick<LiveWell, 'key' | 'name' | 'status' | 'shutOffSince'>[], days: number, now: number): { key: string; name: string; since: string }[] {
+	return wells
+		.filter((w): w is typeof w & { shutOffSince: string } => w.status === 'Shutdown' && typeof w.shutOffSince === 'string' && now - Date.parse(w.shutOffSince) > days * DAY)
+		.map((w) => ({ key: w.key, name: w.name, since: w.shutOffSince }))
+		.sort((a, b) => a.since.localeCompare(b.since));
+}
+
+const longDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 /** Hours a condition must last before its issue shows (rules with a duration). */
 export function minHours(kind: IssueKind, rules: Rules): number {

@@ -163,3 +163,37 @@ describe('record days', () => {
 		expect(run(s, { records: [] }).observed).toContain('RECORD_DAY');
 	});
 });
+
+describe('wells shut down for a long time', () => {
+	const shut = (n: number, since: string | null | undefined, over: Partial<LiveWell> = {}) =>
+		well({ key: `EEU-${n}`, customerAssetId: `EU-0${n}-PRD`, name: `East Eumont Unit ${n}`, status: 'Shutdown', runtimeYesterday: 0, shutOffSince: since, ...over });
+
+	it('rolls every well shut down over the rule into one alert, oldest first', () => {
+		const s = snap([shut(13, '2026-09-09T19:37:41.000Z'), shut(26, '2026-06-25T15:23:47.000Z'), shut(19, '2026-11-07T14:32:28.000Z')]);
+		const r = run(s);
+		expect(r.observed).toContain('LONG_SHUTDOWN');
+		const alert = r.conditions.filter((c) => c.kind === 'LONG_SHUTDOWN');
+		expect(alert).toHaveLength(1);
+		expect(alert[0]).toMatchObject({
+			assetKey: 'ALL',
+			detail: '2 wells have been shut down for more than 30 days: East Eumont Unit 26 (since Jun 25, 2026); East Eumont Unit 13 (since Sep 9, 2026)'
+		});
+		// Those two get no shut-down issue of their own; the recent one still does.
+		expect(r.conditions.filter((c) => c.kind === 'SHUTDOWN').map((c) => c.assetKey)).toEqual(['EEU-19']);
+	});
+	it('a long-shut well that stopped checking in is not also an offline issue', () => {
+		const r = run(snap([shut(13, '2026-09-09T19:37:41.000Z', { lastConnection: '2026-11-07 20:04:15' })]));
+		expect(r.conditions.filter((c) => c.kind === 'OFFLINE')).toEqual([]);
+	});
+	it('no date, a running well, or the rule off: each shut-down well keeps its own issue', () => {
+		expect(run(snap([shut(13, null)])).conditions.map((c) => c.kind)).toEqual(['SHUTDOWN']);
+		expect(run(snap([shut(13, '2026-09-09T00:00:00Z', { status: 'Running' })])).conditions.map((c) => c.kind)).not.toContain('LONG_SHUTDOWN');
+		const rules = defaultRules();
+		rules.well_long_shutdown.enabled = false;
+		const s = snap([shut(13, '2026-09-09T00:00:00Z')]);
+		expect(findConditions(opsFromAmplified(s), s, rules, NOW).conditions.map((c) => c.kind)).toEqual(['SHUTDOWN']);
+	});
+	it('not observed when the shut-off dates were not read', () => {
+		expect(run(snap([shut(13, undefined)])).observed).not.toContain('LONG_SHUTDOWN');
+	});
+});

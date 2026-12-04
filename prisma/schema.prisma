@@ -405,6 +405,8 @@ enum LeacoIssueKind {
   METER_STUCK
   /// Most water ever injected in a day by an injector, a property or the company (good news).
   RECORD_DAY
+  /// One alert listing every well shut down longer than the rule allows.
+  LONG_SHUTDOWN
 }
 
 enum LeacoIssueStatus {

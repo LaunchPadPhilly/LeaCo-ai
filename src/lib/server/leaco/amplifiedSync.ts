@@ -15,6 +15,7 @@ import {
 	type LiveWell,
 	type LiveWellDay,
 	dayPoints,
+	parseAmplifiedTime,
 	todaySoFar
 } from '../../leaco/ops/live.ts';
 import {
@@ -127,6 +128,16 @@ function toWell(r: AssetResult, ref: RefWell | undefined): LiveWell {
 		lastConnection: str(good(r.data.last_connection)),
 		tickets: tickets(r.data.tickets)
 	};
+}
+
+/** problem_status at level shut_off: since when (ISO). Any other level, or no date: null. */
+function shutOffSince(d: TagData | undefined): string | null {
+	const v = good(d);
+	if (!v || typeof v !== 'object') return null;
+	const p = v as Record<string, unknown>;
+	if (p.level !== 'shut_off') return null;
+	const at = typeof p.since === 'string' ? parseAmplifiedTime(p.since) : null;
+	return at === null ? null : new Date(at).toISOString();
 }
 
 /** The latest pumper note. An asset with no note answers one Bad point with a null value. */
@@ -378,17 +389,27 @@ async function runSync(): Promise<LiveState> {
 		// Injection pressure for the injector rules already comes from the well request above (toWell).
 		// Optional: if this request fails, latestNote stays undefined and that rule skips this run
 		// instead of resolving its issues.
+		// The same request reads problem_status: when a shut-off well was shut off, for the
+		// long-shutdown rule. If it fails, the previous snapshot's dates are kept so long-shut wells
+		// don't come back as one issue each for a run.
 		try {
 			const latest = await getData({
-				assets: [...kinds].map(([id]) => ({ type: 'well' as const, customer_asset_id: id, tags: ['notes'] }))
+				assets: [...kinds].map(([id]) => ({ type: 'well' as const, customer_asset_id: id, tags: ['notes', 'problem_status'] }))
 			});
 			const latestById = new Map(latest.map((r) => [r.metadata.customer_asset_id ?? '', r]));
 			for (const w of Object.values(wells)) {
 				const r = latestById.get(w.customerAssetId);
-				if (r) w.latestNote = latestNote(r.data.notes);
+				if (r) {
+					w.latestNote = latestNote(r.data.notes);
+					w.shutOffSince = shutOffSince(r.data.problem_status);
+				}
 			}
 		} catch (err) {
 			warnings.push(`Pumper notes: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+			for (const w of Object.values(wells)) {
+				const before = previous?.wells[w.key]?.shutOffSince;
+				if (before !== undefined && w.status === 'Shutdown') w.shutOffSince = before;
+			}
 		}
 
 		await casingDayAgo(Object.values(wells), now, warnings);

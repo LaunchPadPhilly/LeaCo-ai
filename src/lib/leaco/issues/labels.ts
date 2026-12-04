@@ -3,6 +3,7 @@ import type { IssueKind } from './conditions';
 /** Words for issues, shared by the Issues page, the Overview and the activity log. */
 export const KIND_LABEL: Record<IssueKind, string> = {
 	SHUTDOWN: 'Shut down',
+	LONG_SHUTDOWN: 'Long shut-down',
 	IDLE: 'Idle',
 	OFFLINE: 'Offline',
 	TICKET: 'Open ticket',
@@ -37,6 +38,7 @@ export const INJECTOR_KINDS: ReadonlySet<IssueKind> = new Set([
 /** Symbol shape for each kind (DESIGN.md → Status). */
 export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'warn' | 'offline'; shape: 'circle' | 'square' }> = {
 	SHUTDOWN: { mark: '✕', tone: 'danger', shape: 'circle' },
+	LONG_SHUTDOWN: { mark: '✕', tone: 'offline', shape: 'circle' },
 	IDLE: { mark: '◐', tone: 'warn', shape: 'circle' },
 	OFFLINE: { mark: '?', tone: 'offline', shape: 'circle' },
 	TICKET: { mark: '!', tone: 'warn', shape: 'square' },

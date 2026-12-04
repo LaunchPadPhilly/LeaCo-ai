@@ -16,6 +16,7 @@
 
 	const KIND_OF: Record<RuleKey, string> = {
 		well_shutdown: 'SHUTDOWN',
+		well_long_shutdown: 'LONG_SHUTDOWN',
 		well_idle: 'IDLE',
 		device_offline: 'OFFLINE',
 		ticket: 'TICKET',
