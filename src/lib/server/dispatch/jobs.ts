@@ -247,6 +247,120 @@ export async function setReport(eventId: string, actorId: string): Promise<Resul
 	return { ok: true };
 }
 
+/* ---- Contractors page (/issues/contractors, admins only) ------------------------------- */
+
+export type ContractorRow = {
+	id: string;
+	name: string;
+	company: string | null;
+	/** Display form, e.g. (505) 555-0142. */
+	phone: string;
+	consentMethod: string;
+	consentAt: string;
+	addedBy: string | null;
+	optedOutAt: string | null;
+	openJobs: number;
+	totalJobs: number;
+	lastTextedAt: string | null;
+	lastDelivery: string | null;
+};
+
+export async function contractorRows(): Promise<ContractorRow[]> {
+	const since = new Date(Date.now() - AFTER_RESOLVE_MS);
+	const rows = await prisma.contractor.findMany({
+		orderBy: { name: 'asc' },
+		include: {
+			workOrders: { select: { status: true, issue: { select: { status: true, resolvedAt: true } } } },
+			events: { where: { direction: 'OUTBOUND' }, orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true, deliveryStatus: true } }
+		}
+	});
+	const adders = [...new Set(rows.map((r) => r.consentById).filter((v): v is string => Boolean(v)))];
+	const users = adders.length ? await prisma.user.findMany({ where: { id: { in: adders } }, select: { id: true, displayName: true, email: true } }) : [];
+	const who = new Map(users.map((u) => [u.id, u.displayName || u.email]));
+	return rows.map((c) => ({
+		id: c.id,
+		name: c.name,
+		company: c.company,
+		phone: phoneText(c.phone),
+		consentMethod: c.consentMethod,
+		consentAt: c.consentAt.toISOString(),
+		addedBy: c.consentById ? (who.get(c.consentById) ?? null) : null,
+		optedOutAt: c.optedOutAt?.toISOString() ?? null,
+		openJobs: c.workOrders.filter((o) => o.status === 'OPEN' && (o.issue.status !== 'RESOLVED' || (o.issue.resolvedAt && o.issue.resolvedAt >= since))).length,
+		totalJobs: c.workOrders.length,
+		lastTextedAt: c.events[0]?.createdAt.toISOString() ?? null,
+		lastDelivery: c.events[0]?.deliveryStatus ?? null
+	}));
+}
+
+export const ContractorInput = z.object({
+	name: z.string().trim().min(1).max(120),
+	company: z.string().trim().max(120).optional(),
+	phone: z.string().trim().min(7).max(24),
+	consent: z.string().trim().min(3).max(200)
+});
+
+const isUniqueClash = (e: unknown) => typeof e === 'object' && e !== null && 'code' in e && (e as { code?: string }).code === 'P2002';
+
+export async function addContractor(input: z.infer<typeof ContractorInput>, actorId: string): Promise<Result> {
+	const phone = toE164(input.phone);
+	if (!phone) return { ok: false, message: 'Enter a US mobile number (10 digits), or a number starting with +.' };
+	try {
+		await prisma.$transaction(async (tx) => {
+			const c = await tx.contractor.create({ data: { name: input.name, company: input.company || null, phone, consentAt: new Date(), consentMethod: input.consent, consentById: actorId } });
+			await tx.auditEvent.create({ data: { actorId, action: 'contractor_added', resource: 'Contractor', resourceId: c.id } });
+		});
+	} catch (e) {
+		if (isUniqueClash(e)) return { ok: false, message: 'A contractor with that mobile number is already on the list.' };
+		throw e;
+	}
+	return { ok: true };
+}
+
+/** A changed number needs a fresh record of consent: the yes was for the old number. */
+export async function editContractor(id: string, input: z.infer<typeof ContractorInput>, actorId: string): Promise<Result> {
+	const c = await prisma.contractor.findUnique({ where: { id } });
+	if (!c) return { ok: false, message: 'That contractor is no longer on the list.' };
+	const phone = toE164(input.phone);
+	if (!phone) return { ok: false, message: 'Enter a US mobile number (10 digits), or a number starting with +.' };
+	const newNumber = phone !== c.phone;
+	if (newNumber && input.consent === c.consentMethod) return { ok: false, message: 'A new number needs a new record of how they agreed to texts at that number.' };
+	const consentChanged = input.consent !== c.consentMethod;
+	try {
+		await prisma.$transaction(async (tx) => {
+			await tx.contractor.update({
+				where: { id },
+				data: {
+					name: input.name,
+					company: input.company || null,
+					phone,
+					consentMethod: input.consent,
+					...(consentChanged ? { consentAt: new Date(), consentById: actorId } : {}),
+					// A new number hasn't replied STOP; any waiting "Which well?" belongs to the old one.
+					...(newNumber ? { optedOutAt: null, pendingEventId: null, pendingChoices: [] } : {})
+				}
+			});
+			await tx.auditEvent.create({ data: { actorId, action: 'contractor_edited', resource: 'Contractor', resourceId: id, metadata: { numberChanged: newNumber, consentChanged } } });
+		});
+	} catch (e) {
+		if (isUniqueClash(e)) return { ok: false, message: 'Another contractor already has that mobile number.' };
+		throw e;
+	}
+	return { ok: true };
+}
+
+/** Only a contractor who was never texted: past texts and repair reports stay on their issues. */
+export async function removeContractor(id: string, actorId: string): Promise<Result> {
+	const c = await prisma.contractor.findUnique({ where: { id }, include: { _count: { select: { workOrders: true, events: true } } } });
+	if (!c) return { ok: false, message: 'That contractor is no longer on the list.' };
+	if (c._count.workOrders || c._count.events) return { ok: false, message: `${c.name} has been texted before, so they stay on the list to keep their texts on the issues.` };
+	await prisma.$transaction([
+		prisma.contractor.delete({ where: { id } }),
+		prisma.auditEvent.create({ data: { actorId, action: 'contractor_removed', resource: 'Contractor', resourceId: id } })
+	]);
+	return { ok: true };
+}
+
 /** One of a reply's pictures, for the media route. Admins only. */
 export async function mediaUrl(eventId: string, n: number): Promise<string | null> {
 	const event = await prisma.jobEvent.findUnique({ where: { id: eventId }, select: { mediaUrls: true } });

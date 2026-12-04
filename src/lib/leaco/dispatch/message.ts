@@ -38,9 +38,26 @@ export function composeText(description: string, location: Located | null): stri
 	return plainText([`LeaCo: ${body}`, ...fixedLines(location)].join('\n'));
 }
 
-/** The description used when Claude can't draft one: the issue line and its detail, as the dashboard has them. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "2026-11-25" → "Nov 25". */
+export function shortDate(isoDay: string): string {
+	const [, m, d] = isoDay.split('-').map(Number);
+	return m && d ? `${MONTHS[m - 1]} ${d}` : isoDay;
+}
+
+/**
+ * The description used when Claude can't draft one, e.g. "Myers Langlie Mattix Unit 273, a
+ * producing well on the Myers Langlie Mattix Unit: shut down right now. First seen Nov 25. The
+ * dashboard flags it as soon as it is shut down." The issue label is left out when the detail
+ * already says it.
+ */
 export function templateDescription(f: DispatchFacts): string {
-	const what = f.wellKind ? `${f.well} (${f.wellKind}${f.lease ? `, ${f.lease}` : ''})` : f.well;
+	const what = f.wellKind ? `${f.well}, ${f.wellKind === 'injector' ? 'an injector' : 'a producing well'}${f.lease ? ` on the ${f.lease}` : ''}` : f.well;
+	// "(Amplified)" names our data source; it means nothing to a contractor.
+	const trimmed = f.detail.trim().replace(/\s*\(Amplified\)/gi, '').replace(/\.+$/, '');
+	const detail = trimmed.charAt(0).toLowerCase() + trimmed.slice(1);
+	const label = f.issue.toLowerCase();
+	const problem = detail.toLowerCase().startsWith(label) ? detail : `${label}, ${detail}`;
 	const why = f.whyFlagged ? ` ${f.whyFlagged}.` : '';
-	return `${what}: ${f.issue.toLowerCase()}. ${f.detail.replace(/\.?\s*$/, '.')}${why}`;
+	return `${what}: ${problem}. First seen ${shortDate(f.firstSeen)}.${why}`;
 }

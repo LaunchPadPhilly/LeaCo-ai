@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildFacts, KIND_RULE, recentReadings, ruleSentence } from '../../src/lib/leaco/dispatch/facts';
 import { composeText, fixedLines, NO_LOCATION_LINE, plainText, REPLY_LINE, STOP_LINE, templateDescription } from '../../src/lib/leaco/dispatch/message';
 import { choicePrompt, keyword, parseChoice, phoneText, toE164 } from '../../src/lib/leaco/dispatch/replies';
 import type { IssueKind } from '../../src/lib/leaco/issues/conditions';
 import { defaultRules, mergeRules } from '../../src/lib/leaco/issues/rules';
-import { twilioSignature, verifyTwilio } from '../../src/lib/server/sms/twilio';
+import { sendText, textingConfigured, twilioSignature, verifyTwilio } from '../../src/lib/server/sms/twilio';
 
 const KINDS = Object.keys(KIND_RULE) as IssueKind[];
 const LOC = { lat: 32.512345678, lon: -103.198765432 };
@@ -88,9 +88,23 @@ describe('dispatch message', () => {
 	it('has a fixed template for when Claude cannot draft', () => {
 		const f = buildFacts({ issue: issue('STUCK'), lease: 'Myers Langlie Mattix Unit', asset: { kind: 'injector', ...LOC }, live: null, rules: defaultRules() });
 		const t = templateDescription(f);
-		expect(t).toContain('MLM-204-INJ (injector, Myers Langlie Mattix Unit): not taking water.');
-		expect(t).toContain('Took no water on Nov 29');
-		expect(t).toContain('The dashboard flags it');
+		expect(t).toBe(
+			'MLM-204-INJ, an injector on the Myers Langlie Mattix Unit: not taking water, took no water on Nov 29 after 980 bbl on Nov 26. First seen Nov 29. The dashboard flags it when the daily report shows it not taking water.'
+		);
+	});
+
+	it('does not repeat the issue name the detail already gives, and says "as soon as" for a zero threshold', () => {
+		const f = buildFacts({
+			issue: { ...issue('SHUTDOWN', { assetName: 'Myers Langlie Mattix Unit 273', detail: 'Shut down right now (Amplified)' }), firstSeenAt: '2026-11-25T10:00:00Z' },
+			lease: 'Myers Langlie Mattix Unit',
+			asset: { kind: 'well', ...LOC },
+			live: null,
+			rules: defaultRules()
+		});
+		expect(templateDescription(f)).toBe(
+			'Myers Langlie Mattix Unit 273, a producing well on the Myers Langlie Mattix Unit: shut down right now. First seen Nov 25. The dashboard flags it as soon as it is shut down.'
+		);
+		expect(ruleSentence('SHUTDOWN', mergeRules([{ key: 'well_shutdown', enabled: true, threshold: 6, option: null }]))).toBe('The dashboard flags it after it has been shut down for 6 hours');
 	});
 });
 
@@ -151,5 +165,55 @@ describe('Twilio signature', () => {
 		expect(verifyTwilio(null, '/api/sms/inbound', params)).toBe(false);
 		delete process.env.TWILIO_AUTH_TOKEN;
 		expect(verifyTwilio(good, '/api/sms/inbound', params)).toBe(false);
+	});
+});
+
+describe('Twilio sender', () => {
+	const env = { ...process.env };
+	afterEach(() => {
+		process.env = { ...env };
+		vi.unstubAllGlobals();
+	});
+
+	/** Send once with a fake Twilio and return the form it posted. */
+	async function sentForm(): Promise<URLSearchParams> {
+		let body = new URLSearchParams();
+		vi.stubGlobal('fetch', async (_url: unknown, init: { body: URLSearchParams }) => {
+			body = init.body;
+			return new Response(JSON.stringify({ sid: 'SM1', status: 'queued' }), { status: 201 });
+		});
+		expect(await sendText('+15055550142', 'hi')).toEqual({ ok: true, sid: 'SM1', status: 'queued' });
+		return body;
+	}
+
+	it('is not set up without a sender', () => {
+		process.env.TWILIO_ACCOUNT_SID = 'AC1';
+		process.env.TWILIO_AUTH_TOKEN = 'secret';
+		delete process.env.TWILIO_MESSAGING_SERVICE_SID;
+		delete process.env.TWILIO_FROM_NUMBER;
+		expect(textingConfigured()).toBe(false);
+		process.env.TWILIO_FROM_NUMBER = '555-0142';
+		expect(textingConfigured()).toBe(false);
+	});
+
+	it('sends from the number when there is no Messaging Service', async () => {
+		process.env.TWILIO_ACCOUNT_SID = 'AC1';
+		process.env.TWILIO_AUTH_TOKEN = 'secret';
+		delete process.env.TWILIO_MESSAGING_SERVICE_SID;
+		process.env.TWILIO_FROM_NUMBER = '+1 (505) 555-0100';
+		expect(textingConfigured()).toBe(true);
+		const form = await sentForm();
+		expect(form.get('From')).toBe('+15055550100');
+		expect(form.get('MessagingServiceSid')).toBeNull();
+	});
+
+	it('prefers the Messaging Service when both are set', async () => {
+		process.env.TWILIO_ACCOUNT_SID = 'AC1';
+		process.env.TWILIO_AUTH_TOKEN = 'secret';
+		process.env.TWILIO_MESSAGING_SERVICE_SID = 'MG1';
+		process.env.TWILIO_FROM_NUMBER = '+15055550100';
+		const form = await sentForm();
+		expect(form.get('MessagingServiceSid')).toBe('MG1');
+		expect(form.get('From')).toBeNull();
 	});
 });

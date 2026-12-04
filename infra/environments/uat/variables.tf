@@ -39,12 +39,17 @@ variable "web_secret_keys" {
   # AMPLIFIED_API_KEY: the /dashboard Amplified connector runs in the web container
   # (src/lib/server/leaco/amplifiedSync.ts). The key is already in uat/leaco/app for the mcp
   # container, so listing it here cannot fail task start.
+  # ANTHROPIC_API_KEY and TWILIO_*: Text contractor on the Issues page (src/lib/server/dispatch,
+  # src/lib/server/sms). Put all four in uat/leaco/app BEFORE applying this, or task start fails.
+  # TWILIO_FROM_NUMBER is deliberately not listed: UAT sends through the Messaging Service.
   default = [
     "AMPLIFIED_API_KEY",
+    "ANTHROPIC_API_KEY",
     "DATABASE_URL",
     "GOOGLE_ALLOWED_DOMAIN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
     "INITIAL_ADMIN_EMAIL",
     "MCP_OAUTH_ISSUER_URL", "MCP_OAUTH_SCOPES", "MCP_PUBLIC_URL", "MCP_SERVER_TOKEN",
+    "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_MESSAGING_SERVICE_SID",
   ]
 }
 

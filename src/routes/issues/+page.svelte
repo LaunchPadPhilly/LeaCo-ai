@@ -216,13 +216,7 @@
 		{#if data.canChange && tab !== 'resolved'}
 			<span class="acts">
 				{#if tab === 'open' || tab === 'sent'}
-					<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Text again…' : 'Text contractor…'}</button>
-				{/if}
-				{#if tab === 'open'}
-					<form method="POST" action="?/contractor" use:enhance={submitted}>
-						<input type="hidden" name="id" value={r.id} />
-						<button type="submit" class="btn" disabled={busy}>Contractor sent</button>
-					</form>
+					<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Send again' : 'Send to contractor'}</button>
 				{/if}
 				{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
 				{#if tab !== 'open'}
@@ -279,6 +273,15 @@
 	</li>
 {/snippet}
 
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && (texting || archiving)) {
+			texting = null;
+			archiving = null;
+		}
+	}}
+/>
+
 <svelte:head>
 	<title>Issues · {appConfig.displayName}</title>
 </svelte:head>
@@ -288,8 +291,9 @@
 		<div class="title">
 			<h1>Issues</h1>
 			<p>
-				Everything the Overview flags.{data.canChange ? ' Mark what you’ve sent a contractor to, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
+				Everything the Overview flags.{data.canChange ? ' Send an issue to a contractor by text, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
 				<a href="/issues/rules">{data.canChange ? 'Change when issues open' : 'When issues open'}</a>
+				{#if data.canChange}· <a href="/issues/contractors">Contractors</a>{/if}
 			</p>
 		</div>
 
@@ -418,7 +422,7 @@
 					<form method="POST" action="?/text" use:enhance={sentText}>
 						<input type="hidden" name="id" value={texting.id} />
 						<div class="phead">
-							<h2 id="text-title">Text a contractor about {texting.name}</h2>
+							<h2 id="text-title">Send {texting.name} to a contractor</h2>
 							<button type="button" class="x" aria-label="Close" onclick={() => (texting = null)}>
 								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
 							</button>
@@ -432,9 +436,14 @@
 								{/each}
 								<option value="">New contractor…</option>
 							</select>
+							<p class="small">
+								{data.contractors.length
+									? 'Saved contractors are listed first. New contractor… asks for their details and saves them for next time.'
+									: 'No saved contractors yet. The first one you send to is saved here for next time.'}
+							</p>
 							{#if contractorId === ''}
 								<label class="note">Name<input name="name" required maxlength="120" bind:value={newName} autocomplete="off" /></label>
-								<label class="note">Company <span class="small">(optional)</span><input name="company" maxlength="120" bind:value={newCompany} autocomplete="off" /></label>
+								<label class="note"><span>Company <span class="small">(optional)</span></span><input name="company" maxlength="120" bind:value={newCompany} autocomplete="off" /></label>
 								<label class="note">Mobile number<input name="phone" type="tel" inputmode="tel" required maxlength="24" placeholder="(505) 555-0142" bind:value={newPhone} autocomplete="off" /></label>
 								<label class="note">How did they agree to texts?<input name="consent" required minlength="3" maxlength="200" placeholder="Said yes on the phone, Dec 4" bind:value={newConsent} autocomplete="off" /></label>
 								<p class="small">Only text people who said yes. Carriers require a record of it.</p>
@@ -442,24 +451,31 @@
 						</fieldset>
 						<div class="note">
 							<div class="msghead">
-								<label for="text-msg">Message · drafted by Claude</label>
+								<label for="text-msg">Message{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
 								<button type="button" class="linkbtn" disabled={drafting} onclick={() => texting && loadDraft(texting.id)}>Redraft</button>
 							</div>
-							<textarea id="text-msg" name="description" rows="5" maxlength="600" required bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
+							<textarea id="text-msg" name="description" rows="7" maxlength="600" required bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
 							<p class="small" id="text-msg-note" aria-live="polite">{draftNote}</p>
 						</div>
 						{#if draftFixed.length}
-							<div class="fixedlines">
-								<span class="small">Added to every text:</span>
+							<details class="fixedlines">
+								<summary class="small">+ location, map link, reply and STOP lines (added to every text)</summary>
 								<pre>{draftFixed.join('\n')}</pre>
-							</div>
+							</details>
 						{/if}
-						<div class="pacts">
+						<p class="small">It comes from LeaCo’s number and marks the issue contractor sent. Their reply lands on this issue, under Contractor sent.</p>
+						<div class="pacts sticky">
 							<button type="submit" class="btn primary" disabled={busy || drafting || !data.texting.sms || !draftText.trim()}>Send text</button>
 							<button type="button" class="btn" onclick={() => (texting = null)}>Cancel</button>
 						</div>
-						<p class="small">It comes from LeaCo’s number and marks the issue contractor sent. Their reply lands on this issue, under Contractor sent.</p>
 					</form>
+					{#if data.issues.find((i) => i.id === texting?.id)?.status !== 'CONTRACTOR_SENT'}
+						<form method="POST" action="?/contractor" class="marksent" use:enhance={sentText}>
+							<input type="hidden" name="id" value={texting.id} />
+							<span class="small">Already reached them another way?</span>
+							<button type="submit" class="linkbtn" disabled={busy}>Mark as sent without texting</button>
+						</form>
+					{/if}
 				</aside>
 			{/if}
 
@@ -488,11 +504,11 @@
 							<label class="date">On <input type="date" name="returnOn" bind:value={returnOn} min={new Date().toISOString().slice(0, 10)} /> <span class="small">(optional)</span></label>
 						</fieldset>
 						<label class="note">Note <span class="small">(optional)</span><textarea name="note" rows="2" maxlength="500" bind:value={note}></textarea></label>
-						<div class="pacts">
+						<p class="small">Archiving only takes it off the open list and the Overview. The well’s status on the map and in the numbers doesn’t change. Who archived it, and why, goes in the activity log.</p>
+						<div class="pacts sticky">
 							<button type="submit" class="btn primary" disabled={busy}>Archive</button>
 							<button type="button" class="btn" onclick={() => (archiving = null)}>Cancel</button>
 						</div>
-						<p class="small">Archiving only takes it off the open list and the Overview. The well’s status on the map and in the numbers doesn’t change. Who archived it, and why, goes in the activity log.</p>
 					</form>
 				</aside>
 			{/if}
@@ -589,9 +605,6 @@
 		align-items: start;
 	}
 
-	.layout.with-panel {
-		grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
-	}
 
 	.list {
 		display: grid;
@@ -934,12 +947,44 @@
 
 	.panel {
 		background: var(--ops-panel);
-		border: 2px solid var(--ops-accent);
-		border-radius: var(--ops-radius);
-		padding: 18px;
+		border-left: 2px solid var(--ops-accent);
+		padding: 18px 20px 0;
 		box-shadow: var(--ops-shadow-float);
+		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 50;
+		width: min(480px, 100vw);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		display: grid;
+		align-content: start;
+		gap: 10px;
+	}
+
+	.pacts.sticky {
 		position: sticky;
-		top: 16px;
+		bottom: 0;
+		padding: 12px 0 16px;
+		background: var(--ops-panel);
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.marksent {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px;
+		padding-bottom: 18px;
+	}
+
+	.marksent .small {
+		display: inline;
+	}
+
+	.panel textarea {
+		min-height: 150px;
 	}
 
 	.panel form {
@@ -1183,7 +1228,12 @@
 
 	.fixedlines {
 		display: grid;
-		gap: 4px;
+		gap: 6px;
+	}
+
+	.fixedlines summary {
+		display: list-item;
+		cursor: pointer;
 	}
 
 	.fixedlines pre {
@@ -1249,6 +1299,25 @@
 		--step: var(--ops-good);
 	}
 
+	/* Mid widths: "first seen" and the buttons go under the issue, so the name and description keep room. */
+	@media (min-width: 761px) and (max-width: 1280px) {
+		li {
+			grid-template-columns: auto 26px minmax(150px, 1fr) minmax(0, 2fr);
+		}
+
+		li.nopick {
+			grid-template-columns: 26px minmax(150px, 1fr) minmax(0, 2fr);
+		}
+
+		.when {
+			grid-column: -3;
+		}
+
+		.acts {
+			grid-column: -2;
+		}
+	}
+
 	@media (max-width: 1000px) {
 		.where {
 			grid-template-columns: minmax(0, 1fr);
@@ -1262,21 +1331,14 @@
 			display: grid;
 		}
 
-		.layout.with-panel {
-			grid-template-columns: minmax(0, 1fr);
-		}
-
 		.panel {
-			position: fixed;
 			left: 0;
-			right: 0;
-			bottom: 0;
 			top: auto;
-			z-index: 50;
-			max-height: 85vh;
-			overflow-y: auto;
+			width: auto;
+			max-height: 88vh;
+			border-left: 0;
+			border-top: 1px solid var(--ops-accent);
 			border-radius: 16px 16px 0 0;
-			border-width: 1px;
 		}
 	}
 
