@@ -38,6 +38,66 @@ export function folderOf(path: string): string {
 	return index === -1 ? '' : path.slice(0, index);
 }
 
+// --- Sync scope ------------------------------------------------------------------------
+
+/**
+ * Which files under the root the sync reads. The folder list is configuration, not code: it
+ * names the client's folders, and this repository is public. It comes from the environment
+ * secret as DOCUMENTS_INCLUDE_FOLDERS (a JSON array of folder paths relative to the root).
+ */
+export type SyncScope = {
+	/** Lower-cased folder paths, no leading or trailing slash. Empty means every folder. */
+	includeFolders: string[];
+	/** Files larger than this are listed and recorded but never downloaded. */
+	maxFileBytes: number;
+};
+
+export const DEFAULT_MAX_FILE_MB = 50;
+
+/** Map files are small and the map needs them wherever they sit, so they ignore the folder list. */
+const ALWAYS_INCLUDED = /\.(kmz|kml)$/i;
+
+const normalizeFolder = (folder: string) =>
+	folder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+
+/**
+ * Parses the two optional settings. Both unset reproduces the old behaviour (every folder,
+ * 50 MB cap). A malformed value throws: syncing everything by accident is the failure this
+ * setting exists to prevent.
+ */
+export function parseSyncScope(env: { DOCUMENTS_INCLUDE_FOLDERS?: string; DOCUMENTS_MAX_FILE_MB?: string }): SyncScope {
+	let includeFolders: string[] = [];
+	const rawFolders = env.DOCUMENTS_INCLUDE_FOLDERS?.trim();
+	if (rawFolders) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(rawFolders);
+		} catch {
+			throw new Error('DOCUMENTS_INCLUDE_FOLDERS must be a JSON array of folder paths, e.g. ["Engineering","Land/Maps"].');
+		}
+		if (!Array.isArray(parsed) || parsed.some((f) => typeof f !== 'string')) {
+			throw new Error('DOCUMENTS_INCLUDE_FOLDERS must be a JSON array of strings.');
+		}
+		includeFolders = [...new Set((parsed as string[]).map(normalizeFolder).filter(Boolean))];
+		if (includeFolders.length === 0) throw new Error('DOCUMENTS_INCLUDE_FOLDERS lists no folders; leave it unset to read every folder.');
+	}
+
+	let maxFileMb = DEFAULT_MAX_FILE_MB;
+	const rawMax = env.DOCUMENTS_MAX_FILE_MB?.trim();
+	if (rawMax) {
+		maxFileMb = Number(rawMax);
+		if (!Number.isFinite(maxFileMb) || maxFileMb <= 0) throw new Error('DOCUMENTS_MAX_FILE_MB must be a positive number of megabytes.');
+	}
+	return { includeFolders, maxFileBytes: Math.round(maxFileMb * 1_048_576) };
+}
+
+/** Whether a file (path relative to the root) is read by the sync. */
+export function inScope(path: string, scope: Pick<SyncScope, 'includeFolders'>): boolean {
+	if (scope.includeFolders.length === 0 || ALWAYS_INCLUDED.test(path)) return true;
+	const lower = path.toLowerCase();
+	return scope.includeFolders.some((folder) => lower.startsWith(`${folder}/`));
+}
+
 /** Pure diff between a Dropbox listing and the stored top-level documents. */
 export function planChanges(root: Pick<DropboxRoot, 'pathLower'>, files: DropboxFile[], existing: ExistingDocument[], force = false): ChangePlan {
 	const byId = new Map(existing.map((doc) => [doc.sourceFileId, doc]));

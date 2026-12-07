@@ -2,7 +2,19 @@
  * When the dashboard opens an issue (Issues → Rules, DESIGN.md). Each rule has a default; a
  * row in LeacoIssueRule overrides it. Only admins change rules. Pure: no server imports.
  */
-export const RULE_KEYS = ['well_shutdown', 'well_idle', 'device_offline', 'ticket', 'injector_stuck', 'water_drop', 'report_late'] as const;
+export const RULE_KEYS = [
+	'well_shutdown',
+	'well_idle',
+	'device_offline',
+	'ticket',
+	'well_note_conflict',
+	'injector_stuck',
+	'injector_under_capacity',
+	'injector_no_volume',
+	'injector_bad_gauge',
+	'water_drop',
+	'report_late'
+] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
 
 export type TicketPriority = 'p1_p2' | 'p1' | 'any';
@@ -16,7 +28,7 @@ export type RuleDef = {
 	title: string;
 	/** "Open an issue after {n} hours shut down", with {n} replaced by the threshold field. */
 	sentence: string;
-	unit: 'hours' | 'reports' | 'percent' | 'hour-of-day' | null;
+	unit: 'hours' | 'reports' | 'percent' | 'hour-of-day' | 'days' | 'psi' | null;
 	min: number;
 	max: number;
 	help: string;
@@ -68,6 +80,19 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		help: 'Tickets with no priority count under “Any priority”.',
 		default: { enabled: true, threshold: null, option: 'any' }
 	},
+	// The four rules below come from the checks in Greg's daily morning report (Dropbox "Daily
+	// Reports"), built from the Amplified data the sync already reads.
+	well_note_conflict: {
+		key: 'well_note_conflict',
+		group: 'wells',
+		title: 'A well runs against a shut-in note',
+		sentence: 'Open an issue when a well ran but its latest pumper note says to keep it shut in',
+		unit: null,
+		min: 0,
+		max: 0,
+		help: 'For example, running under a “shut in due to leaking surface casing” note. Either the note is out of date or the well should be off: both are worth checking.',
+		default: { enabled: true, threshold: null, option: null }
+	},
 	injector_stuck: {
 		key: 'injector_stuck',
 		group: 'injectors',
@@ -78,6 +103,39 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		max: 0,
 		help: 'Injectors the report lists as idle don’t count.',
 		default: { enabled: true, threshold: null, option: null }
+	},
+	injector_under_capacity: {
+		key: 'injector_under_capacity',
+		group: 'injectors',
+		title: 'An injector stays far below its best',
+		sentence: 'Open an issue after {n} days in a row under 10% of its best day this month',
+		unit: 'days',
+		min: 1,
+		max: 30,
+		help: 'Only injectors that took at least 500 bbl on some day this month: one that never took water is planned, not lost capacity.',
+		default: { enabled: true, threshold: 5, option: null }
+	},
+	injector_no_volume: {
+		key: 'injector_no_volume',
+		group: 'injectors',
+		title: 'An injector shows pressure but no volume',
+		sentence: 'Open an issue after {n} days with injection pressure but no volume reading',
+		unit: 'days',
+		min: 1,
+		max: 30,
+		help: 'It may be taking water its meter doesn’t record, and unmetered water is also unbilled water. Needs at least 100 psi.',
+		default: { enabled: true, threshold: 3, option: null }
+	},
+	injector_bad_gauge: {
+		key: 'injector_bad_gauge',
+		group: 'injectors',
+		title: 'An injection pressure reading is impossible',
+		sentence: 'Open an issue when an injector reads above {n} psi',
+		unit: 'psi',
+		min: 500,
+		max: 10000,
+		help: 'Usually a bad pressure gauge rather than a real pressure.',
+		default: { enabled: true, threshold: 3000, option: null }
 	},
 	water_drop: {
 		key: 'water_drop',
