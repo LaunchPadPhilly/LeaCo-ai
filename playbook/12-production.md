@@ -13,6 +13,13 @@ Production differs from UAT by five variable defaults and the state key. Nothing
 
 ### 1. Create the production root
 
+> **LeaCo:** done in the repo (`infra/environments/production`, PR "infra: add the production
+> environment root"). It is a copy of the **UAT** root, not `example`, because UAT has grown
+> since (Dropbox and Amplified keys, hourly sync, RDS-secret credentials, company sign-in
+> domains). It differs from UAT only by the table below plus: Text contractor keys are not in
+> `web_secret_keys` yet, and `terraform.tfvars` starts parked. Run the EVIDENCE 12.1 checks
+> against it; step 8 then commits nothing new for the root.
+
 ```bash
 cp -r infra/environments/example infra/environments/production
 ```
