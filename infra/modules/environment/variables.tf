@@ -283,6 +283,18 @@ variable "ingest_schedule_expression" {
   default     = "rate(15 minutes)"
 }
 
+variable "ingest_task_cpu" {
+  description = "CPU units for the scheduled document sync task (a RunTask override; the mcp service keeps task_cpu). Must pair validly with ingest_task_memory on Fargate."
+  type        = string
+  default     = "1024"
+}
+
+variable "ingest_task_memory" {
+  description = "Memory (MiB) for the scheduled document sync task. Large PDFs need more than the service's 1 GB; Node's heap is capped at 75% of this so running out is logged."
+  type        = string
+  default     = "2048"
+}
+
 variable "ingest_alert_email" {
   description = "Email for the sync alarms (SNS subscription; AWS sends a confirmation first). Never committed: export TF_VAR_ingest_alert_email. null = no topic, no alarms."
   type        = string
