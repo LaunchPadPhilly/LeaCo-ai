@@ -15,7 +15,8 @@
 		{ key: 'users', label: 'Users' },
 		{ key: 'agents', label: 'Agents' },
 		{ key: 'clients', label: 'Connected apps' },
-		{ key: 'activity', label: 'Activity log' }
+		{ key: 'activity', label: 'Activity log' },
+		{ key: 'texting', label: 'Texting' }
 	] as const;
 	type Screen = (typeof SCREENS)[number]['key'];
 	const DEFAULT: Screen = 'users';
@@ -41,7 +42,8 @@
 		users: data.users.length,
 		agents: data.agents.filter((a) => !a.revokedAt).length,
 		clients: data.clients.filter((c) => !c.disabledAt).length,
-		activity: null
+		activity: null,
+		texting: null
 	});
 
 	/** What each scope lets a person (or agent) read in AI clients. */
@@ -102,7 +104,9 @@
 		issue_brought_back: 'Issue brought back',
 		issue_returned: 'Issue returned on its date',
 		issue_resolved: 'Issue resolved',
-		issue_rule_changed: 'Issue rule changed'
+		issue_rule_changed: 'Issue rule changed',
+		texting_trial_on: 'Twilio trial mode turned on',
+		texting_trial_off: 'Twilio trial mode turned off'
 	};
 	const actionLabel = (a: string) => ACTION_LABEL[a] ?? a.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
 
@@ -359,7 +363,7 @@
 					<li>It can only read what’s switched on for them on the Users screen.</li>
 				</ol>
 			</section>
-		{:else}
+		{:else if activeScreen === 'activity'}
 			<p class="lede">Every sign-in, access change, token, issue change and refused attempt.</p>
 			<nav class="ranges" aria-label="Period">
 				{#each RANGES as r (r.key)}
@@ -435,11 +439,54 @@
 					</section>
 				</aside>
 			</div>
+		{:else if activeScreen === 'texting'}
+			<section class="card texting" aria-labelledby="texting-title">
+				<h2 id="texting-title">Texting contractors</h2>
+				<p class="muted">
+					{data.texting.configured
+						? 'Twilio is set up on this server, so admins can text issues to contractors from the Issues page.'
+						: 'Twilio isn’t set up on this server (keys missing), so Send is off on the Issues page.'}
+				</p>
+				<div class="setting">
+					<div>
+						<b>Twilio trial mode</b>
+						<p class="muted">
+							For a Twilio free trial, which only sends Twilio’s sample messages, to numbers verified in Twilio. When it’s on, the Send panel has a “Use trial template” button
+							that sends Twilio’s sample appointment reminder instead of LeaCo’s message. Turn it off once the Twilio account is upgraded.
+						</p>
+					</div>
+					<form method="POST" action="?/setTextingTrial" use:enhance>
+						<input type="hidden" name="on" value={data.texting.trial ? 'false' : 'true'} />
+						<button type="submit" class="switch" role="switch" aria-checked={data.texting.trial} aria-label="Twilio trial mode">
+							<span class="track" aria-hidden="true"><span class="knob"></span></span>{data.texting.trial ? 'On' : 'Off'}
+						</button>
+					</form>
+				</div>
+			</section>
 		{/if}
 	</main>
 </div>
 
 <style>
+	.texting {
+		display: grid;
+		gap: 14px;
+		max-width: 760px;
+	}
+
+	.texting .setting {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 24px;
+		padding-top: 14px;
+		border-top: 1px solid var(--ops-line);
+	}
+
+	.texting .setting p {
+		margin-top: 4px;
+	}
+
 	.admin {
 		min-height: auto;
 	}
