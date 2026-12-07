@@ -81,8 +81,8 @@ Then force-redeploy both services (section C). **EVIDENCE 14.D** — the dry-run
 and `STABLE`.
 
 **`repair` only checks the string's shape (encoding, port format) — it cannot tell you the
-password itself is stale.** RDS rotates a managed master password on its own schedule with
-no warning, and `repair` will happily report `Already well-formed; nothing to change` on a
+password itself is stale.** RDS rotates a managed master password every 7 days (see the
+secret's `NextRotationDate`), and `repair` will happily report `Already well-formed; nothing to change` on a
 `DATABASE_URL` holding a password Postgres no longer accepts. The actual symptom is both
 `web` and `mcp` logging the same error on completely unrelated requests:
 
@@ -130,6 +130,51 @@ every MCP tool call simultaneously both times it has happened, since `web` and `
 the one `DATABASE_URL`. Re-run the compare script after redeploying; `MATCH: true` is the
 actual proof, not just a clean deploy.
 
+### Preventing it: read the password from the RDS secret (UAT since Dec 2026)
+
+UAT went down on 2026-12-01 when AWS rotated the master password at 06:34 UTC and
+`DATABASE_URL` still held the old one. With `db_credentials_from_rds_secret = true` (the UAT
+default), the containers no longer use a copy:
+
+- ECS injects `DB_USERNAME` and `DB_PASSWORD` from the RDS-managed secret's own `username` and
+  `password` keys at every task start, beside `DB_HOST`, `DB_PORT`, `DB_NAME` and
+  `DB_SECRET_ARN` as plain environment (`infra/modules/environment/locals.tf`). The deploy's
+  migration task and the scheduled sync start fresh, so they always get the current password.
+- The running `web` and `mcp` servers re-read the password from that secret with the task role,
+  cached for one minute (`src/lib/server/rdsPassword.ts`). After a rotation, new connections
+  use the new password within a minute, with no redeploy.
+- When `DB_HOST` and `DB_PASSWORD` are set they win over `DATABASE_URL`
+  (`src/lib/server/databaseUrl.ts`). `DATABASE_URL` stays in the secret for local tooling and as
+  a fallback, but a stale value there no longer matters.
+
+**Turning it on (once):** the order matters, because the deploy's migration task needs the new
+task definitions.
+
+1. Merge the change into `dev`.
+2. Terraform apply from an up-to-date checkout (section G, with `TF_VAR_ingest_alert_email`
+   exported). Expect both task definitions **replaced** (an intended replacement: they gain
+   `DB_*`), two policy changes on the execution role and one new task-role policy, and nothing
+   destroyed besides the old task-definition revisions. `terraform.tfvars` pins the image that is
+   already running, so the new revisions change nothing until the deploy.
+3. Promote `dev` to `uat` (or force-redeploy both services, section C). The migration task then
+   connects with the injected credential.
+
+**Check it:**
+
+```bash
+aws ecs describe-task-definition --task-definition <slug>-uat-web \
+  --query 'taskDefinition.containerDefinitions[0].{env:environment[].name,secrets:secrets[].name}'
+MSYS_NO_PATHCONV=1 aws logs tail /ecs/<slug>-uat-web --since 30m | grep -c AuthenticationFailed   # 0
+```
+
+The first lists `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_SECRET_ARN` and the secrets
+`DB_USERNAME`, `DB_PASSWORD`. If `[db] could not re-read the RDS secret` appears in a log, the
+task role lacks `secretsmanager:GetSecretValue` on the RDS secret: the server then keeps the
+password it started with, which works until the next rotation.
+
+**EVIDENCE 14.D2**: the task definition's `DB_*` names, and zero `AuthenticationFailed` lines
+after the next rotation (the secret's `NextRotationDate`).
+
 ## E. Run a schema migration or a one-off command inside the VPC
 
 RDS is private; never run `db:deploy` from a workstation.
@@ -162,7 +207,7 @@ MSYS_NO_PATHCONV=1 aws logs tail /ecs/<slug>-uat-mcp --since 15m
 ```
 
 Add `"--force"` to the command only to re-index every file (after a parser change). The
-hourly schedule (section L) never uses it. A manual run while a scheduled one is in
+15-minute schedule (section L) never uses it. A manual run while a scheduled one is in
 progress steps aside with `ALREADY_RUNNING`. Add any new script to `Dockerfile.mcp`
 alongside the files it imports.
 
@@ -229,7 +274,7 @@ and the `bootstrap_admin_self_heal` activity event.
 
 ```bash
 terraform -chdir=infra/environments/uat init -backend-config=../../my.backend.hcl
-terraform -chdir=infra/environments/uat plan -out tf.plan | grep -E '^Plan:|must be replaced|will be destroyed'
+terraform -chdir=infra/environments/uat plan -no-color -out tf.plan | grep -E '^Plan:|must be replaced|will be destroyed'
 ```
 
 Apply only when the plan contains no replacement or destroy you did not decide on. A
@@ -237,7 +282,7 @@ change to `web_secret_keys`/`mcp_secret_keys` re-registers task definitions but 
 move the services: follow with `aws ecs update-service --task-definition <family>` for each.
 
 **Stop if the plan changes `aws_ecs_task_definition.mcp` and you did not mean to.** The
-hourly ingestion schedule (section L) runs the latest revision of the `mcp` family, so a
+15-minute ingestion schedule (section L) runs the latest revision of the `mcp` family, so a
 Terraform-registered revision carrying an old `image_uris` pin would become what scheduled
 runs use, until the next deploy registers a newer one.
 
@@ -279,48 +324,72 @@ line is the bug.
 - **Environment state lost:** the S3 bucket is versioned; restore the previous object version of `environments/<env>/terraform.tfstate`.
 - **Repository transferred to another owner:** the OIDC subject changes. Re-run Play 06 step 3 and re-apply `global`, or every deploy fails at assume-role.
 
-## L. Scheduled ingestion (hourly, incremental)
+## L. Scheduled ingestion (every 15 minutes, incremental)
 
-EventBridge Scheduler starts `scripts/ingest-documents.ts` in the `mcp` family every hour
+EventBridge Scheduler starts `scripts/ingest-documents.ts` in the `mcp` family every 15 minutes
 (`infra/modules/environment/ingest-schedule.tf`, enabled per environment root with
-`ingest_schedule_enabled`). Each run lists Drive and fetches only new or changed files. A
-quiet hour writes nothing but its sync record. The schedule never passes `--force`, and
-runs never overlap: a run that finds another in progress logs `sync.skipped_already_running`
-and exits 0.
+`ingest_schedule_enabled`; UAT defaults to `true`). Each run lists the Dropbox folder
+(ADR 0003) and reads only new or changed files; new subfolders inside the root folder are
+picked up the same way. A quiet run writes nothing but its sync record. The schedule
+never passes `--force`, and runs never overlap: a run that finds another in progress logs
+`outcome: SKIPPED` and exits 3, which does not alert.
+
+The task definition is given without a revision, so each run uses the latest `mcp`
+revision, which is the image of the last deploy. A deploy that changes the sync code takes
+effect at the next run.
+
+The deployed dashboard's LeaCo land layers (Winkler Ranch boundary and planned features,
+Oncor, ONEOK) are read from the KMZ placemarks this sync stores, so a new or edited KMZ in
+Dropbox reaches the map within one run plus five minutes. **Once, after the deploy that
+stores every part of a multi-part placemark** (pads and ponds as point plus outline, the
+765 kV route's 20 lines), start one manual run with `--force` (section E) so the KMZs
+already stored are read again; their content hash has not changed, so a normal run skips
+them. Until then pads and ponds show as points only.
 
 **Enable or change it:** section G, with `TF_VAR_ingest_alert_email` exported. The first
-apply creates the schedule, its IAM role, a dead-letter queue and, with an email set, an SNS
-topic plus three alarms. AWS emails a subscription confirmation, and no alert is delivered
-until someone clicks it.
+apply creates the schedule, its IAM role, a dead-letter queue, two log metric filters and,
+with an email set, an SNS topic plus three alarms. AWS emails a subscription confirmation,
+and no alert is delivered until someone clicks it. Cost is a minute or two of one task every
+15 minutes (96 runs a day), a few dollars a month.
+
+The schedule's first run is 15 minutes after the apply. Until a run has logged, the
+`<slug>-uat-ingest-missed` alarm has no data, counts that as missed, and goes to ALARM within a
+minute of the apply, so the first email after confirming is a false alert (the other two alarms
+report OK). It clears at the first run. To clear it at once, start one manual run (section E): it
+logs the same `ingest.run` line, and the alarm returns to OK within a few minutes. The same
+happens after a pause and resume.
 
 **Check it is running:**
 
 ```bash
 aws scheduler get-schedule --name <slug>-uat-ingest --query '{state:State,expr:ScheduleExpression}'
-MSYS_NO_PATHCONV=1 aws logs filter-log-events --log-group-name /ecs/<slug>-uat-mcp \
-  --start-time $(( ($(date +%s) - 3*3600) * 1000 )) --filter-pattern '{ $.event = "ingest.run" }' \
-  --query 'events[].message' --output text | tr '\t' '\n' | tail -5
+MSYS_NO_PATHCONV=1 aws logs filter-log-events --log-group-name /ecs/<slug>-uat-mcp   --start-time $(( ($(date +%s) - 3*3600) * 1000 )) --filter-pattern '{ $.event = "ingest.run" }'   --query 'events[].message' --output text | tr '	' '
+' | tail -5
 ```
 
-Each run logs one `ingest.run` line with its outcome and counts, never file titles. The
-`document_source_changes` MCP tool should report `upToDate: true` within an hour of a Drive
-change.
+Each run (scheduled or manual) logs one `ingest.run` JSON line with its outcome (`OK`,
+`PARTIAL`, `FAILED`, `SKIPPED`) and counts, never file names. The
+`document_source_changes` MCP tool should report no pending changes within 15 minutes of a
+Dropbox change.
 
 **Alerts** (email, sent on entering ALARM and again on recovery):
-- `<slug>-uat-ingest-failed`: a run failed, partially failed (some files could not be
-  parsed), or crashed. Read its `ingest.run` line and the MCP tool `document_source_status`.
-  `AUTH_FAILED` or `NOT_SHARED` usually means the service-account key or the folder share
-  changed (ADR 0001 section 7).
+- `<slug>-uat-ingest-failed`: a run failed, or some files could not be read (`PARTIAL`).
+  Read its `ingest.run` line, the full log of that task, and the MCP tool
+  `document_source_status`. `reason: AUTH_FAILED` usually means the Dropbox refresh token
+  was revoked or the app unlinked (Play 03b, Rotation); `NOT_FOUND` means the root folder
+  was unshared or deleted. A file that failed is retried only when it changes, so a
+  `PARTIAL` alarm clears on the next run.
 - `<slug>-uat-ingest-missed`: no run has logged for three hours. The schedule may be
-  disabled, or tasks may be failing to start: check `aws ecs list-tasks --cluster
-  <slug>-uat-cluster --started-by scheduled-ingest --desired-status STOPPED`, then
-  `describe-tasks` for the `stoppedReason`.
+  disabled, or tasks may be failing to start. List recent stopped tasks with `aws ecs
+  list-tasks --cluster <slug>-uat-cluster --family <slug>-uat-mcp --desired-status
+  STOPPED`, then `describe-tasks` for the `stoppedReason` (scheduled ones have
+  `group: scheduled-ingest`).
 - `<slug>-uat-ingest-dlq`: the scheduler could not call RunTask after its retries. The
   reason is in the queue: `aws sqs receive-message --queue-url "$(terraform -chdir=infra/environments/uat output -raw ingest_dlq_url)" --attribute-names All --message-attribute-names All`.
 
 **Pause or resume:** set `ingest_schedule_enabled = false` (or back to `true`) in the
-environment root and apply via section G. Pausing removes the schedule, its role, the queue
-and the alarms. Manual runs (section E) keep working either way.
+environment root and apply via section G. Pausing removes the schedule, its role, the
+queue, the metric filters and the alarms. Manual runs (section E) keep working either way.
 
 **EVIDENCE 14.L**: the `get-schedule` output showing `ENABLED`, and at least one
 `ingest.run` line logged after the apply (from the filter command above).

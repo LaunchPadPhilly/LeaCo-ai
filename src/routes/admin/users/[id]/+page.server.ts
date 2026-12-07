@@ -1,10 +1,11 @@
-import { error } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import { prisma } from '$lib/server/prisma';
 import { scopeToWireFormat } from '$lib/server/mcp/scopes';
 import { deriveAccountStatus } from '$lib/server/userStatus';
+import { removeUser } from '$lib/server/userRemoval';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, locals }) => {
 	const user = await prisma.user.findUnique({
 		where: { id: params.id },
 		include: {
@@ -35,7 +36,8 @@ export const load: PageServerLoad = async ({ params }) => {
 			displayName: user.displayName,
 			status: deriveAccountStatus(user.status, Boolean(hasValidSession)),
 			lastLoginAt: user.lastLoginAt,
-			isAdmin: user.roles.some((userRole) => userRole.role.name === 'ADMIN')
+			isAdmin: user.roles.some((userRole) => userRole.role.name === 'ADMIN'),
+			isSelf: locals.user?.id === user.id
 		},
 		scopeHistory: user.mcpScopes.map((grant) => ({
 			scope: scopeToWireFormat(grant.scope),
@@ -53,6 +55,7 @@ export const load: PageServerLoad = async ({ params }) => {
 			lastUsedAt: token.lastUsedAt
 		})),
 		auditEvents: auditEvents.map((event) => ({
+			id: event.id,
 			action: event.action,
 			createdAt: event.createdAt,
 			metadata: event.metadata
@@ -106,6 +109,18 @@ export const actions: Actions = {
 		});
 
 		return { success: true };
+	},
+
+	removeUser: async ({ locals, params }) => {
+		const actingUserId = requireAdmin(locals);
+		// Never yourself, which also means the site can never be left with no admin.
+		if (params.id === actingUserId) return fail(400, { message: 'You cannot remove yourself.' });
+
+		const user = await prisma.user.findUnique({ where: { id: params.id }, select: { status: true } });
+		if (!user) throw error(404, 'User not found');
+		if (user.status !== 'DISABLED') await removeUser(params.id, actingUserId);
+
+		throw redirect(303, '/admin?screen=users');
 	}
 };
 

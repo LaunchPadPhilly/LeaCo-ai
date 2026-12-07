@@ -1,29 +1,29 @@
 :root {
-	--warm-50: #fdf8f3;
-	--warm-100: #f7ece1;
-	--warm-200: #edd9c4;
-	--warm-300: #ddb894;
-	--warm-500: #b4653a;
-	--warm-600: #97502c;
-	--warm-700: #7a3f23;
-	--ink-900: #2b1c14;
-	--ink-700: #4d3a2e;
-	--ink-500: #7a6558;
-	--surface: #fffdfb;
-	--border: #e8d9c9;
-	--success-bg: #e8f2e4;
-	--success-fg: #3d6b31;
-	--danger-bg: #fbe9e5;
-	--danger-fg: #a03520;
+	--warm-50: #f4f3ef;
+	--warm-100: #e6f0f3;
+	--warm-200: #ddd9cf;
+	--warm-300: #c9c4b8;
+	--warm-500: #0b6a87;
+	--warm-600: #084d63;
+	--warm-700: #063a4b;
+	--ink-900: #1b2127;
+	--ink-700: #3d454d;
+	--ink-500: #59626b;
+	--surface: #ffffff;
+	--border: #ddd9cf;
+	--success-bg: #e4f1e7;
+	--success-fg: #23733a;
+	--danger-bg: #fbe9e7;
+	--danger-fg: #b42318;
 	--radius: 10px;
-	--shadow: 0 1px 2px rgb(43 28 20 / 6%), 0 4px 16px rgb(43 28 20 / 6%);
-	--focus: 0 0 0 3px rgb(180 101 58 / 35%);
+	--shadow: 0 1px 2px rgb(27 33 39 / 6%), 0 4px 16px rgb(27 33 39 / 6%);
+	--focus: 0 0 0 3px rgb(11 106 135 / 35%);
 
 	/* Elevation scale — --shadow-1 aliases the original --shadow so nothing already
 	   using --shadow changes; --shadow-2/-3 are new, for the redesigned components. */
 	--shadow-1: var(--shadow);
-	--shadow-2: 0 2px 6px rgb(43 28 20 / 8%), 0 10px 24px rgb(43 28 20 / 10%);
-	--shadow-3: 0 4px 10px rgb(43 28 20 / 10%), 0 20px 40px rgb(43 28 20 / 14%);
+	--shadow-2: 0 2px 6px rgb(27 33 39 / 8%), 0 10px 24px rgb(27 33 39 / 10%);
+	--shadow-3: 0 4px 10px rgb(27 33 39 / 10%), 0 20px 40px rgb(27 33 39 / 14%);
 
 	/* Spacing scale, 4px base. */
 	--space-1: 0.25rem;
@@ -59,22 +59,22 @@
 
 @media (prefers-color-scheme: dark) {
 	:root {
-		--warm-50: #241a14;
-		--warm-100: #2e211a;
-		--warm-200: #3d2c22;
-		--warm-300: #5c4232;
-		--warm-500: #d08a5c;
-		--warm-600: #e0a074;
-		--warm-700: #eab88f;
-		--ink-900: #f6ece3;
-		--ink-700: #dcc9b8;
-		--ink-500: #a99283;
-		--surface: #2a1e17;
-		--border: #453227;
-		--success-bg: #23331f;
-		--success-fg: #a8d199;
-		--danger-bg: #3a1f19;
-		--danger-fg: #f0a894;
+		--warm-50: #15191d;
+		--warm-100: #1d2a31;
+		--warm-200: #2b3238;
+		--warm-300: #46505a;
+		--warm-500: #5fb3cc;
+		--warm-600: #82c6da;
+		--warm-700: #a6d7e6;
+		--ink-900: #eef0f2;
+		--ink-700: #c8cdd2;
+		--ink-500: #939ba3;
+		--surface: #1c2126;
+		--border: #333b42;
+		--success-bg: #1c3324;
+		--success-fg: #9bd6a6;
+		--danger-bg: #3a1f22;
+		--danger-fg: #f2a69b;
 		--shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 25%);
 		--shadow-2: 0 2px 6px rgb(0 0 0 / 32%), 0 10px 24px rgb(0 0 0 / 30%);
 		--shadow-3: 0 4px 10px rgb(0 0 0 / 36%), 0 20px 40px rgb(0 0 0 / 40%);
@@ -88,47 +88,47 @@
  * over the OS setting once the user has picked one, in either direction.
  */
 :root[data-theme='dark'] {
-	--warm-50: #241a14;
-	--warm-100: #2e211a;
-	--warm-200: #3d2c22;
-	--warm-300: #5c4232;
-	--warm-500: #d08a5c;
-	--warm-600: #e0a074;
-	--warm-700: #eab88f;
-	--ink-900: #f6ece3;
-	--ink-700: #dcc9b8;
-	--ink-500: #a99283;
-	--surface: #2a1e17;
-	--border: #453227;
-	--success-bg: #23331f;
-	--success-fg: #a8d199;
-	--danger-bg: #3a1f19;
-	--danger-fg: #f0a894;
+	--warm-50: #15191d;
+	--warm-100: #1d2a31;
+	--warm-200: #2b3238;
+	--warm-300: #46505a;
+	--warm-500: #5fb3cc;
+	--warm-600: #82c6da;
+	--warm-700: #a6d7e6;
+	--ink-900: #eef0f2;
+	--ink-700: #c8cdd2;
+	--ink-500: #939ba3;
+	--surface: #1c2126;
+	--border: #333b42;
+	--success-bg: #1c3324;
+	--success-fg: #9bd6a6;
+	--danger-bg: #3a1f22;
+	--danger-fg: #f2a69b;
 	--shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 25%);
 	--shadow-2: 0 2px 6px rgb(0 0 0 / 32%), 0 10px 24px rgb(0 0 0 / 30%);
 	--shadow-3: 0 4px 10px rgb(0 0 0 / 36%), 0 20px 40px rgb(0 0 0 / 40%);
 }
 
 :root[data-theme='light'] {
-	--warm-50: #fdf8f3;
-	--warm-100: #f7ece1;
-	--warm-200: #edd9c4;
-	--warm-300: #ddb894;
-	--warm-500: #b4653a;
-	--warm-600: #97502c;
-	--warm-700: #7a3f23;
-	--ink-900: #2b1c14;
-	--ink-700: #4d3a2e;
-	--ink-500: #7a6558;
-	--surface: #fffdfb;
-	--border: #e8d9c9;
-	--success-bg: #e8f2e4;
-	--success-fg: #3d6b31;
-	--danger-bg: #fbe9e5;
-	--danger-fg: #a03520;
-	--shadow: 0 1px 2px rgb(43 28 20 / 6%), 0 4px 16px rgb(43 28 20 / 6%);
-	--shadow-2: 0 2px 6px rgb(43 28 20 / 8%), 0 10px 24px rgb(43 28 20 / 10%);
-	--shadow-3: 0 4px 10px rgb(43 28 20 / 10%), 0 20px 40px rgb(43 28 20 / 14%);
+	--warm-50: #f4f3ef;
+	--warm-100: #e6f0f3;
+	--warm-200: #ddd9cf;
+	--warm-300: #c9c4b8;
+	--warm-500: #0b6a87;
+	--warm-600: #084d63;
+	--warm-700: #063a4b;
+	--ink-900: #1b2127;
+	--ink-700: #3d454d;
+	--ink-500: #59626b;
+	--surface: #ffffff;
+	--border: #ddd9cf;
+	--success-bg: #e4f1e7;
+	--success-fg: #23733a;
+	--danger-bg: #fbe9e7;
+	--danger-fg: #b42318;
+	--shadow: 0 1px 2px rgb(27 33 39 / 6%), 0 4px 16px rgb(27 33 39 / 6%);
+	--shadow-2: 0 2px 6px rgb(27 33 39 / 8%), 0 10px 24px rgb(27 33 39 / 10%);
+	--shadow-3: 0 4px 10px rgb(27 33 39 / 10%), 0 20px 40px rgb(27 33 39 / 14%);
 }
 
 /*
@@ -144,9 +144,9 @@
 	--warm-100: #33373e;
 	--warm-200: #3f434c;
 	--warm-300: #565b66;
-	--warm-500: #d08a5c;
-	--warm-600: #e0a074;
-	--warm-700: #eab88f;
+	--warm-500: #5fb3cc;
+	--warm-600: #82c6da;
+	--warm-700: #a6d7e6;
 	--ink-900: #edeef0;
 	--ink-700: #c5c9d0;
 	--ink-500: #8b909a;
@@ -169,7 +169,7 @@
 
 body {
 	margin: 0;
-	font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	background: var(--warm-50);
 	color: var(--ink-900);
 	line-height: 1.6;
@@ -196,12 +196,17 @@ p {
 	margin: 0 0 1rem;
 }
 
-a {
+/*
+ * Element rules below that would leak into the LeaCo operations view are scoped with
+ * :where(:not(.ops *)): zero added specificity, so nothing else in the app changes, but the
+ * dashboard (src/lib/components/ops/ops.css) keeps its own look.
+ */
+a:where(:not(.ops *)) {
 	color: var(--warm-600);
 	text-underline-offset: 2px;
 }
 
-a:hover {
+a:where(:not(.ops *)):hover {
 	color: var(--warm-700);
 }
 
@@ -224,28 +229,178 @@ a:hover {
 	border-bottom: 1px solid var(--border);
 }
 
+/* Direction A header (DESIGN.md): brand, then the nav from the left, Sign out at the right. */
 .site-header__inner {
-	max-width: 68rem;
+	max-width: 1360px;
 	margin: 0 auto;
-	padding: 0.85rem 1.25rem;
+	padding: 0 24px;
+	min-height: 56px;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.75rem 1.25rem;
+	gap: 0 24px;
 	align-items: center;
 }
 
 .site-header__brand {
-	font-weight: 650;
+	font-size: 16px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
 	color: var(--ink-900);
 	text-decoration: none;
-	margin-right: auto;
 }
 
 .site-header__nav {
+	flex: 1;
 	display: flex;
 	flex-wrap: wrap;
 	gap: 1rem;
 	align-items: center;
+}
+
+.site-header__signout {
+	margin-left: auto;
+}
+
+/*
+ * Form controls, direction A (DESIGN.md; canvas artboards "Issue rules", "Map with status key").
+ * Every selector is wrapped in :where() so it has no specificity: a page or component that
+ * styles its own control still wins. Colors come from --control-* so the light-only LeaCo
+ * screens (.ops, ops.css) can pin them while the rest of the app follows the theme.
+ */
+:root {
+	--control-on: var(--warm-500);
+	--control-bg: var(--surface);
+	--control-border: var(--warm-300);
+	--control-mark: var(--surface);
+	--control-ink: var(--ink-900);
+}
+
+:where(input[type='checkbox'], input[type='radio']) {
+	appearance: none;
+	-webkit-appearance: none;
+	flex-shrink: 0;
+	display: inline-grid;
+	place-content: center;
+	width: 20px;
+	height: 20px;
+	margin: 0;
+	vertical-align: -5px;
+	border: 1.5px solid var(--control-border);
+	border-radius: 4px;
+	background: var(--control-bg);
+	cursor: pointer;
+	transition:
+		background-color var(--motion-fast) var(--ease-standard),
+		border-color var(--motion-fast) var(--ease-standard);
+}
+
+:where(input[type='radio']) {
+	border-radius: 50%;
+}
+
+/* The tick (and the radio dot) is drawn with a mask, so it takes the theme's colors. */
+:where(input[type='checkbox'], input[type='radio'])::before {
+	content: '';
+	width: 12px;
+	height: 12px;
+	background: var(--control-mark);
+	transform: scale(0);
+	transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+:where(input[type='checkbox'])::before {
+	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.2 4.8 9 10 3.4' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.2 4.8 9 10 3.4' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+:where(input[type='checkbox']:indeterminate)::before {
+	-webkit-mask: none;
+	mask: none;
+	height: 2px;
+	border-radius: 1px;
+	transform: scale(1);
+}
+
+:where(input[type='radio'])::before {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+}
+
+:where(input[type='checkbox']:checked, input[type='checkbox']:indeterminate, input[type='radio']:checked) {
+	background-color: var(--control-on);
+	border-color: var(--control-on);
+}
+
+:where(input[type='checkbox']:checked, input[type='radio']:checked)::before {
+	transform: scale(1);
+}
+
+:where(input[type='checkbox'], input[type='radio']):hover:not(:disabled) {
+	border-color: var(--control-on);
+}
+
+:where(input, select, textarea):focus-visible {
+	outline: 2.5px solid var(--control-on);
+	outline-offset: 2px;
+}
+
+:where(input[type='checkbox'], input[type='radio']):disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+/* Text-like fields and dropdowns: a white field with a thin warm border. */
+:where(
+		input:not([type='checkbox'], [type='radio'], [type='range'], [type='hidden'], [type='color'], [type='file'], [type='submit'], [type='button']),
+		select,
+		textarea
+	) {
+	min-height: 40px;
+	padding: 0 10px;
+	border: 1px solid var(--control-border);
+	border-radius: 6px;
+	background-color: var(--control-bg);
+	color: var(--control-ink);
+	font: inherit;
+}
+
+:where(textarea) {
+	padding: 8px 10px;
+}
+
+:where(input, select, textarea):disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+/* Number fields: no browser spinner arrows; the keyboard's arrow keys still step the value. */
+:where(input[type='number']) {
+	appearance: textfield;
+	-moz-appearance: textfield;
+	font-variant-numeric: tabular-nums;
+}
+
+:where(input[type='number'])::-webkit-inner-spin-button,
+:where(input[type='number'])::-webkit-outer-spin-button {
+	-webkit-appearance: none;
+	margin: 0;
+}
+
+/* Dropdowns: the browser arrow is replaced by one chevron that reads on light and dark. */
+:where(select) {
+	appearance: none;
+	-webkit-appearance: none;
+	padding-right: 32px;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%238a929a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 11px center;
+	background-size: 12px 8px;
+	cursor: pointer;
+}
+
+:where(select)::-ms-expand {
+	display: none;
 }
 
 .card {
@@ -286,7 +441,7 @@ a:hover {
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
 }
 
-button,
+button:where(:not(.ops *)),
 .button {
 	font: inherit;
 	font-weight: 550;
@@ -308,15 +463,15 @@ button,
 	transform: scale(var(--press-scale, 1));
 }
 
-button:hover:not(:disabled),
+button:where(:not(.ops *)):hover:not(:disabled),
 .button:hover {
 	background: var(--warm-700);
 	color: #fff;
 }
 
-button:focus-visible,
+button:where(:not(.ops *)):focus-visible,
 .button:focus-visible,
-a:focus-visible {
+a:where(:not(.ops *)):focus-visible {
 	outline: none;
 	box-shadow: var(--focus);
 }
@@ -327,7 +482,7 @@ a:focus-visible {
  * Swap to a muted fill with body-text colour so the label survives; both values are
  * theme variables, so this holds in dark mode too.
  */
-button:disabled,
+button:where(:not(.ops *)):disabled,
 .button:disabled {
 	opacity: 1;
 	background: var(--warm-100);
@@ -362,21 +517,21 @@ button:disabled,
 	overflow-x: auto;
 }
 
-table {
+table:where(:not(.ops *)) {
 	width: 100%;
 	border-collapse: collapse;
 	font-size: 0.95rem;
 }
 
-th,
-td {
+th:where(:not(.ops *)),
+td:where(:not(.ops *)) {
 	text-align: left;
 	padding: 0.7rem 0.85rem;
 	border-bottom: 1px solid var(--border);
 	white-space: nowrap;
 }
 
-th {
+th:where(:not(.ops *)) {
 	font-size: 0.78rem;
 	text-transform: uppercase;
 	letter-spacing: 0.06em;
@@ -384,7 +539,7 @@ th {
 	font-weight: 650;
 }
 
-tbody tr:hover {
+tbody tr:where(:not(.ops *)):hover {
 	background: var(--warm-100);
 }
 

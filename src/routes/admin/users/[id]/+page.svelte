@@ -5,7 +5,8 @@
 	import { screenEnter, screenExit } from '$lib/motion';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
+	let confirmingRemove = $state(false);
 
 	function formatDate(value: Date | string | null) {
 		return value ? new Date(value).toLocaleString() : '—';
@@ -19,7 +20,7 @@
 			case 'inactive':
 				return { label: 'Inactive', cls: 'badge badge--off' };
 			case 'disabled':
-				return { label: 'Disabled', cls: 'badge badge--warn' };
+				return { label: 'Removed', cls: 'badge badge--warn' };
 			default:
 				return { label: 'Invited', cls: 'badge' };
 		}
@@ -108,7 +109,7 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each data.scopeHistory as grant (grant.scope + grant.grantedAt)}
+						{#each data.scopeHistory as grant (grant.scope)}
 							<tr>
 								<td>{grant.scope}</td>
 								<td>
@@ -139,7 +140,7 @@
 						<tr><th>Action</th><th>When</th></tr>
 					</thead>
 					<tbody>
-						{#each data.auditEvents as event (event.action + event.createdAt)}
+						{#each data.auditEvents as event (event.id)}
 							<tr>
 								<td>{event.action}</td>
 								<td>{formatDate(event.createdAt)}</td>
@@ -150,4 +151,32 @@
 			</div>
 		{/if}
 	</section>
+
+	{#if !data.user.isSelf}
+		<section class="card" aria-labelledby="remove-title">
+			<div class="card__title"><h2 id="remove-title">Remove user</h2></div>
+			{#if form && 'message' in form && form.message}<p class="muted" role="alert">{form.message}</p>{/if}
+			{#if data.user.status === 'disabled'}
+				<p class="muted">Removed. They can't sign in, and their AI apps are disconnected. To let them back in, invite {data.user.email} again from the Users screen, then grant their access.</p>
+			{:else}
+				<p class="muted">Signs {data.user.email} out everywhere, disconnects their AI apps, and takes away their admin role and all data access. They can't sign in again, even from an allowed domain, until they're invited again.</p>
+				{#if confirmingRemove}
+					<form method="POST" action="?/removeUser" use:enhance class="remove-actions">
+						<button class="button--danger" use:pressable type="submit">Yes, remove {data.user.displayName ?? data.user.email}</button>
+						<button type="button" use:pressable onclick={() => (confirmingRemove = false)}>Cancel</button>
+					</form>
+				{:else}
+					<button class="button--danger" use:pressable type="button" onclick={() => (confirmingRemove = true)}>Remove user</button>
+				{/if}
+			{/if}
+		</section>
+	{/if}
 </div>
+
+<style>
+	.remove-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+</style>

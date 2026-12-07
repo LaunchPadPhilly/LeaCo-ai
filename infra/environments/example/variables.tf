@@ -1,6 +1,6 @@
 variable "aws_region" {
   type    = string
-  default = "__AWS_REGION__"
+  default = "us-east-1"
 }
 
 variable "environment" {
@@ -12,25 +12,25 @@ variable "environment" {
 variable "name_prefix" {
   description = "Prefix for every resource in this environment. Convention: <slug> for production, <slug>-uat for UAT."
   type        = string
-  default     = "__PROJECT_SLUG__-uat"
+  default     = "leaco-uat"
 }
 
 variable "repository" {
   description = "Repository tag applied to every resource."
   type        = string
-  default     = "__GITHUB_REPO__"
+  default     = "LeaCo-ai"
 }
 
 variable "domain_name" {
   description = "Hostname the ALB certificate is issued for. The registrar CNAME is placed by hand (see infra/README.md)."
   type        = string
-  default     = "uat.__PRIMARY_DOMAIN__"
+  default     = "leaco-uat.launchpadinc.org"
 }
 
 variable "app_secret_name" {
   description = "Secrets Manager secret holding the flat JSON of runtime keys. Terraform creates the container only; values are always human-written."
   type        = string
-  default     = "uat/__PROJECT_SLUG__/app"
+  default     = "uat/leaco/app"
 }
 
 variable "web_secret_keys" {
@@ -53,7 +53,7 @@ variable "mcp_secret_keys" {
 variable "db_name" {
   description = "Initial database name. Must match the path segment of DATABASE_URL in the secret."
   type        = string
-  default     = "__PROJECT_SLUG__"
+  default     = "leaco"
 }
 
 variable "db_engine_version" {
@@ -84,4 +84,28 @@ variable "image_uris" {
   description = "ECR image URIs pinned to a 40-hex git SHA, e.g. { web = \"<acct>.dkr.ecr.<region>.amazonaws.com/<slug>-web:<sha>\", mcp = ... }. Bring-up/recovery baseline only: CI owns task-definition revisions after that."
   type        = map(string)
   default     = {}
+}
+
+variable "ingest_schedule_enabled" {
+  description = "Hourly Dropbox document sync via EventBridge Scheduler (Play 14 section L)."
+  type        = bool
+  default     = false
+}
+
+variable "ingest_alert_email" {
+  description = "Where sync alarms are emailed. Never commit it: export TF_VAR_ingest_alert_email. Unset = no alarms."
+  type        = string
+  default     = null
+}
+
+variable "db_credentials_from_rds_secret" {
+  description = "Read the database credential from the RDS-managed master secret instead of DATABASE_URL (Play 14 section D)."
+  type        = bool
+  default     = false
+}
+
+variable "google_allowed_email_domains" {
+  description = "Company email domains (comma-separated) whose Google-verified addresses may sign in without an invite. For companies not on Google Workspace; see SECURITY.md."
+  type        = string
+  default     = ""
 }

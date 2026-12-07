@@ -1,41 +1,32 @@
 <script lang="ts">
 	import { appConfig } from '$lib/appConfig';
-	import NavCard from '$lib/components/ui/NavCard.svelte';
+	import DashboardScreen from '$lib/components/ops/DashboardScreen.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 </script>
 
 <svelte:head>
-	<title>{appConfig.displayName}</title>
+	<title>{data.signedIn ? `LeaCo Operations · ${appConfig.displayName}` : appConfig.displayName}</title>
 </svelte:head>
 
-<div class="page page--narrow">
-	{#if !data.signedIn}
+{#if data.signedIn}
+	<!-- Signed-in home is the LeaCo operations dashboard, under the normal app header. -->
+	<DashboardScreen dashboard={data.dashboard} setAside={data.setAside} />
+{:else}
+	<div class="page page--narrow">
 		<div class="card hero">
-			<span class="eyebrow">{appConfig.displayName}</span>
-			<h1>Your organization's data, queryable by people and by AI agents</h1>
+			<span class="eyebrow">LeaCo Operations</span>
+			<h1>What needs fixing, and where, every morning.</h1>
 			<p class="muted">
-				Internal data platform with Google Workspace sign-in, admin-granted data scopes, and a
-				read-only MCP server that AI clients connect to with OAuth. Sign in with your Workspace
+				Well status, water injected, production and land for every LeaCo property, from
+				Amplified and the daily reports, on one screen. Sign in with your LeaCo Google Workspace
 				account to continue.
 			</p>
 			<a class="button" href="/api/auth/google/login">Sign in with Google</a>
 		</div>
-	{:else}
-		<h1>Welcome</h1>
-		<p class="muted">
-			This is the template's placeholder home. Replace it with the client's first data page, and
-			point the signed-in redirect in <code>src/routes/+page.server.ts</code> at it.
-		</p>
-		<div class="grid">
-			<NavCard href="/settings" title="Settings" description="Your scopes, connected AI clients, and appearance." />
-			{#if data.isAdmin}
-				<NavCard href="/admin" title="Admin" description="Agent tokens, connected apps, activity log, and users." />
-			{/if}
-		</div>
-	{/if}
-</div>
+	</div>
+{/if}
 
 <style>
 	.hero {
@@ -44,11 +35,5 @@
 
 	.hero h1 {
 		font-size: var(--fs-display);
-	}
-
-	.grid {
-		display: grid;
-		gap: var(--space-3);
-		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
 	}
 </style>

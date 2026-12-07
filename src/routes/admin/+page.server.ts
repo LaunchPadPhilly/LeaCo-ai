@@ -1,5 +1,4 @@
 import { error, fail } from '@sveltejs/kit';
-import { env } from '$env/dynamic/private';
 import { prisma } from '$lib/server/prisma';
 import { requireAdminApi } from '$lib/server/auth/guards';
 import { createAgentToken } from '$lib/server/mcp/agentTokens';
@@ -273,31 +272,24 @@ export const actions: Actions = {
 			return fail(400, { screen: 'users', message: 'Enter a valid email address.' });
 		}
 
-		// An invite to a domain Google login itself would reject is a dead end —
-		// catch that here instead of leaving a stuck "Invited" row nobody can ever
-		// turn into "Active".
-		const allowedDomains = (env.GOOGLE_ALLOWED_DOMAIN ?? '')
-			.split(',')
-			.map((domain) => domain.trim().toLowerCase())
-			.filter(Boolean);
-		const domain = email.split('@')[1];
-		if (allowedDomains.length > 0 && !allowedDomains.includes(domain)) {
-			return fail(400, {
-				screen: 'users',
-				message: `${domain} isn't an allowed Workspace domain — they wouldn't be able to sign in.`
-			});
-		}
-
+		// Any address may be invited: the invite itself is what lets someone outside
+		// GOOGLE_ALLOWED_DOMAIN sign in (src/lib/server/auth/loginPolicy.ts). They still need
+		// a Google account for that exact address, and the OAuth client must be External
+		// and published (Play 03).
 		const existing = await prisma.user.findUnique({ where: { email } });
-		if (existing) {
+		if (existing && existing.status !== 'DISABLED') {
 			return fail(400, {
 				screen: 'users',
 				message: `${email} is already a user here (status: ${existing.status.toLowerCase()}).`
 			});
 		}
 
-		const invited = await prisma.user.create({ data: { email, status: 'INVITED' } });
-		await logAudit(actingUser.id, 'user_invited', invited.id, { email });
+		// Inviting a removed person (src/lib/server/userRemoval.ts) restores sign-in, with no access
+		// until an admin grants it.
+		const invited = existing
+			? await prisma.user.update({ where: { id: existing.id }, data: { status: 'INVITED' } })
+			: await prisma.user.create({ data: { email, status: 'INVITED' } });
+		await logAudit(actingUser.id, existing ? 'user_reinvited' : 'user_invited', invited.id, { email });
 
 		const signInUrl = new URL('/api/auth/google/login', url.origin).toString();
 		const result = await sendInviteEmail({ to: email, invitedByEmail: actingUser.email, signInUrl });

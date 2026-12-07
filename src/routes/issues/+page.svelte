@@ -1,0 +1,1373 @@
+<script lang="ts">
+	import '$lib/components/ops/ops.css';
+	import { deserialize, enhance } from '$app/forms';
+	import { page } from '$app/state';
+	import { appConfig } from '$lib/appConfig';
+	import { dayText, INJECTOR_KINDS, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { groupByLocation, leaseOf, NO_LEASE, OTHER, propertyOf } from '$lib/leaco/issues/locations';
+	import type { PageProps } from './$types';
+
+	let { data, form }: PageProps = $props();
+
+	type Tab = 'open' | 'sent' | 'archived' | 'resolved';
+	const TABS: { key: Tab; label: string; status: string }[] = [
+		{ key: 'open', label: 'Open', status: 'OPEN' },
+		{ key: 'sent', label: 'Contractor sent', status: 'CONTRACTOR_SENT' },
+		{ key: 'archived', label: 'Archived', status: 'ARCHIVED' },
+		{ key: 'resolved', label: 'Resolved, last 7 days', status: 'RESOLVED' }
+	];
+	const tab = $derived<Tab>((TABS.find((t) => t.key === page.url.searchParams.get('tab'))?.key ?? 'open') as Tab);
+	const counts = $derived(Object.fromEntries(TABS.map((t) => [t.key, data.issues.filter((i) => i.status === t.status).length])) as Record<Tab, number>);
+	const tabRows = $derived(
+		data.issues
+			.filter((i) => i.status === TABS.find((t) => t.key === tab)!.status)
+			.sort((a, b) => (tab === 'resolved' ? (b.resolvedAt ?? '').localeCompare(a.resolvedAt ?? '') : a.firstSeenAt.localeCompare(b.firstSeenAt)))
+	);
+
+	/* Filters, kept in the URL so a filtered list can be shared: kind of issue, then location. */
+	type KindFilter = 'all' | 'wells' | 'injectors' | 'tickets';
+	const KINDS: { key: KindFilter; label: string }[] = [
+		{ key: 'all', label: 'All kinds' },
+		{ key: 'wells', label: 'Wells' },
+		{ key: 'injectors', label: 'Injectors' },
+		{ key: 'tickets', label: 'Tickets' }
+	];
+	const kindSel = $derived<KindFilter>(KINDS.find((k) => k.key === page.url.searchParams.get('kind'))?.key ?? 'all');
+	const locSel = $derived(page.url.searchParams.get('loc'));
+	const leaseSel = $derived(page.url.searchParams.get('lease'));
+	const ofKind = (r: (typeof data.issues)[number]) =>
+		kindSel === 'all' ||
+		(kindSel === 'tickets' ? r.kind === 'TICKET' : kindSel === 'injectors' ? INJECTOR_KINDS.has(r.kind) : r.kind !== 'TICKET' && !INJECTOR_KINDS.has(r.kind) && r.assetKey !== 'ALL' && r.assetKey !== 'REPORTS');
+	const kindRows = $derived(tabRows.filter(ofKind));
+	const rows = $derived(kindRows.filter((r) => (!locSel || propertyOf(r) === locSel) && (!leaseSel || leaseOf(r) === leaseSel)));
+	const groups = $derived(groupByLocation(rows, data.locations));
+	/** Properties and leases are always listed, except the catch-alls when nothing is in them. */
+	const shownLocations = $derived(
+		data.locations
+			.filter((l) => l.property !== OTHER || countAt(l.property) > 0)
+			.map((l) => ({ ...l, leases: l.leases.filter((lease) => (lease !== NO_LEASE && lease !== OTHER) || countAt(l.property, lease) > 0) }))
+	);
+	const countAt = (property: string, lease?: string) => kindRows.filter((r) => propertyOf(r) === property && (lease === undefined || leaseOf(r) === lease)).length;
+
+	/** This page's URL with some query values changed (null removes one). */
+	function withParams(patch: Record<string, string | null>): string {
+		const q = new URLSearchParams(page.url.searchParams);
+		for (const [k, v] of Object.entries(patch)) {
+			if (v === null) q.delete(k);
+			else q.set(k, v);
+		}
+		const text = q.toString();
+		return text ? `?${text}` : page.url.pathname;
+	}
+
+	let selected = $state<string[]>([]);
+	/** Ids the archive panel will archive; null when it's closed. */
+	let archiving = $state<string[] | null>(null);
+	let reason = $state<string>('NOT_URGENT');
+	let returnOn = $state('');
+	let note = $state('');
+	let busy = $state(false);
+
+	$effect(() => {
+		void tab;
+		void kindSel;
+		void locSel;
+		void leaseSel;
+		selected = [];
+		archiving = null;
+		texting = null;
+	});
+
+	const nameOf = (id: string) => data.issues.find((i) => i.id === id)?.assetName ?? '';
+	const archiveTitle = $derived(archiving ? (archiving.length === 1 ? `Archive ${nameOf(archiving[0])}?` : `Archive ${archiving.length} issues?`) : '');
+
+	function openArchive(ids: string[]) {
+		texting = null;
+		archiving = ids;
+		reason = 'NOT_URGENT';
+		returnOn = '';
+		note = '';
+	}
+	const toggle = (id: string, on: boolean) => (selected = on ? [...selected, id] : selected.filter((s) => s !== id));
+	const allOn = $derived(rows.length > 0 && rows.every((r) => selected.includes(r.id)));
+
+	const submitted = () => {
+		busy = true;
+		return async ({ update }: { update: () => Promise<void> }) => {
+			await update();
+			busy = false;
+			selected = [];
+			archiving = null;
+		};
+	};
+
+	/* Text contractor: the panel, its draft (Claude, or the fixed template), and who it goes to. */
+	let texting = $state<{ id: string; name: string } | null>(null);
+	let draftText = $state('');
+	let draftByClaude = $state(false);
+	let draftFixed = $state<string[]>([]);
+	let drafting = $state(false);
+	let draftFailed = $state(false);
+	let contractorId = $state('');
+	let newName = $state('');
+	let newCompany = $state('');
+	let newPhone = $state('');
+	let newConsent = $state('');
+
+	/** Run a page action from code (not a form) and return its data, or null when it failed. */
+	async function action(name: string, fields: Record<string, string>): Promise<Record<string, unknown> | null> {
+		const body = new FormData();
+		for (const [k, v] of Object.entries(fields)) body.set(k, v);
+		try {
+			const res = await fetch(`?/${name}`, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
+			const result = deserialize(await res.text());
+			return result.type === 'success' ? (result.data ?? {}) : null;
+		} catch {
+			return null;
+		}
+	}
+
+	async function loadDraft(id: string) {
+		drafting = true;
+		draftFailed = false;
+		const data = await action('draft', { id });
+		if (texting?.id !== id) return; // closed, or moved to another issue meanwhile
+		const draft = data?.draft as { text: string; byClaude: boolean; fixed: string[] } | undefined;
+		if (draft) {
+			draftText = draft.text;
+			draftByClaude = draft.byClaude;
+			draftFixed = draft.fixed;
+		} else draftFailed = true;
+		drafting = false;
+	}
+
+	function openTexting(id: string) {
+		archiving = null;
+		texting = { id, name: nameOf(id) };
+		draftText = '';
+		draftByClaude = false;
+		draftFixed = [];
+		contractorId = data.contractors.find((c) => !c.optedOut)?.id ?? '';
+		newName = newCompany = newPhone = newConsent = '';
+		void loadDraft(id);
+	}
+
+	const sentText = () => {
+		busy = true;
+		return async ({ result, update }: { result: { type: string }; update: () => Promise<void> }) => {
+			await update();
+			busy = false;
+			if (result.type === 'success') texting = null;
+		};
+	};
+
+	const draftNote = $derived(
+		drafting
+			? 'Drafting from the issue and its last 3 days of readings…'
+			: draftFailed
+				? 'Couldn’t load a draft. Write the message yourself, or try Redraft.'
+				: draftByClaude
+					? 'Drafted from the issue and its last 3 days of readings. Check it before sending.'
+					: data.texting.claude
+						? 'Couldn’t draft with Claude; this is the fixed wording. Check this text.'
+						: 'Fixed wording (Claude drafting isn’t set up on this server). Check it before sending.'
+	);
+
+	/* Text threads under an issue (admins). Opening one clears its "New reply" marker. */
+	let openThreads = $state<string[]>([]);
+	const threadsOf = (id: string) => data.threads[id] ?? [];
+	const unreadOf = (id: string) => threadsOf(id).reduce((n, t) => n + t.events.filter((e) => e.unread).length, 0);
+	const reportOf = (id: string) => threadsOf(id).flatMap((t) => t.events).find((e) => e.isReport) ?? null;
+
+	async function toggleThread(id: string) {
+		const open = openThreads.includes(id);
+		openThreads = open ? openThreads.filter((t) => t !== id) : [...openThreads, id];
+		if (!open && unreadOf(id) > 0) {
+			await action('seen', { id });
+			await invalidateAll();
+		}
+	}
+	const DELIVERY: Record<string, string> = { queued: 'Sending', accepted: 'Sending', sending: 'Sending', sent: 'Sent', delivered: 'Delivered', undelivered: 'Not delivered', failed: 'Failed' };
+</script>
+
+{#snippet row(r: (typeof data.issues)[number])}
+	{@const g = KIND_GLYPH[r.kind]}
+	<li class:sel={selected.includes(r.id)} class:nopick={!(data.canChange && tab !== 'resolved')}>
+		{#if data.canChange && tab !== 'resolved'}
+			<input type="checkbox" class="pick" aria-label="Select {r.assetName}" checked={selected.includes(r.id)} onchange={(e) => toggle(r.id, e.currentTarget.checked)} />
+		{/if}
+		<span class="glyph {g.tone} {g.shape}" aria-hidden="true">{g.mark}</span>
+		<span class="who">
+			{#if r.assetKey === 'ALL' || r.assetKey === 'REPORTS'}<b>{r.assetName}</b>{:else}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{/if}
+			{#if unreadOf(r.id)}<span class="newreply">New reply</span>{/if}
+		</span>
+		<span class="what">
+			<span><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · {r.detail.length > 140 ? `${r.detail.slice(0, 138).trimEnd()}…` : r.detail}</span>
+			<span class="small">
+				{#if tab === 'archived' && r.archiveReason}{REASON_LABEL[r.archiveReason]}{r.returnOn ? ` · back ${dayText(r.returnOn)}` : ''} · {/if}
+				{#if r.note}“{r.note}” · {/if}
+				{r.source}
+			</span>
+		</span>
+		<span class="when small">
+			{#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
+		</span>
+		{#if data.canChange && tab !== 'resolved'}
+			<span class="acts">
+				{#if tab === 'open' || tab === 'sent'}
+					<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Send again' : 'Send to contractor'}</button>
+				{/if}
+				{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
+				{#if tab !== 'open'}
+					<form method="POST" action="?/back" use:enhance={submitted}>
+						<input type="hidden" name="id" value={r.id} />
+						<button type="submit" class="btn" disabled={busy}>Bring back</button>
+					</form>
+				{/if}
+			</span>
+		{/if}
+		{#if threadsOf(r.id).length}
+			{@const report = reportOf(r.id)}
+			{@const isOpen = openThreads.includes(r.id)}
+			<div class="thread">
+				<button type="button" class="threadtoggle" aria-expanded={isOpen} onclick={() => toggleThread(r.id)}>
+					<span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+					Texts with {threadsOf(r.id).map((t) => t.contractor).join(', ')}
+					{#if report && !isOpen}<span class="small">· Repair report: “{report.body.length > 90 ? `${report.body.slice(0, 88).trimEnd()}…` : report.body}”</span>{/if}
+				</button>
+				{#if isOpen}
+					{#each threadsOf(r.id) as t (t.workOrderId)}
+						<div class="job">
+							<p class="small">To <b>{t.contractor}</b>{t.company ? `, ${t.company}` : ''} · {t.phone} · texted {sinceText(t.sentAt)} ago</p>
+							<ol class="msgs">
+								{#each t.events as e (e.id)}
+									<li class="msg {e.direction === 'OUTBOUND' ? 'out' : 'in'}" class:report={e.isReport}>
+										<span class="meta small">
+											{e.direction === 'OUTBOUND' ? 'LeaCo' : t.contractor} · {sinceText(e.at)} ago
+											{#if e.direction === 'OUTBOUND' && e.deliveryStatus} · {DELIVERY[e.deliveryStatus] ?? e.deliveryStatus}{/if}
+											{#if e.isReport}<b class="tag">Repair report</b>{/if}
+										</span>
+										<span class="text">{e.body}</span>
+										{#if e.photos}
+											<span class="photos">
+												{#each Array.from({ length: e.photos }, (_, i) => i) as i (i)}
+													<a href="/issues/media/{e.id}/{i}" target="_blank" rel="noopener"><img src="/issues/media/{e.id}/{i}" alt="Photo {i + 1} from {t.contractor}" loading="lazy" /></a>
+												{/each}
+											</span>
+										{/if}
+										{#if e.direction === 'INBOUND' && !e.isReport}
+											<form method="POST" action="?/report" use:enhance={submitted}>
+												<input type="hidden" name="id" value={e.id} />
+												<button type="submit" class="linkbtn" disabled={busy}>Mark as report</button>
+											</form>
+										{/if}
+									</li>
+								{/each}
+							</ol>
+						</div>
+					{/each}
+				{/if}
+			</div>
+		{/if}
+	</li>
+{/snippet}
+
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && (texting || archiving)) {
+			texting = null;
+			archiving = null;
+		}
+	}}
+/>
+
+<svelte:head>
+	<title>Issues · {appConfig.displayName}</title>
+</svelte:head>
+
+<div class="ops issues">
+	<main class="body">
+		<div class="title">
+			<h1>Issues</h1>
+			<p>
+				Everything the Overview flags.{data.canChange ? ' Send an issue to a contractor by text, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
+				<a href="/issues/rules">{data.canChange ? 'Change when issues open' : 'When issues open'}</a>
+				{#if data.canChange}· <a href="/issues/contractors">Contractors</a>{/if}
+			</p>
+		</div>
+
+		<section class="flow" aria-labelledby="flow-title">
+			<h2 id="flow-title" class="ops-eyebrow">How an issue moves</h2>
+			<div class="steps">
+				<div class="step open"><b>Open</b><p>Opened automatically when a rule matches: a well shuts down, an injector stops taking water, a ticket opens.</p></div>
+				<div class="step sent"><b>Contractor sent</b><p>Someone is on it. Off the urgent list but kept here.</p></div>
+				<div class="step res"><b>Resolved</b><p>Closes by itself when the data shows it fixed: the well running again, water going in.</p></div>
+				<div class="step arch"><b>Archived</b><p>Doesn’t need a truck now. Comes back if it gets worse, or on its return date.</p></div>
+			</div>
+		</section>
+
+		<div class="kinds" role="group" aria-label="Kind of issue">
+			{#each KINDS as k (k.key)}
+				<a href={withParams({ kind: k.key === 'all' ? null : k.key })} aria-current={kindSel === k.key ? 'true' : undefined} data-sveltekit-noscroll>{k.label}</a>
+			{/each}
+		</div>
+
+		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}
+		{#if form && 'done' in form && form.done}<p class="banner ok" role="status">{form.done}</p>{/if}
+		{#if !data.canChange}<p class="banner info">You can see issues; only admins can change their status.</p>{/if}
+
+		<nav class="tabs" aria-label="Issue status">
+			{#each TABS as t (t.key)}
+				<a href={withParams({ tab: t.key })} aria-current={tab === t.key ? 'page' : undefined} data-sveltekit-noscroll>
+					{t.label} <span class="ops-num" class:hot={t.key === 'open' && counts.open > 0}>{counts[t.key]}</span>
+				</a>
+			{/each}
+		</nav>
+
+		<div class="where">
+		<nav class="rail" aria-labelledby="loc-title">
+			<h2 id="loc-title" class="ops-eyebrow">Locations</h2>
+			<a class="loc" href={withParams({ loc: null, lease: null })} aria-current={!locSel ? 'true' : undefined} data-sveltekit-noscroll>All locations <span class="ops-num">{kindRows.length}</span></a>
+			{#each shownLocations as l (l.property)}
+				{@const n = countAt(l.property)}
+				<a class="loc prop" class:quiet={!n} href={withParams({ loc: l.property, lease: null })} aria-current={locSel === l.property && !leaseSel ? 'true' : undefined} data-sveltekit-noscroll>
+					{l.property}{#if l.land}<span class="small"> · land</span>{/if} <span class="ops-num" class:hot={n > 0 && tab === 'open'}>{n}</span>
+				</a>
+				{#each l.leases as lease (lease)}
+					{@const m = countAt(l.property, lease)}
+					<a class="loc lease" class:quiet={!m} href={withParams({ loc: l.property, lease })} aria-current={locSel === l.property && leaseSel === lease ? 'true' : undefined} data-sveltekit-noscroll>
+						{lease} <span class="ops-num">{m}</span>
+					</a>
+				{/each}
+			{/each}
+		</nav>
+		<label class="pickloc">
+			<span>Location</span>
+			<select
+				value={locSel ? `${locSel}|${leaseSel ?? ''}` : ''}
+				onchange={(e) => {
+					const [loc, lease] = e.currentTarget.value.split('|');
+					goto(withParams({ loc: loc || null, lease: lease || null }), { noScroll: true, keepFocus: true });
+				}}
+			>
+				<option value="">All locations ({kindRows.length})</option>
+				{#each shownLocations as l (l.property)}
+					<option value="{l.property}|">{l.property} ({countAt(l.property)})</option>
+					{#each l.leases as lease (lease)}
+						<option value="{l.property}|{lease}">&nbsp;&nbsp;{lease} ({countAt(l.property, lease)})</option>
+					{/each}
+				{/each}
+			</select>
+		</label>
+
+		<div class="layout" class:with-panel={archiving !== null || texting !== null}>
+			<section class="list" aria-label="{TABS.find((t) => t.key === tab)?.label} issues">
+				{#if data.canChange && selected.length && tab !== 'resolved'}
+					<div class="bulk" role="toolbar" aria-label="Selected issues">
+						<b>{selected.length} selected</b>
+						{#if tab !== 'sent'}
+							<form method="POST" action="?/contractor" use:enhance={submitted}>
+								{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
+								<button type="submit" class="btn" disabled={busy}>Mark contractor sent</button>
+							</form>
+						{/if}
+						{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([...selected])}>Archive…</button>{/if}
+						{#if tab !== 'open'}
+							<form method="POST" action="?/back" use:enhance={submitted}>
+								{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
+								<button type="submit" class="btn" disabled={busy}>Bring back</button>
+							</form>
+						{/if}
+						<button type="button" class="btn ghost" onclick={() => (selected = [])}>Clear</button>
+					</div>
+				{/if}
+
+				{#if rows.length === 0}
+					<div class="empty">
+						{#if tab === 'open' && (locSel || kindSel !== 'all')}
+							<p><b>Nothing open here.</b> <a href={withParams({ loc: null, lease: null, kind: null })} data-sveltekit-noscroll>Show every location and kind</a></p>
+						{:else if tab === 'open'}
+							<span class="tick" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12l5 5 9-10" /></svg></span>
+							<p><b>All clear right now.</b> Nothing needs a contractor.</p>
+						{:else}
+							<p>None.</p>
+						{/if}
+					</div>
+				{:else}
+					{#if data.canChange && tab !== 'resolved'}
+						<label class="selectall"><input type="checkbox" checked={allOn} onchange={(e) => (selected = e.currentTarget.checked ? rows.map((r) => r.id) : [])} /> Select all {rows.length}</label>
+					{/if}
+					{#each groups as g (g.property)}
+						<section class="group" aria-labelledby="g-{g.property}">
+							<div class="ghead">
+								<h2 id="g-{g.property}">{g.property}</h2>
+								<span class="small">{g.count} {TABS.find((t) => t.key === tab)?.label.toLowerCase()}</span>
+							</div>
+							{#each g.leases as l (l.lease)}
+								<h3 class="lhead">{l.lease} <span class="small">{l.rows.length}</span></h3>
+								<ul>
+									{#each l.rows as r (r.id)}
+										{@render row(r)}
+									{/each}
+								</ul>
+							{/each}
+						</section>
+					{/each}
+				{/if}
+			</section>
+
+			{#if texting}
+				<aside class="panel" aria-labelledby="text-title">
+					<form method="POST" action="?/text" use:enhance={sentText}>
+						<input type="hidden" name="id" value={texting.id} />
+						<div class="phead">
+							<h2 id="text-title">Send {texting.name} to a contractor</h2>
+							<button type="button" class="x" aria-label="Close" onclick={() => (texting = null)}>
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+							</button>
+						</div>
+						{#if !data.texting.sms}<p class="banner info">Texting isn’t set up on this server yet (Twilio keys), so Send is off. You can still check the draft.</p>{/if}
+						<fieldset>
+							<legend>Send to</legend>
+							<select name="contractorId" bind:value={contractorId} aria-label="Contractor">
+								{#each data.contractors as c (c.id)}
+									<option value={c.id} disabled={c.optedOut}>{c.name}{c.company ? `, ${c.company}` : ''} · {c.phone}{c.optedOut ? ' (replied STOP)' : ''}</option>
+								{/each}
+								<option value="">New contractor…</option>
+							</select>
+							<p class="small">
+								{data.contractors.length
+									? 'Saved contractors are listed first. New contractor… asks for their details and saves them for next time.'
+									: 'No saved contractors yet. The first one you send to is saved here for next time.'}
+							</p>
+							{#if contractorId === ''}
+								<label class="note">Name<input name="name" required maxlength="120" bind:value={newName} autocomplete="off" /></label>
+								<label class="note"><span>Company <span class="small">(optional)</span></span><input name="company" maxlength="120" bind:value={newCompany} autocomplete="off" /></label>
+								<label class="note">Mobile number<input name="phone" type="tel" inputmode="tel" required maxlength="24" placeholder="(505) 555-0142" bind:value={newPhone} autocomplete="off" /></label>
+								<label class="note">How did they agree to texts?<input name="consent" required minlength="3" maxlength="200" placeholder="Said yes on the phone, Dec 4" bind:value={newConsent} autocomplete="off" /></label>
+								<p class="small">Only text people who said yes. Carriers require a record of it.</p>
+							{/if}
+						</fieldset>
+						<div class="note">
+							<div class="msghead">
+								<label for="text-msg">Message{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
+								<button type="button" class="linkbtn" disabled={drafting} onclick={() => texting && loadDraft(texting.id)}>Redraft</button>
+							</div>
+							<textarea id="text-msg" name="description" rows="7" maxlength="600" required bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
+							<p class="small" id="text-msg-note" aria-live="polite">{draftNote}</p>
+						</div>
+						{#if draftFixed.length}
+							<details class="fixedlines">
+								<summary class="small">+ location, map link, reply and STOP lines (added to every text)</summary>
+								<pre>{draftFixed.join('\n')}</pre>
+							</details>
+						{/if}
+						<p class="small">It comes from LeaCo’s number and marks the issue contractor sent. Their reply lands on this issue, under Contractor sent.</p>
+						<div class="pacts sticky">
+							<button type="submit" class="btn primary" disabled={busy || drafting || !data.texting.sms || !draftText.trim()}>Send text</button>
+							<button type="button" class="btn" onclick={() => (texting = null)}>Cancel</button>
+						</div>
+					</form>
+					{#if data.issues.find((i) => i.id === texting?.id)?.status !== 'CONTRACTOR_SENT'}
+						<form method="POST" action="?/contractor" class="marksent" use:enhance={sentText}>
+							<input type="hidden" name="id" value={texting.id} />
+							<span class="small">Already reached them another way?</span>
+							<button type="submit" class="linkbtn" disabled={busy}>Mark as sent without texting</button>
+						</form>
+					{/if}
+				</aside>
+			{/if}
+
+			{#if archiving}
+				<aside class="panel" aria-labelledby="archive-title">
+					<form method="POST" action="?/archive" use:enhance={submitted}>
+						{#each archiving as id (id)}<input type="hidden" name="id" value={id} />{/each}
+						<div class="phead">
+							<h2 id="archive-title">{archiveTitle}</h2>
+							<button type="button" class="x" aria-label="Close" onclick={() => (archiving = null)}>
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+							</button>
+						</div>
+						<fieldset>
+							<legend>Why doesn’t it need attention now?</legend>
+							{#each REASONS as r (r.value)}
+								<label class="radio" class:on={reason === r.value}>
+									<input type="radio" name="reason" value={r.value} bind:group={reason} />
+									<span>{r.label}{#if r.hint}<span class="small">{r.hint}</span>{/if}</span>
+								</label>
+							{/each}
+						</fieldset>
+						<fieldset>
+							<legend>Bring it back</legend>
+							<p class="small">Always, if it gets worse.</p>
+							<label class="date">On <input type="date" name="returnOn" bind:value={returnOn} min={new Date().toISOString().slice(0, 10)} /> <span class="small">(optional)</span></label>
+						</fieldset>
+						<label class="note">Note <span class="small">(optional)</span><textarea name="note" rows="2" maxlength="500" bind:value={note}></textarea></label>
+						<p class="small">Archiving only takes it off the open list and the Overview. The well’s status on the map and in the numbers doesn’t change. Who archived it, and why, goes in the activity log.</p>
+						<div class="pacts sticky">
+							<button type="submit" class="btn primary" disabled={busy}>Archive</button>
+							<button type="button" class="btn" onclick={() => (archiving = null)}>Cancel</button>
+						</div>
+					</form>
+				</aside>
+			{/if}
+		</div>
+		</div>
+	</main>
+</div>
+
+<style>
+	.issues {
+		min-height: auto;
+	}
+
+	.body {
+		max-width: 1360px;
+		margin: 0 auto;
+		padding: 24px clamp(16px, 2.5vw, 28px) 40px;
+		display: grid;
+		gap: 18px;
+	}
+
+	.title h1 {
+		font-size: 28px;
+		font-weight: 700;
+		letter-spacing: -0.02em;
+	}
+
+	.title p {
+		margin-top: 4px;
+		color: var(--ops-muted);
+		font-size: 15px;
+		max-width: 820px;
+	}
+
+	a {
+		color: var(--ops-accent);
+		font-weight: 600;
+	}
+
+	.banner {
+		padding: 10px 14px;
+		border-radius: 10px;
+		font-size: 14px;
+	}
+
+	.banner.bad {
+		background: var(--ops-danger-soft);
+		color: var(--ops-danger-ink);
+	}
+
+	.banner.ok {
+		background: var(--ops-good-soft);
+		color: var(--ops-good);
+	}
+
+	.banner.info {
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+	}
+
+	.tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		border-bottom: 1px solid var(--ops-line);
+	}
+
+	.tabs a {
+		padding: 10px 14px;
+		margin-bottom: -1px;
+		color: var(--ops-ink-2);
+		font-weight: 500;
+		text-decoration: none;
+		border-bottom: 2px solid transparent;
+	}
+
+	.tabs a[aria-current='page'] {
+		color: var(--ops-ink);
+		font-weight: 600;
+		border-bottom-color: var(--ops-accent);
+	}
+
+	.tabs .ops-num {
+		color: var(--ops-muted);
+	}
+
+	.tabs .hot {
+		color: var(--ops-danger);
+	}
+
+	.layout {
+		display: grid;
+		gap: 20px;
+		align-items: start;
+	}
+
+
+	.list {
+		display: grid;
+		gap: 16px;
+		align-content: start;
+		min-width: 0;
+	}
+
+	/* Location filter: a list beside the issues on wide screens, a select on narrow ones. */
+	.where {
+		display: grid;
+		grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+		gap: 20px;
+		align-items: start;
+	}
+
+	.rail {
+		display: grid;
+		gap: 2px;
+		padding: 12px;
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		position: sticky;
+		top: 16px;
+	}
+
+	.rail h2 {
+		margin: 4px 8px 8px;
+	}
+
+	.loc {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 8px;
+		min-height: 38px;
+		padding: 0 10px;
+		border-radius: 6px;
+		color: var(--ops-ink);
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	.loc.prop {
+		margin-top: 6px;
+	}
+
+	.loc.lease {
+		min-height: 34px;
+		margin-left: 12px;
+		padding-left: 14px;
+		border-left: 2px solid var(--ops-divider);
+		border-radius: 0 6px 6px 0;
+		font-size: 14px;
+		font-weight: 500;
+	}
+
+	.loc.quiet,
+	.loc.quiet .ops-num {
+		color: var(--ops-muted);
+	}
+
+	.loc:hover {
+		background: var(--ops-bg);
+	}
+
+	.loc[aria-current='true'] {
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+	}
+
+	.loc .ops-num {
+		color: var(--ops-muted);
+		font-weight: 600;
+	}
+
+	.loc .hot {
+		color: var(--ops-danger);
+	}
+
+	.pickloc {
+		display: none;
+		gap: 4px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-muted);
+	}
+
+	.pickloc select {
+		min-height: 44px;
+		font-size: 15px;
+		font-weight: 400;
+	}
+
+	.kinds {
+		display: flex;
+		flex-wrap: wrap;
+		width: fit-content;
+		padding: 3px;
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+	}
+
+	.kinds a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 38px;
+		padding: 0 14px;
+		border-radius: 6px;
+		color: var(--ops-ink-2);
+		font-weight: 500;
+		text-decoration: none;
+	}
+
+	.kinds a[aria-current='true'] {
+		background: var(--ops-accent);
+		color: var(--ops-on-fill);
+		font-weight: 600;
+	}
+
+	.group {
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		overflow: hidden;
+	}
+
+	.ghead {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		padding: 14px 16px 10px;
+	}
+
+	.ghead h2 {
+		font-size: 19px;
+		font-weight: 650;
+		letter-spacing: -0.01em;
+	}
+
+	.lhead {
+		display: flex;
+		justify-content: space-between;
+		padding: 7px 16px;
+		background: var(--ops-bg);
+		border-top: 1px solid var(--ops-divider);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-ink-2);
+	}
+
+	.bulk {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+		padding: 10px 14px;
+		background: var(--ops-accent-soft);
+		border: 1px solid var(--ops-accent-line);
+		border-radius: 10px;
+		color: var(--ops-accent-hover);
+	}
+
+	.selectall {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 0 4px;
+		font-size: 13px;
+		color: var(--ops-muted);
+	}
+
+	ul {
+		display: grid;
+	}
+
+	li {
+		display: grid;
+		grid-template-columns: auto 26px minmax(0, 1fr) minmax(0, 2fr) auto auto;
+		gap: 12px;
+		align-items: center;
+		padding: 12px 16px;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	li.nopick {
+		grid-template-columns: 26px minmax(0, 1fr) minmax(0, 2fr) auto auto;
+	}
+
+	li.sel {
+		background: var(--ops-accent-tint);
+	}
+
+	.pick,
+	.selectall input {
+		width: 18px;
+		height: 18px;
+		accent-color: var(--ops-accent);
+	}
+
+	.glyph {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		color: var(--ops-on-fill);
+		font-size: 12px;
+		font-weight: 700;
+	}
+
+	.glyph.circle {
+		border-radius: 50%;
+	}
+
+	.glyph.square {
+		border-radius: 5px;
+	}
+
+	.glyph.danger {
+		background: var(--ops-danger);
+	}
+
+	.glyph.warn {
+		background: var(--ops-warn-fill);
+	}
+
+	.glyph.offline {
+		background: var(--ops-offline);
+	}
+
+	.who,
+	.what {
+		display: grid;
+		gap: 1px;
+		min-width: 0;
+		font-size: 14.5px;
+	}
+
+	.name {
+		font-weight: 600;
+		color: var(--ops-ink);
+		text-decoration: none;
+	}
+
+	.name:hover {
+		color: var(--ops-accent);
+		text-decoration: underline;
+	}
+
+	.small {
+		display: block;
+		font-size: 13px;
+		color: var(--ops-muted);
+		font-weight: 400;
+	}
+
+	.when {
+		white-space: nowrap;
+	}
+
+	.state.danger {
+		color: var(--ops-danger);
+	}
+
+	.state.warn {
+		color: var(--ops-warn);
+	}
+
+	.state.offline {
+		color: var(--ops-ink-2);
+	}
+
+	.acts {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+
+	.btn {
+		display: inline-flex;
+		align-items: center;
+		min-height: 40px;
+		padding: 0 12px !important;
+		border: 1px solid var(--ops-line) !important;
+		border-radius: 6px;
+		background: var(--ops-panel) !important;
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ops-ink);
+		white-space: nowrap;
+	}
+
+	.btn:hover:not(:disabled) {
+		border-color: var(--ops-accent) !important;
+		color: var(--ops-accent);
+	}
+
+	.btn:disabled {
+		opacity: 0.6;
+	}
+
+	.btn.ghost {
+		border-color: transparent !important;
+		background: transparent !important;
+		color: var(--ops-accent-hover);
+	}
+
+	.btn.primary {
+		background: var(--ops-accent) !important;
+		border-color: var(--ops-accent) !important;
+		color: var(--ops-on-fill);
+		flex: 1;
+		justify-content: center;
+		min-height: 46px;
+	}
+
+	.empty {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 22px 18px;
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+	}
+
+	.tick {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		border-radius: 50%;
+		background: var(--ops-good-soft);
+		color: var(--ops-good);
+	}
+
+	.panel {
+		background: var(--ops-panel);
+		border-left: 2px solid var(--ops-accent);
+		padding: 18px 20px 0;
+		box-shadow: var(--ops-shadow-float);
+		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 50;
+		width: min(480px, 100vw);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		display: grid;
+		align-content: start;
+		gap: 10px;
+	}
+
+	.pacts.sticky {
+		position: sticky;
+		bottom: 0;
+		padding: 12px 0 16px;
+		background: var(--ops-panel);
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.marksent {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px;
+		padding-bottom: 18px;
+	}
+
+	.marksent .small {
+		display: inline;
+	}
+
+	.panel textarea {
+		min-height: 150px;
+	}
+
+	.panel form {
+		display: grid;
+		gap: 14px;
+	}
+
+	.phead {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 12px;
+	}
+
+	.phead h2 {
+		font-size: 19px;
+		font-weight: 650;
+	}
+
+	.x {
+		width: 40px;
+		height: 40px;
+		display: grid;
+		place-items: center;
+	}
+
+	fieldset {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 8px;
+	}
+
+	legend {
+		font-weight: 600;
+		margin-bottom: 8px;
+		font-size: 14.5px;
+	}
+
+	.radio {
+		display: flex;
+		gap: 10px;
+		align-items: flex-start;
+		padding: 10px 12px;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		cursor: pointer;
+		font-size: 14.5px;
+	}
+
+	.radio.on {
+		border-color: var(--ops-accent);
+		background: var(--ops-accent-tint);
+	}
+
+	.radio input {
+		margin-top: 3px;
+		accent-color: var(--ops-accent);
+	}
+
+	.date {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		font-size: 14.5px;
+	}
+
+	.date input,
+	textarea {
+		min-height: 40px;
+		padding: 6px 10px;
+		border: 1px solid var(--ops-line);
+		border-radius: 6px;
+		font: inherit;
+		background: var(--ops-panel);
+	}
+
+	.note {
+		display: grid;
+		gap: 6px;
+		font-weight: 600;
+		font-size: 14.5px;
+	}
+
+	textarea {
+		font-weight: 400;
+		resize: vertical;
+	}
+
+	.note .small,
+	.date .small {
+		display: inline;
+	}
+
+	.pacts {
+		display: flex;
+		gap: 10px;
+	}
+
+	.newreply {
+		justify-self: start;
+		padding: 0 6px;
+		border: 1px solid var(--ops-accent);
+		border-radius: 999px;
+		color: var(--ops-accent);
+		font-size: 12px;
+		font-weight: 700;
+		line-height: 18px;
+	}
+
+	.btn.on {
+		border-color: var(--ops-accent) !important;
+		color: var(--ops-accent);
+	}
+
+	.linkbtn {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ops-accent);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.linkbtn:disabled {
+		opacity: 0.6;
+	}
+
+	.thread {
+		grid-column: 1 / -1;
+		display: grid;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.threadtoggle {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ops-ink-2);
+		font: inherit;
+		font-size: 13.5px;
+		font-weight: 600;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.threadtoggle .small {
+		display: inline;
+	}
+
+	.job {
+		display: grid;
+		gap: 8px;
+		padding: 12px;
+		background: var(--ops-accent-tint);
+		border: 1px solid var(--ops-divider);
+		border-radius: 10px;
+	}
+
+	.msgs {
+		display: grid;
+		gap: 8px;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	li.msg {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 4px;
+		justify-self: start;
+		max-width: min(560px, 92%);
+		padding: 10px 12px;
+		border: 1px solid var(--ops-line);
+		border-radius: 10px;
+		background: var(--ops-panel);
+		font-size: 14px;
+	}
+
+	li.msg.out {
+		justify-self: end;
+		border-color: var(--ops-accent-line);
+	}
+
+	li.msg.report {
+		border: 2px solid var(--ops-good);
+	}
+
+	.msg .text {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.msg .tag {
+		margin-left: 6px;
+		color: var(--ops-good);
+	}
+
+	.photos {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.photos img {
+		width: 96px;
+		height: 96px;
+		object-fit: cover;
+		border-radius: 6px;
+		border: 1px solid var(--ops-line);
+	}
+
+	.msghead {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 10px;
+	}
+
+	.panel select,
+	.panel input:not([type='radio']):not([type='date']):not([type='hidden']) {
+		min-height: 40px;
+		padding: 6px 10px;
+		border: 1px solid var(--ops-line);
+		border-radius: 6px;
+		font: inherit;
+		font-weight: 400;
+		background: var(--ops-panel);
+		width: 100%;
+	}
+
+	.fixedlines {
+		display: grid;
+		gap: 6px;
+	}
+
+	.fixedlines summary {
+		display: list-item;
+		cursor: pointer;
+	}
+
+	.fixedlines pre {
+		margin: 0;
+		padding: 8px 10px;
+		border: 1px dashed var(--ops-line);
+		border-radius: 6px;
+		font: inherit;
+		font-size: 13px;
+		color: var(--ops-ink-2);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.flow {
+		display: grid;
+		gap: 10px;
+	}
+
+	.steps {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+		gap: 12px;
+	}
+
+	.step {
+		--step: var(--ops-offline);
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: 10px;
+		padding: 14px;
+		font-size: 14px;
+	}
+
+	.step b {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.step b::before {
+		content: '';
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: var(--step);
+	}
+
+	.step p {
+		margin-top: 4px;
+		color: var(--ops-ink-2);
+	}
+
+	.step.open {
+		--step: var(--ops-danger);
+	}
+
+	.step.sent {
+		--step: var(--ops-warn-fill);
+	}
+
+	.step.res {
+		--step: var(--ops-good);
+	}
+
+	/* Mid widths: "first seen" and the buttons go under the issue, so the name and description keep room. */
+	@media (min-width: 761px) and (max-width: 1280px) {
+		li {
+			grid-template-columns: auto 26px minmax(150px, 1fr) minmax(0, 2fr);
+		}
+
+		li.nopick {
+			grid-template-columns: 26px minmax(150px, 1fr) minmax(0, 2fr);
+		}
+
+		.when {
+			grid-column: -3;
+		}
+
+		.acts {
+			grid-column: -2;
+		}
+	}
+
+	@media (max-width: 1000px) {
+		.where {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.rail {
+			display: none;
+		}
+
+		.pickloc {
+			display: grid;
+		}
+
+		.panel {
+			left: 0;
+			top: auto;
+			width: auto;
+			max-height: 88vh;
+			border-left: 0;
+			border-top: 1px solid var(--ops-accent);
+			border-radius: 16px 16px 0 0;
+		}
+	}
+
+	@media (max-width: 760px) {
+		li {
+			grid-template-columns: auto 24px minmax(0, 1fr);
+			padding: 12px 14px;
+		}
+
+		li.nopick {
+			grid-template-columns: 24px minmax(0, 1fr);
+		}
+
+		.what,
+		.when,
+		.acts {
+			grid-column: -2;
+		}
+
+		.acts {
+			justify-content: flex-start;
+		}
+
+		li.msg {
+			max-width: 100%;
+		}
+
+		.btn {
+			min-height: 44px;
+		}
+	}
+</style>

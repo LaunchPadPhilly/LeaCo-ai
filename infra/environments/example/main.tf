@@ -64,6 +64,11 @@ module "environment" {
   web_secret_keys = var.web_secret_keys
   mcp_secret_keys = var.mcp_secret_keys
 
+  # Hourly incremental document sync (Play 14 section L). The alert email is never
+  # committed: export TF_VAR_ingest_alert_email before planning, or alarms are removed.
+  ingest_schedule_enabled = var.ingest_schedule_enabled
+  ingest_alert_email      = var.ingest_alert_email
+
   create_rds                = true
   db_identifier             = "${var.name_prefix}-db"
   db_engine_version         = var.db_engine_version
@@ -72,4 +77,12 @@ module "environment" {
   db_manage_master_password = true # RDS-managed; credential never in state
   db_name                   = var.db_name
   db_deletion_protection    = var.db_deletion_protection
+
+  # The database credential comes from the RDS-managed secret itself, so AWS's 7-day rotation
+  # no longer leaves a stale password in DATABASE_URL (Play 14 section D).
+  db_credentials_from_rds_secret = var.db_credentials_from_rds_secret
+
+  # Companies not on Google Workspace whose people sign in with a Google account for their work
+  # address, no invite needed (SECURITY.md).
+  google_allowed_email_domains = var.google_allowed_email_domains
 }

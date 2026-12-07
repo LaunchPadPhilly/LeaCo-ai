@@ -4,9 +4,9 @@ import {
 	exchangeGoogleAuthorizationCode,
 	getGoogleAuthConfig,
 	googleOAuthStateCookie,
-	googleRedirectCookie,
-	isAllowedHostedDomain
+	googleRedirectCookie
 } from '$lib/server/auth/google';
+import { loginDecision } from '$lib/server/auth/loginPolicy';
 import { createSession, sessionCookieName } from '$lib/server/auth/session';
 import { prisma } from '$lib/server/prisma';
 import { allScopes, defaultScope } from '$lib/server/mcp/scopes';
@@ -32,7 +32,14 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		throw redirect(303, '/login?status=error');
 	}
 
-	if (!identity.emailVerified || !isAllowedHostedDomain(identity.hostedDomain, config.allowedDomains)) {
+	// Invites are stored lowercased; match case-insensitively so an invited address finds its row.
+	const existingUser = await prisma.user.findFirst({
+		where: { email: { equals: identity.email, mode: 'insensitive' } }
+	});
+
+	// A Workspace account on GOOGLE_ALLOWED_DOMAIN, a verified email on GOOGLE_ALLOWED_EMAIL_DOMAINS,
+	// or an address an admin invited by name (src/lib/server/auth/loginPolicy.ts). Anyone else is turned away before a row is created.
+	if (loginDecision(identity, config.allowedDomains, existingUser?.status ?? null, config.allowedEmailDomains) === 'rejected') {
 		await prisma.auditEvent.create({
 			data: {
 				action: 'login_rejected_domain',
@@ -43,7 +50,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		throw redirect(303, '/login?status=not_allowed');
 	}
 
-	const existingUser = await prisma.user.findUnique({ where: { email: identity.email } });
+	const email = existingUser?.email ?? identity.email;
 	const isFirstEverLogin = existingUser === null;
 
 	// Someone invited (e.g. via /admin's "Invite a user", or the developer CSV seed)
@@ -53,9 +60,9 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 	// DISABLED one (not currently settable anywhere in the UI, but defined in the
 	// schema) doesn't get silently reactivated just by successfully authenticating.
 	const user = await prisma.user.upsert({
-		where: { email: identity.email },
+		where: { email },
 		create: {
-			email: identity.email,
+			email,
 			displayName: identity.displayName,
 			status: 'ACTIVE',
 			lastLoginAt: new Date()

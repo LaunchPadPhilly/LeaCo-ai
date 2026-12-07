@@ -1,0 +1,110 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+import pg from 'pg';
+
+/**
+ * Admin screens (direction A phase 5). Uses its own LOCAL test user with the ADMIN role
+ * (the shared test user stays role-less) and its own session per run, deleted afterwards, so
+ * the desktop and phone runs never interfere. Like dev:session, it refuses any database that
+ * isn't on localhost.
+ */
+const ADMIN_EMAIL = 'playwright-admin@example.org'; // example.org passes template:check; the session is inserted directly
+const COOKIE_NAME = 'leaco_session'; // sessionCookieName in src/lib/appConfig.ts
+
+function databaseUrl(): string {
+	let url = process.env.DATABASE_URL ?? '';
+	try {
+		url = /^DATABASE_URL=(.*)$/m.exec(readFileSync('.env.local', 'utf8'))?.[1]?.trim().replace(/^['"]|['"]$/g, '') ?? url;
+	} catch {
+		/* no .env.local: use the environment */
+	}
+	let host = '';
+	try {
+		host = new URL(url).hostname;
+	} catch {
+		/* invalid URL: refused below */
+	}
+	if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)) throw new Error('admin.spec only runs against a localhost database.');
+	return url;
+}
+
+async function withDb<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
+	const client = new pg.Client({ connectionString: databaseUrl() });
+	await client.connect();
+	try {
+		return await fn(client);
+	} finally {
+		await client.end();
+	}
+}
+
+let token = '';
+
+test.beforeAll(async () => {
+	token = randomBytes(32).toString('base64url');
+	const tokenHash = createHash('sha256').update(token).digest('hex'); // same as src/lib/server/auth/session.ts
+	await withDb(async (c) => {
+		await c.query(
+			`INSERT INTO "User" (id, email, "displayName", status, "updatedAt") VALUES ($1, $2, 'Playwright admin (local test)', 'ACTIVE', now()) ON CONFLICT (email) DO NOTHING`,
+			[randomUUID(), ADMIN_EMAIL]
+		);
+		await c.query(`INSERT INTO "Role"(id, name) VALUES ('role_admin_local', 'ADMIN') ON CONFLICT (name) DO NOTHING`);
+		await c.query(
+			`INSERT INTO "UserRole"("userId", "roleId") SELECT u.id, r.id FROM "User" u, "Role" r WHERE u.email = $1 AND r.name = 'ADMIN' ON CONFLICT DO NOTHING`,
+			[ADMIN_EMAIL]
+		);
+		await c.query(`INSERT INTO "AuthSession" (id, "userId", "tokenHash", "expiresAt") SELECT $1, id, $2, now() + interval '1 hour' FROM "User" WHERE email = $3`, [
+			randomUUID(),
+			tokenHash,
+			ADMIN_EMAIL
+		]);
+	});
+});
+
+test.afterAll(async () => {
+	const tokenHash = createHash('sha256').update(token).digest('hex');
+	await withDb((c) => c.query(`DELETE FROM "AuthSession" WHERE "tokenHash" = $1`, [tokenHash]));
+});
+
+test('admin screens: users with switches, agents, connected apps, activity log', async ({ page, context }, info) => {
+	await context.clearCookies();
+	await context.addCookies([{ name: COOKIE_NAME, value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	page.on('console', (m) => {
+		if (m.type() === 'error' && !/favicon/i.test(m.text())) errors.push(m.text());
+	});
+
+	await page.goto('/admin');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: 'Admin', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Users', exact: true })).toBeVisible();
+	await expect(page.getByRole('switch', { name: 'Admin for Playwright admin (local test)' })).toHaveAttribute('aria-checked', 'true');
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-50-admin-users.png`, fullPage: true });
+
+	if (info.project.name === 'desktop') {
+		// A switch really changes access (same grant/revoke actions as before), then back.
+		const sw = page.getByRole('switch', { name: 'reports:read for Playwright (local test)' });
+		await expect(sw).toHaveAttribute('aria-checked', 'false');
+		await sw.click();
+		await expect(sw).toHaveAttribute('aria-checked', 'true');
+		await sw.click();
+		await expect(sw).toHaveAttribute('aria-checked', 'false');
+	}
+
+	const nav = page.getByRole('navigation', { name: 'Admin screens' });
+	await nav.getByRole('button', { name: /^Agents/ }).click();
+	await expect(page.getByRole('heading', { name: 'New agent token' })).toBeVisible();
+	await expect(page).toHaveURL(/screen=agents/);
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-51-admin-agents.png`, fullPage: true });
+
+	await nav.getByRole('button', { name: /^Connected apps/ }).click();
+	await expect(page.getByRole('heading', { name: 'How someone connects an app' })).toBeVisible();
+
+	await nav.getByRole('button', { name: /^Activity log/ }).click();
+	await expect(page.getByRole('navigation', { name: 'Period' })).toBeVisible();
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-52-admin-activity.png`, fullPage: true });
+
+	expect(errors).toEqual([]);
+});

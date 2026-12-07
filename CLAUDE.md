@@ -33,9 +33,10 @@ gate → `<AGENT> COMPLETE`. The same protocol governs the plays under `playbook
 ## Agents and skills
 
 Six agents (`architect`, `developer`, `reviewer`, `test-engineer`, `security-reviewer`,
-`devops-engineer`) and nine skills (`activation-gate`, `implement-feature`,
+`devops-engineer`) and eleven skills (`activation-gate`, `implement-feature`,
 `create-api-endpoint`, `database-change`, `debug-issue`, `write-tests`, `review-pr`,
-`security-review`, `deploy-check`). Agents are *who*; skills are *how*. There is no
+`security-review`, `deploy-check`, plus the third-party `impeccable` (UI design, pinned in
+`skills-lock.json`) and `playwright-cli` (browser automation)). Agents are *who*; skills are *how*. There is no
 orchestrator agent by design. Use a subagent when work can run independently, isolated
 context is valuable, specialist expertise is needed, or workstreams run in parallel. Do not
 use one for trivial edits, single-file changes, simple searches, or tightly sequential work
@@ -49,6 +50,8 @@ required PR review enforce policy.
   improvising, and paste the evidence each play asks for.
 - `infra/README.md` — Terraform runbook. **Read before touching any AWS resource.**
 - `SECURITY.md` — non-negotiables.
+- `PRODUCT.md` (who LeaCo AI is for and what it must do) and `DESIGN.md` (the visual system,
+  direction A "Overview") — read both before any UI change.
 
 ## Environments
 
@@ -57,26 +60,30 @@ promoted from one to the other.
 
 | | Production | UAT |
 |---|---|---|
-| URL | `https://__PRIMARY_DOMAIN__` | `https://uat.__PRIMARY_DOMAIN__` |
-| Cluster | `__PROJECT_SLUG__-cluster` | `__PROJECT_SLUG__-uat-cluster` |
-| Services | `__PROJECT_SLUG__-web`, `__PROJECT_SLUG__-mcp` | `__PROJECT_SLUG__-uat-web`, `__PROJECT_SLUG__-uat-mcp` |
-| Secret | `prod/__PROJECT_SLUG__/app` | `uat/__PROJECT_SLUG__/app` |
+| URL | `https://leaco.launchpadinc.org` | `https://leaco-uat.launchpadinc.org` |
+| Cluster | `leaco-cluster` | `leaco-uat-cluster` |
+| Services | `leaco-web`, `leaco-mcp` | `leaco-uat-web`, `leaco-uat-mcp` |
+| Secret | `prod/leaco/app` | `uat/leaco/app` |
 | Terraform root | `infra/environments/production` | `infra/environments/uat` |
 
 ## Commands
 
 - `pnpm install --frozen-lockfile` — `postinstall` runs SvelteKit sync and `prisma generate`; needs `DATABASE_URL` present (placeholder ok).
 - `pnpm dev` / `pnpm run build` / `pnpm run preview` / `pnpm run start`.
-- `pnpm run check` — svelte-check. **The primary correctness gate.** There is no linter and no test suite; say so rather than implying tests exist.
+- `pnpm run check` — svelte-check. **The primary correctness gate.** There is no linter.
+- `pnpm run test:unit` — vitest, `tests/unit/`. Covers the LeaCo data rules (`src/lib/leaco/`) only; there are no route, auth or UI tests yet. The known-good-figures suite needs gitignored `data/private/daily_parsed.json` and skips without it (including in CI). Use `pnpm run test:unit`, not `pnpm exec vitest`, which fails to load in this repo.
+- The LeaCo dashboard is the **signed-in home page** (`/`, under the normal app header; `/dashboard` redirects there). It has two modes. **Report mode** (local, when gitignored `data/private/` exists): the daily reports plus a live Amplified panel. **Amplified mode** (UAT/production, or locally with `LEACO_KIT=off`): built entirely from the Amplified API (oil, produced water and water injected from the lease ledger; wells running from each producer's `measured_daily_runtime`; injectors taking water from each injector's `daily_injected_volume`), with public NM OCD fields from `src/lib/leaco/reference/` filling locations; anything neither provides is shown as missing, never estimated (`src/lib/leaco/ops/fromAmplified.ts`). No page reads the Dropbox daily reports any more (the `/reports` page was removed); the loader `src/lib/server/leaco/dropboxReports.ts` and parser `src/lib/leaco/reportText.ts` remain, unused, for a later notes/documents feature. The connector (`src/lib/server/leaco/amplifiedSync.ts`) pulls all Amplified wells and leases plus the injectors' casing sensors (~21 GET requests), keeps them in server memory and refreshes them on a 15-min server timer started from the `init` hook in `src/hooks.server.ts`; it needs `AMPLIFIED_API_KEY` in **`web_secret_keys`**.
+- `pnpm run amplified:sync` pulls the same data locally (cached in `data/private/amplified/live.json`). `pnpm run reference:build` regenerates the committed public reference (`wells.json`, `layers.json`, `public-records.json`) from `data/private/`; it copies only public state-record fields and public map layers. `public-records.json` (the map's "Public records" layers, ~0.7 MB) is imported as a `?url` asset and fetched only when one of those layers is on; LeaCo's own map-file layers (Winkler Ranch boundary and planned features, Oncor, ONEOK) are never committed: in report mode they come from `data/private/`, and in Amplified mode from the KMZ placemarks the Dropbox document sync stores (`DocumentPlace`), read by `src/lib/server/leaco/landLayers.ts` (re-read every 5 min) and sorted into layers by `landFromPlaces` (`src/lib/leaco/ops/landPlaces.ts`, same name rules as the local files; newest KMZ wins a duplicate). A new or edited KMZ in Dropbox reaches the deployed map within one sync plus 5 min. The XRI supply area comes from a contract, not a KMZ, so it stays report-mode only. `pnpm run amplified:probe` saves raw sample responses. Since Nov 2026 the Amplified API also returns injected water (per injector and per lease), run/stop history, timer settings, pumper notes, the problem-well list, meters and coordinates, and uses LeaCo's ID scheme (`MLM-204-INJ`): the dashboard links wells to `wells.json` by the permanent numeric `amplifiedId`, and the MCP tools take names, leases and fields from response metadata (`src/lib/server/amplified/catalog.ts`), never from the ID text. Since #35 the dashboard (Amplified mode) takes all its numbers from the API; the daily reports no longer feed it. Its day-by-day figures are complete UTC days only. Today's partial day (water injected so far, a running total until midnight UTC; oil, produced water and runtime exist only once the day closes) is kept apart in `LiveSnapshot.today` and shown only as a "Today so far" note while it is still the current UTC day and the selection ends on the latest day (`todayToShow` in `src/lib/leaco/ops/live.ts`). Injectors have no `tubing_pressure`/`casing_pressure` (Amplified returns them Bad): their pressure is `injection_pressure`, and their casing pressure is the `static_pressure` of the stand-alone sensor *meter* `MLM-<n>-CHP` matched by well number (`src/lib/leaco/ops/injectorPressure.ts`; `MLM-294-CHP` is held as unconfirmed for 204 until Amplified confirms). Daily average injection pressure comes from raw minute points (Amplified has no server-side averaging), read in small capped requests newest-first and carried over between syncs, so after a restart the 30 days fill in over a few syncs.
+- `pnpm run dev:session` then `pnpm run test:e2e` — Playwright screenshots of the dashboard (home page) at 1440 px and 380 px, failing on console errors (`tests/e2e/`, output in gitignored `.playwright/`). `dev:session` signs in a role-less test user by writing a session row to the **local** database; it refuses any non-localhost `DATABASE_URL`. Local only; not in CI.
 - `BUILD_TARGET=docker pnpm run build` — the `adapter-node` output ECS runs. A plain build only exercises `adapter-auto`. Keep both paths.
 - `pnpm run test` — **not a test suite**: environment/DB diagnostic. Validates `DATABASE_URL`'s structure (shared rules with `scripts/fix-secret-database-url.sh`) before connecting.
-- `pnpm run db:deploy` — apply committed migrations. `db:migrate` is `prisma migrate dev`, only for authoring against a database you own. After schema edits: `db:format`, `db:validate`, `db:generate`.
+- `pnpm run db:deploy` — apply committed migrations. `db:migrate` is `prisma migrate dev`, only for authoring against a database you own. After schema edits: `db:format`, `db:validate`, `db:generate`. **Read every generated migration:** `prisma migrate dev` misreads the generated `DocumentPage.searchVector` column and adds `DROP INDEX "DocumentPage_searchVector_idx"` plus an `ALTER COLUMN ... DROP DEFAULT` that fails. Delete both statements before applying (see `20261125215236_add_leaco_issues`).
 - `pnpm run mcp:dev` — standalone MCP server on port 3001, matching the deployed two-service shape.
-- `pnpm run documents:ingest [-- --dry-run | --force] [--verbose]` — incremental document sync (new/updated files only; folder structure recorded; vanished files marked removed). Deployed, it runs hourly via EventBridge Scheduler in UAT (`infra/modules/environment/ingest-schedule.tf`, never `--force`; Play 14 §L) or by hand as a one-off ECS task on the MCP image; runs never overlap (`ALREADY_RUNNING`). The `document_source_changes` MCP tool does the same diff read-only.
+- `pnpm run documents:ingest [-- --dry-run | --force] [--verbose]` — incremental sync of the Dropbox folder (Play 03b, ADR 0003) into the `Document*` tables: new and changed files by content hash, renames/moves update the path only, vanished files marked `REMOVED`. Reads PDF, DOCX, MSG (plus PDF/DOCX/KMZ/MSG attachments) and KMZ; scanned PDFs are `NO_TEXT`. Scope comes from the secret: `DOCUMENTS_INCLUDE_FOLDERS` (JSON array of folders under the root; unset = all) and `DOCUMENTS_MAX_FILE_MB` (default 50; larger files are recorded, never downloaded). KMZ/KML files are always in scope wherever they are; a stored file that leaves scope is marked `REMOVED`. The folder list names the client's folders, so it is never committed (`src/lib/server/documents/plan.ts`). Deployed, it runs from EventBridge Scheduler (UAT: hourly, pinned in `infra/environments/uat/main.tf`; module default every 15 min; Play 14 section L), or by hand as a one-off ECS task on the MCP image (`scripts/ingest-documents.ts`). A KMZ placemark with several shapes (`MultiGeometry`, e.g. a pad's point and outline) is stored as one `DocumentPlace` per part; files stored before that change need one `--force` run to pick up the missing parts. Runs never overlap (`ALREADY_RUNNING`, exit 3). The `document_source_changes` MCP tool does the same diff read-only. In Git Bash, run `scripts/dropbox-auth.sh` as-is (it sets `MSYS_NO_PATHCONV=1`).
 - `pnpm run template:check` — zero-hit gate for placeholders, stray identifiers and email addresses.
 - `./scripts/smoke-test.sh <base-url> [--skip-redirect] [--db-check <path>]` — the pipeline's promotion gate.
 
-CI gates, in order: `db:validate`, `check`, `build`. Before pushing also run
+CI gates, in order: `db:validate`, `check`, `test:unit`, `build`. Before pushing also run
 `BUILD_TARGET=docker pnpm run build`; CI does not exercise the adapter the containers run.
 
 ## Architecture
@@ -89,13 +96,11 @@ contract).
 - `src/lib/server/mcp/handler.ts` is the shared MCP protocol/auth implementation; it
   imports no domain code and reads env through `process.env` (never `$env`, which the
   standalone process cannot resolve). Tools are the list in `src/lib/server/mcp/tools.ts`.
-  A tool returns JSON (one text block) unless it returns `richToolResult(...)`, which
-  `document_visuals` uses to send images. Both entry points pass `mcpInstructions` to
-  `createMcpHandler`. The server instructions tell the client to cite the source under
-  each claim with a verbatim quote, and to ask for the topic and the cohorts/programs
-  (`chart_filter_options`, then a numbered list, then `chart_data`) before charting results.
-  Power BI and Qualtrics links are never ingested and are stripped at read time
-  (`src/lib/server/documents/links.ts`); every other embedded link is kept.
+  A tool returns JSON (one text block). Both entry points pass `mcpInstructions` (from
+  `tools.ts`) to `createMcpHandler`, which sends them to clients at connect time; today they
+  are the document citation rules (cite file, folder and page with a verbatim quote under
+  each claim). Document tools (`src/lib/server/documents/tools.ts`) require the
+  `documents:read` scope, which is never the default and must be granted per user.
   `src/routes/api/mcp/+server.ts` is a same-origin fallback; production-equivalent MCP runs
   from `src/mcp-server/index.ts` on port 3001 and serves only `/health` and `/api/mcp`.
   `Dockerfile.mcp` runs through `tsx` and must `COPY` every directory the tools import.
@@ -120,7 +125,11 @@ contract).
   irrevocable, never left with zero active members — guarded both in
   `src/routes/admin/+page.server.ts` and by two Postgres triggers created in the
   `add_group_permissions` migration). See `docs/decisions/0002-group-based-access-control.md`.
-- Admin is one `/admin` route with `?screen=agents|clients|activity|users|groups`; only
+- **Issues** (`/issues`, `/issues/rules`; direction A phase 2): `LeacoIssue` rows are opened, refreshed and resolved from the data by `refreshIssues` (`src/lib/server/leaco/issues.ts`), on the 15-min schedule from `init` and on Overview/Issues loads (throttled to once a minute). Pure logic is in `src/lib/leaco/issues/`; an issue is only resolved when its source was read in that run. Everyone signed in can see issues; only admins (ADMIN role) change status or rules, and every change is an `AuditEvent` (resource `LeacoIssue` / `LeacoIssueRule`). The Overview hides archived and contractor-sent issues.
+- **Text contractor** (Issues page, admins only): an admin texts an issue to a contractor through Twilio (`src/lib/server/sms/twilio.ts`, plain fetch; keys `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_MESSAGING_SERVICE_SID` or, for testing, `TWILIO_FROM_NUMBER`; the service wins when both are set). The description is drafted by Claude (`claude-sonnet-5-5`, `src/lib/server/dispatch/draft.ts`, key `ANTHROPIC_API_KEY`) from `buildFacts` (`src/lib/leaco/dispatch/facts.ts`: the issue, the rule that flagged it, the last 3 complete days), falls back to a fixed template on any failure, and is always editable; the location, Google Maps link, "reply here" and STOP lines are added by code (`message.ts`), never by Claude. Each send is a `WorkOrder` with `JobEvent`s (the thread); the contractor's replies come to `/api/sms/inbound` (public, `X-Twilio-Signature` checked against `MCP_OAUTH_ISSUER_URL`), are filed to their one open job or after a "Which well?" text, and the first reply becomes the repair report (admins can pick another). Unread replies show as "New reply" on the issue and a count on the header's Issues link. Admins add, edit and remove contractors at `/issues/contractors` (a changed number needs a new consent record; only never-texted contractors can be removed); the Send panel's "New contractor…" adds one too. Phone numbers and message text never go to logs or audit metadata. All these keys are optional in code. UAT lists `ANTHROPIC_API_KEY`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER` (sending straight from the number until a Messaging Service is set up) in `web_secret_keys`, so they must be in `uat/leaco/app` before that Terraform is applied; the `example` root (and so production) does not list them yet.
+- **Green Button** (Xcel Energy Connect My Data, NAESB ESPI): two public URLs registered with Xcel for **production only** (UAT serves them too but is never registered). `/greenbutton/callback` is the OAuth redirect URI: it confirms the approval or error and never logs or stores the code. `/greenbutton/notify` is the Notify URI: it accepts an ESPI `BatchList` (max 256 KB), logs only how many links came, and returns 200. Token exchange and data fetching wait for the client credentials Xcel issues after registration. Pure parsing is `src/lib/greenbutton/notify.ts`.
+- **Wells** (`/wells`) and the **well page** (`/wells/[key]`), from the canvas's "Wells" and "Well detail" artboards. The list is `wellRows` (`src/lib/leaco/wells/list.ts`): every producer and injector from either source, grouped by property, with a status (`WellState`; offline wins, then Amplified's run status for producers or the latest day's injected volume for injectors), the latest complete day's runtime or barrels, last check-in and open issue or ticket; filters (kind, status, search, sort) live in the URL. The well page's pure helpers are `src/lib/leaco/wells/detail.ts`. Run/stop history is `LeacoStatusEvent`: one row per *change* in a well's Amplified status, written by `recordStatuses` (`src/lib/server/leaco/statusHistory.ts`) from `refreshIssues` with fresh snapshots only; history starts when recording began, and injectors (no run status) take their day strip from daily volumes. Status symbols in lists are `WellSymbol`/`WellGlyph` (the map's shapes). `.card`, `.muted` and `.alert` are global classes in `app.css`; ops pages reset or avoid them.
+- Admin is one `/admin` route with `?screen=users|agents|clients|activity` (Users is the default; access is shown as switches that post the same grant/revoke actions); only
   `/admin/users/[id]` is a separate route. `/admin` itself admits any user holding at least
   one `SitePermission`; each screen and action checks its own.
 - Svelte 5 runes mode is forced in `vite.config.ts` (there is no `svelte.config.js`):
@@ -176,7 +185,13 @@ root's `variables.tf`. A key listed there but absent from the JSON fails task st
 in the JSON but not listed never reaches the container. Nothing enforces the match.
 
 **Both containers read the same `DATABASE_URL`.** ECS resolves secrets at task start, so
-a value change reaches a service only on redeploy — always redeploy both.
+a value change reaches a service only on redeploy — always redeploy both. **Except the
+password:** with `db_credentials_from_rds_secret` (UAT), the containers take the database
+credential from the RDS-managed master secret (`DB_HOST`/`DB_PORT`/`DB_NAME` environment,
+`DB_USERNAME`/`DB_PASSWORD` injected, and `DB_SECRET_ARN` for running servers to re-read the
+password after AWS's 7-day rotation), and those win over `DATABASE_URL`
+(`src/lib/server/databaseUrl.ts`, `rdsPassword.ts`; Play 14 section D). `prisma.config.ts`
+imports `databaseUrl.ts`, so both Dockerfiles copy it.
 
 ## Verification limits
 

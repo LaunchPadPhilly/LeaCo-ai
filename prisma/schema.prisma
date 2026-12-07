@@ -242,6 +242,7 @@ enum RoleName {
 enum McpScope {
   DATA_READ
   REPORTS_READ
+  DOCUMENTS_READ
 }
 
 enum McpAuthorizationRequestStatus {
@@ -250,4 +251,294 @@ enum McpAuthorizationRequestStatus {
   GRANTED
   DENIED
   EXPIRED
+}
+
+// ---------------------------------------------------------------------------------------
+// Documents (docs/decisions/0003-dropbox-document-source.md). Written only by the ingest
+// script (`pnpm run documents:ingest`); MCP tools read them. One row per source file, plus
+// one row per readable email attachment (parentId set).
+// ---------------------------------------------------------------------------------------
+
+enum DocumentKind {
+  PDF
+  DOCX
+  MSG
+  KMZ
+  OTHER
+}
+
+enum DocumentStatus {
+  ACTIVE
+  REMOVED
+}
+
+/// Whether text could be read from the file. NO_TEXT is a PDF with no text layer (scanned;
+/// needs OCR). UNSUPPORTED is a file type we do not read. FAILED keeps the reason in
+/// `extractionNote` and is retried on the next run only if the file changes or with --force.
+enum ExtractionStatus {
+  OK
+  NO_TEXT
+  UNSUPPORTED
+  FAILED
+}
+
+enum DocumentIngestStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+model Document {
+  id             String           @id @default(cuid())
+  source         String           @default("dropbox")
+  /// Dropbox file id (`id:...`). Attachments use `<parent file id>#<n>`.
+  sourceFileId   String
+  parentId       String?
+  parent         Document?        @relation("DocumentAttachments", fields: [parentId], references: [id], onDelete: Cascade)
+  attachments    Document[]       @relation("DocumentAttachments")
+  /// Path relative to the configured root folder, e.g. `Daily Reports/2026-11-20.pdf`.
+  path           String
+  /// Folder part of `path` ("" for the root folder).
+  folder         String
+  name           String
+  kind           DocumentKind
+  sizeBytes      Int?
+  /// Dropbox content_hash; a change means the file content changed.
+  contentHash    String?
+  modifiedAt     DateTime?
+  status         DocumentStatus   @default(ACTIVE)
+  extraction     ExtractionStatus
+  extractionNote String?
+  pageCount      Int              @default(0)
+  /// Email headers for MSG files: { subject, from, to, cc, sentAt }.
+  meta           Json?
+  firstSeenAt    DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  removedAt      DateTime?
+  pages          DocumentPage[]
+  places         DocumentPlace[]
+
+  @@unique([source, sourceFileId])
+  @@index([status, folder])
+  @@index([parentId])
+}
+
+/// Text of one page (PDF) or one section (other kinds are a single page 1).
+model DocumentPage {
+  id           String                   @id @default(cuid())
+  documentId   String
+  document     Document                 @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  pageNumber   Int
+  text         String
+  /// Generated column (see migration): to_tsvector('english', text). Never written directly.
+  searchVector Unsupported("tsvector")?
+
+  @@unique([documentId, pageNumber])
+}
+
+/// One placemark from a KMZ/KML file.
+model DocumentPlace {
+  id           String   @id @default(cuid())
+  documentId   String
+  document     Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  name         String?
+  description  String?
+  /// KML folder path inside the file, e.g. `Wells/Injectors`.
+  kmlFolder    String?
+  geometryType String
+  /// Representative point: the point itself, or the first vertex of a line/polygon.
+  latitude     Float
+  longitude    Float
+  /// Every vertex as [lon, lat] pairs, for lines and polygons.
+  coordinates  Json?
+
+  @@index([documentId])
+}
+
+model DocumentIngestRun {
+  id         String               @id @default(cuid())
+  startedAt  DateTime             @default(now())
+  finishedAt DateTime?
+  status     DocumentIngestStatus @default(RUNNING)
+  force      Boolean              @default(false)
+  /// { added, updated, moved, removed, unchanged, failed, attachments }
+  counts     Json?
+  /// Short, safe failure reason (no file contents, no credentials).
+  error      String?
+
+  @@index([status, startedAt])
+}
+
+/// What kind of problem an issue is. An asset can have several, one per kind.
+enum LeacoIssueKind {
+  /// Producing well shut down (Amplified, or the daily report's status).
+  SHUTDOWN
+  /// Producing well idle for longer than the rule allows.
+  IDLE
+  /// Device stopped checking in; the well's status may be out of date.
+  OFFLINE
+  /// Open Amplified ticket.
+  TICKET
+  /// Injector not taking water (daily reports).
+  STUCK
+  /// Total water injected fell below the 7-day average by more than the rule allows.
+  WATER_DROP
+  /// No daily report by the rule's time.
+  REPORT_LATE
+  /// Injector far below its best day this month for days in a row (Greg's daily-report check).
+  UNDER_CAPACITY
+  /// Injector shows injection pressure but no volume reading: possibly unmetered water.
+  NO_VOLUME
+  /// Injection pressure reading too high to be real: likely a bad gauge.
+  BAD_GAUGE
+  /// Well ran while its latest pumper note says it should be shut in.
+  NOTE_CONFLICT
+}
+
+enum LeacoIssueStatus {
+  OPEN
+  CONTRACTOR_SENT
+  ARCHIVED
+  RESOLVED
+}
+
+/// Why an admin archived an issue (Issues page, DESIGN.md).
+enum LeacoArchiveReason {
+  NORMAL_FOR_WELL
+  NOT_URGENT
+  SCHEDULED
+  DATA_PROBLEM
+}
+
+/// A problem the dashboard found, and what people decided about it (direction A, phase 2).
+/// Rows are opened and resolved automatically from the data; only admins change the status.
+/// Who changed what is in AuditEvent (resource "LeacoIssue"), not here.
+model LeacoIssue {
+  id            String              @id @default(cuid())
+  /// Dashboard asset key (e.g. EEU-21), or "ALL" / "REPORTS" for issues not tied to one asset.
+  assetKey      String
+  kind          LeacoIssueKind
+  status        LeacoIssueStatus    @default(OPEN)
+  /// Name and property as last seen, so resolved issues still read well.
+  assetName     String
+  property      String?
+  /// Latest description of the problem, and where it came from.
+  detail        String
+  source        String
+  /// When the condition was first seen; rule durations count from here.
+  firstSeenAt   DateTime            @default(now())
+  /// Last time the condition was still true.
+  lastSeenAt    DateTime            @default(now())
+  resolvedAt    DateTime?
+  archiveReason LeacoArchiveReason?
+  /// Archived issues return to OPEN on this day (and always if they get worse).
+  returnOn      DateTime?           @db.Date
+  note          String?             @db.VarChar(500)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  workOrders    WorkOrder[]
+
+  @@index([status])
+  @@index([assetKey, kind])
+}
+
+/// One row per rule the admin changed; a missing row means the rule's default.
+model LeacoIssueRule {
+  /// Rule key, e.g. "well_idle" (src/lib/leaco/issues/rules.ts).
+  key       String   @id
+  enabled   Boolean
+  /// Hours, reports or percent, depending on the rule.
+  threshold Int?
+  /// Extra choice, e.g. which ticket priorities count.
+  option    String?
+  updatedAt DateTime @updatedAt
+}
+
+/// A well's Amplified run status, recorded only when it changes (direction A phase 3). The
+/// well page's day-by-day strip is built from these; history starts when this shipped,
+/// because Amplified keeps only the current status. Written by refreshIssues each sync.
+model LeacoStatusEvent {
+  id         String   @id @default(cuid())
+  /// Dashboard asset key (e.g. EEU-21) or AMP-<customer_asset_id>.
+  assetKey   String
+  /// "Running", "Shutdown", "Idle", or "None" when Amplified gave no status.
+  status     String   @db.VarChar(16)
+  observedAt DateTime @default(now())
+
+  @@index([assetKey, observedAt])
+}
+
+/// Someone LeaCo texts about issues (Text contractor). Phone numbers are E.164 and appear only
+/// on the Issues page to admins, never in logs or audit metadata.
+model Contractor {
+  id             String      @id @default(cuid())
+  name           String      @db.VarChar(120)
+  company        String?     @db.VarChar(120)
+  phone          String      @unique @db.VarChar(16)
+  /// When and how the contractor agreed to texts (A2P 10DLC needs a record of consent).
+  consentAt      DateTime
+  consentMethod  String      @db.VarChar(200)
+  consentById    String?
+  /// Set by a STOP reply, cleared by START. No texts go out while it is set.
+  optedOutAt     DateTime?
+  /// "Which well?": the reply waiting to be filed, and the jobs offered, in the order texted.
+  pendingEventId String?
+  pendingChoices String[]
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  workOrders     WorkOrder[]
+  events         JobEvent[]
+}
+
+enum WorkOrderStatus {
+  OPEN
+  CLOSED
+}
+
+/// One issue texted to one contractor. Their replies in the same text thread are filed here.
+model WorkOrder {
+  id           String          @id @default(cuid())
+  issueId      String
+  contractorId String
+  status       WorkOrderStatus @default(OPEN)
+  sentById     String?
+  sentAt       DateTime        @default(now())
+  closedAt     DateTime?
+  issue        LeacoIssue      @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  contractor   Contractor      @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  events       JobEvent[]
+
+  @@index([contractorId, status])
+  @@index([issueId])
+}
+
+enum JobEventDirection {
+  OUTBOUND
+  INBOUND
+}
+
+/// One text in a contractor thread: the dispatch, or a reply. A reply waiting on "Which well?"
+/// has no work order yet.
+model JobEvent {
+  id             String            @id @default(cuid())
+  contractorId   String
+  workOrderId    String?
+  direction      JobEventDirection
+  body           String            @db.VarChar(1600)
+  /// Twilio media URLs (picture messages); fetched through the app, which holds the credentials.
+  mediaUrls      String[]
+  /// Twilio Message SID.
+  providerSid    String?           @unique @db.VarChar(64)
+  /// Twilio delivery status for outbound texts (queued, sent, delivered, undelivered, failed).
+  deliveryStatus String?           @db.VarChar(20)
+  /// The contractor's account of what was wrong and how they fixed it.
+  isReport       Boolean           @default(false)
+  /// When an admin saw this reply; null shows "New reply".
+  readAt         DateTime?
+  createdAt      DateTime          @default(now())
+  contractor     Contractor        @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  workOrder      WorkOrder?        @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId, createdAt])
+  @@index([direction, readAt])
 }
