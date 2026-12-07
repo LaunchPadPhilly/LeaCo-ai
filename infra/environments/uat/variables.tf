@@ -41,7 +41,9 @@ variable "web_secret_keys" {
   # container, so listing it here cannot fail task start.
   # ANTHROPIC_API_KEY and TWILIO_*: Text contractor on the Issues page (src/lib/server/dispatch,
   # src/lib/server/sms). Put all four in uat/leaco/app BEFORE applying this, or task start fails.
-  # TWILIO_FROM_NUMBER is deliberately not listed: UAT sends through the Messaging Service.
+  # UAT sends straight from LeaCo's Twilio number (TWILIO_FROM_NUMBER, E.164) for now. To move
+  # to a Messaging Service (needed for A2P 10DLC), swap it for TWILIO_MESSAGING_SERVICE_SID here
+  # and in the secret, then apply and redeploy.
   default = [
     "AMPLIFIED_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -49,7 +51,7 @@ variable "web_secret_keys" {
     "GOOGLE_ALLOWED_DOMAIN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
     "INITIAL_ADMIN_EMAIL",
     "MCP_OAUTH_ISSUER_URL", "MCP_OAUTH_SCOPES", "MCP_PUBLIC_URL", "MCP_SERVER_TOKEN",
-    "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_MESSAGING_SERVICE_SID",
+    "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER",
   ]
 }
 
