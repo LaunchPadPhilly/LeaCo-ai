@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { cleanText, extract, kindOf, parseKml, stripHtml } from '../../src/lib/server/documents/extract.ts';
-import { DEFAULT_MAX_FILE_MB, folderOf, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument } from '../../src/lib/server/documents/plan.ts';
+import { DEFAULT_MAX_FILE_MB, folderOf, ingestOrder, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument } from '../../src/lib/server/documents/plan.ts';
 import type { DropboxFile } from '../../src/lib/server/dropbox/client.ts';
 
 const KML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -238,5 +238,32 @@ describe('sync scope', () => {
 		const plan = planChanges(root, listed.filter((f) => inScope(relativePath(root, f), scope)), existing);
 		expect(plan.unchanged.map((p) => p.path)).toEqual(['Engineering/a.pdf']);
 		expect(plan.removed.map((d) => d.id)).toEqual(['d2']);
+	});
+});
+
+describe('ingest order', () => {
+	const item = (path: string, size: number) => ({ path, file: { size } });
+
+	it('reads map files first, then smallest first', () => {
+		const order = ingestOrder([
+			item('Engineering/big.pdf', 40_000_000),
+			item('Engineering/small.docx', 20_000),
+			item('Land/Maps/lease.kmz', 900_000),
+			item('Operations/mid.pdf', 2_000_000),
+			item('Land/KMZ files/pad.KML', 5_000)
+		]).map((i) => i.path);
+		expect(order).toEqual([
+			'Land/KMZ files/pad.KML',
+			'Land/Maps/lease.kmz',
+			'Engineering/small.docx',
+			'Operations/mid.pdf',
+			'Engineering/big.pdf'
+		]);
+	});
+
+	it('is stable for equal sizes and does not change the input', () => {
+		const input = [item('b.pdf', 10), item('a.pdf', 10)];
+		expect(ingestOrder(input).map((i) => i.path)).toEqual(['a.pdf', 'b.pdf']);
+		expect(input.map((i) => i.path)).toEqual(['b.pdf', 'a.pdf']);
 	});
 });
