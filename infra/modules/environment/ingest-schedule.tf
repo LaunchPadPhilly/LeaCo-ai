@@ -129,11 +129,17 @@ resource "aws_scheduler_schedule" "ingest" {
       }
     }
 
-    # For an ECS target, the input is the RunTask overrides.
+    # For an ECS target, the input is the RunTask overrides. The sync gets its own size
+    # (1 vCPU / 2 GB, a valid Fargate pair) without changing the mcp service: reading a large PDF
+    # can exceed the service's 1 GB, and a container killed for memory logs nothing. Node's heap
+    # is capped below the container so running out is a logged error rather than a silent kill.
     input = jsonencode({
+      cpu    = var.ingest_task_cpu
+      memory = var.ingest_task_memory
       containerOverrides = [{
-        name    = "mcp"
-        command = ["node_modules/.bin/tsx", "scripts/ingest-documents.ts"]
+        name        = "mcp"
+        command     = ["node_modules/.bin/tsx", "scripts/ingest-documents.ts"]
+        environment = [{ name = "NODE_OPTIONS", value = "--max-old-space-size=${floor(tonumber(var.ingest_task_memory) * 0.75)}" }]
       }]
     })
 

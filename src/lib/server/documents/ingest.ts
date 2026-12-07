@@ -5,9 +5,9 @@ import { prisma } from '$lib/server/prisma';
 import { Prisma } from '../../../../prisma/generated/prisma/client.ts';
 import { downloadToFile, getRoot, listAllFiles, type DropboxFile } from '$lib/server/dropbox/client';
 import { extract, kindOf, type DocumentKindName, type Extracted } from './extract.ts';
-import { folderOf, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
+import { folderOf, ingestOrder, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
 
-export { folderOf, inScope, parseSyncScope, planChanges, relativePath, toSections, type ChangePlan, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
+export { folderOf, ingestOrder, inScope, parseSyncScope, planChanges, relativePath, toSections, type ChangePlan, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
 
 /**
  * Incremental sync from the Dropbox root folder into the Document tables.
@@ -21,6 +21,14 @@ export { folderOf, inScope, parseSyncScope, planChanges, relativePath, toSection
  * - Files gone from Dropbox are marked REMOVED, never deleted, so history and citations
  *   keep resolving.
  * - A run that fails on one file records that file as FAILED and carries on.
+ * - Renames, moves and removals are applied first (database only, seconds), so they never wait
+ *   on a long download queue.
+ * - A run reads new and changed files for at most RUN_BUDGET_MS, map files first and then
+ *   smallest first, and leaves the rest to the next scheduled run. A large backlog (a new root
+ *   folder) is worked through over several runs, each of which finishes and is recorded.
+ * - Each file is marked FAILED ("the sync stopped while reading it") before it is read, and
+ *   overwritten when reading finishes. If the process dies on a file (out of memory), the next
+ *   run skips that file instead of dying on it again; it is retried when it changes or on --force.
  * - Only one run at a time (a partial unique index on the RUNNING row).
  *
  * Logging goes through the `log` callback the caller passes. Without --verbose it receives
@@ -31,8 +39,16 @@ const SOURCE = 'dropbox';
 /** Postgres tsvector input is limited to 1 MB; stay well under it per page. */
 const MAX_PAGE_CHARS = 400_000;
 const EXTRACT_TIMEOUT_MS = 5 * 60_000;
+/**
+ * How long a run keeps starting new files. Under the hourly schedule, so runs never overlap; one
+ * file already started may still take up to EXTRACT_TIMEOUT_MS after the budget is spent.
+ */
+const RUN_BUDGET_MS = 45 * 60_000;
+/** Progress line (counts only) every this many files. */
+const PROGRESS_EVERY = 100;
 /** A RUNNING row older than this is a crashed run; it is closed as FAILED so a new run can start. */
 const STALE_RUN_MS = 3 * 60 * 60_000;
+const CRASH_NOTE = 'The sync stopped while reading this file (it may be too large to read). It is skipped until it changes, or on a --force run.';
 
 // --- Running -----------------------------------------------------------------------
 
@@ -49,6 +65,8 @@ export type IngestCounts = {
 	noText: number;
 	attachments: number;
 	largestFileBytes: number;
+	/** New or changed files left for the next run because this run's time budget was spent. */
+	remaining: number;
 };
 
 export type IngestResult =
@@ -84,7 +102,7 @@ export function syncScope(): SyncScope {
 
 export async function runIngest(options: IngestOptions = {}): Promise<IngestResult> {
 	const log = options.log ?? (() => {});
-	const counts: IngestCounts = { listed: 0, added: 0, updated: 0, moved: 0, removed: 0, unchanged: 0, failed: 0, noText: 0, attachments: 0, largestFileBytes: 0 };
+	const counts: IngestCounts = { listed: 0, added: 0, updated: 0, moved: 0, removed: 0, unchanged: 0, failed: 0, noText: 0, attachments: 0, largestFileBytes: 0, remaining: 0 };
 
 	if (options.dryRun) {
 		const { root, files, plan } = await previewChanges(options.force);
@@ -128,22 +146,7 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
 		counts.largestFileBytes = Math.max(0, ...files.map((f) => f.size));
 		log(`root=${root.pathDisplay} listed=${files.length} outOfScope=${outOfScope} includeFolders=${scope.includeFolders.length || 'all'} maxFileMB=${Math.round(scope.maxFileBytes / 1_048_576)} added=${plan.added.length} updated=${plan.updated.length} moved=${plan.moved.length} removed=${plan.removed.length}`);
 
-		const workDir = await mkdtemp(join(tmpdir(), 'documents-ingest-'));
-		try {
-			for (const [label, items] of [['added', plan.added], ['updated', plan.updated]] as const) {
-				for (const item of items) {
-					const outcome = await ingestFile(item, workDir, scope.maxFileBytes);
-					counts[label]++;
-					counts.attachments += outcome.attachments;
-					if (outcome.extraction === 'FAILED') counts.failed++;
-					if (outcome.extraction === 'NO_TEXT') counts.noText++;
-					if (options.verbose) log(`${label} ${outcome.extraction} ${formatBytes(item.file.size)} ${item.path}`);
-				}
-			}
-		} finally {
-			await rm(workDir, { recursive: true, force: true });
-		}
-
+		// Database-only changes first: they take seconds and must not wait on the download queue.
 		for (const item of plan.moved) {
 			await prisma.document.update({
 				where: { id: item.existing!.id },
@@ -158,6 +161,33 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
 			await prisma.document.updateMany({ where: { OR: [{ id: doc.id }, { parentId: doc.id }] }, data: { status: 'REMOVED', removedAt } });
 			counts.removed++;
 			if (options.verbose) log(`removed ${doc.path}`);
+		}
+		if (plan.moved.length || plan.removed.length) log(`applied moved=${counts.moved} removed=${counts.removed}`);
+
+		// Then new and changed files, map files first and smallest first, within the time budget.
+		const queue = ingestOrder([
+			...plan.added.map((item) => ({ ...item, label: 'added' as const })),
+			...plan.updated.map((item) => ({ ...item, label: 'updated' as const }))
+		]);
+		const deadline = Date.now() + RUN_BUDGET_MS;
+		const workDir = await mkdtemp(join(tmpdir(), 'documents-ingest-'));
+		try {
+			for (const [index, item] of queue.entries()) {
+				if (Date.now() > deadline) {
+					counts.remaining = queue.length - index;
+					log(`budget reached after ${index} of ${queue.length} files; ${counts.remaining} left for the next run`);
+					break;
+				}
+				const outcome = await ingestFile(item, workDir, scope.maxFileBytes);
+				counts[item.label]++;
+				counts.attachments += outcome.attachments;
+				if (outcome.extraction === 'FAILED') counts.failed++;
+				if (outcome.extraction === 'NO_TEXT') counts.noText++;
+				if (options.verbose) log(`${item.label} ${outcome.extraction} ${formatBytes(item.file.size)} ${item.path}`);
+				if ((index + 1) % PROGRESS_EVERY === 0) log(`progress ${index + 1}/${queue.length} failed=${counts.failed} noText=${counts.noText}`);
+			}
+		} finally {
+			await rm(workDir, { recursive: true, force: true });
 		}
 
 		await prisma.documentIngestRun.update({ where: { id: runId }, data: { status: 'SUCCEEDED', finishedAt: new Date(), counts } });
@@ -244,6 +274,14 @@ async function ingestFile(item: FilePlan, workDir: string, maxFileBytes: number)
 	} else if (file.size > maxFileBytes) {
 		extracted = { status: 'UNSUPPORTED', pages: [], note: `Larger than ${Math.round(maxFileBytes / 1_048_576)} MB; not downloaded.` };
 	} else {
+		// Crash guard: if the process dies while reading (out of memory), this row stays, with the
+		// new content hash, so the next run sees the file as unchanged and moves past it. A file
+		// that is read normally overwrites it below. Existing pages are left alone until then.
+		await prisma.document.upsert({
+			where: { source_sourceFileId: { source: SOURCE, sourceFileId: file.id } },
+			create: { ...base, extraction: 'FAILED', extractionNote: CRASH_NOTE, pageCount: 0 },
+			update: { contentHash: file.contentHash, extraction: 'FAILED', extractionNote: CRASH_NOTE }
+		});
 		const tmp = join(workDir, 'file');
 		try {
 			await downloadToFile(file.id, tmp);

@@ -98,6 +98,16 @@ export function inScope(path: string, scope: Pick<SyncScope, 'includeFolders'>):
 	return scope.includeFolders.some((folder) => lower.startsWith(`${folder}/`));
 }
 
+/**
+ * The order a run reads files in: map files first (the map depends on them and they are small),
+ * then smallest first. A run stops taking new files when its time budget is spent, so this puts
+ * the most files, and the ones the site shows, into each run; the largest wait for later runs.
+ */
+export function ingestOrder<T extends Pick<FilePlan, 'path'> & { file: Pick<DropboxFile, 'size'> }>(items: T[]): T[] {
+	const isMap = (item: T) => (ALWAYS_INCLUDED.test(item.path) ? 0 : 1);
+	return [...items].sort((a, b) => isMap(a) - isMap(b) || a.file.size - b.file.size || a.path.localeCompare(b.path));
+}
+
 /** Pure diff between a Dropbox listing and the stored top-level documents. */
 export function planChanges(root: Pick<DropboxRoot, 'pathLower'>, files: DropboxFile[], existing: ExistingDocument[], force = false): ChangePlan {
 	const byId = new Map(existing.map((doc) => [doc.sourceFileId, doc]));

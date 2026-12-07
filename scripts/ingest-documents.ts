@@ -63,7 +63,7 @@ try {
 		const mode = result.dryRun ? 'DRY_RUN' : 'INGEST_OK';
 		console.log(
 			`${mode} root=${result.rootPath} listed=${c.listed} added=${c.added} updated=${c.updated} moved=${c.moved} removed=${c.removed} unchanged=${c.unchanged}` +
-				(result.dryRun ? '' : ` failed=${c.failed} no_text=${c.noText} attachments=${c.attachments}`) +
+				(result.dryRun ? '' : ` failed=${c.failed} no_text=${c.noText} attachments=${c.attachments} remaining=${c.remaining}`) +
 				` largest_file_mb=${(c.largestFileBytes / 1_048_576).toFixed(1)} seconds=${seconds()}`
 		);
 		logRun(c.failed > 0 ? 'PARTIAL' : 'OK', {
@@ -74,7 +74,10 @@ try {
 			removed: c.removed,
 			unchanged: c.unchanged,
 			failed: c.failed,
-			noText: c.noText
+			noText: c.noText,
+			// Left for the next run by the time budget: normal while a backlog is worked through,
+			// so it does not make the run PARTIAL.
+			remaining: c.remaining
 		});
 		if (result.changes) {
 			for (const [label, paths] of Object.entries(result.changes)) for (const path of paths) console.log(`  ${label} ${path}`);
