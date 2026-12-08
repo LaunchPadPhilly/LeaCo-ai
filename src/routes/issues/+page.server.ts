@@ -8,6 +8,7 @@ import { ArchiveInput, archiveIssue, bringBack, listIssues, markContractorSent, 
 import { fixedLines } from '$lib/leaco/dispatch/message';
 import { draftDescription, draftingConfigured } from '$lib/server/dispatch/draft';
 import { type ContractorOption, DispatchInput, factsForIssue, listContractors, markSeen, sendDispatch, setReport, type Thread, threadsFor } from '$lib/server/dispatch/jobs';
+import { textingTrial } from '$lib/server/settings';
 import { textingConfigured } from '$lib/server/sms/twilio';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -42,7 +43,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		canChange,
 		threads,
 		contractors,
-		texting: { sms: textingConfigured(), claude: draftingConfigured() }
+		texting: { sms: textingConfigured(), claude: draftingConfigured(), trial: canChange && (await textingTrial()) }
 	};
 };
 

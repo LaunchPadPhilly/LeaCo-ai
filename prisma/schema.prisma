@@ -542,3 +542,13 @@ model JobEvent {
   @@index([workOrderId, createdAt])
   @@index([direction, readAt])
 }
+
+/// Site-wide switches admins change on the Admin page (one row per key). Every change is an
+/// AuditEvent (resource AppSetting). Keys: "texting.trial" ("true"/"false"), see
+/// src/lib/server/settings.ts.
+model AppSetting {
+  key         String   @id @db.VarChar(64)
+  value       String   @db.VarChar(200)
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}

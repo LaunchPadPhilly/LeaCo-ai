@@ -5,7 +5,8 @@ import { choicePrompt, keyword, parseChoice, phoneText, toE164 } from '$lib/leac
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
 import { loadRules } from '$lib/server/leaco/issues';
 import { prisma } from '$lib/server/prisma';
-import { sendText } from '$lib/server/sms/twilio';
+import { textingTrial } from '$lib/server/settings';
+import { sendText, trialTemplate } from '$lib/server/sms/twilio';
 
 /**
  * Text contractor: dispatch texts, the contractor's replies in the same thread, and the repair
@@ -81,7 +82,9 @@ export async function sendDispatch(input: z.infer<typeof DispatchInput>, actorId
 	if (contractor.optedOutAt) return { ok: false, message: `${contractor.name} replied STOP, so they can’t be texted until they reply START.` };
 
 	const facts = await factsForIssue(issue.id);
-	const body = composeText(input.description, facts?.location ?? null);
+	// A Twilio trial account takes only a template name as the body (Admin → Texting, settings.ts).
+	const template = (await textingTrial()) ? trialTemplate(input.description) : null;
+	const body = template ?? composeText(input.description, facts?.location ?? null);
 	const sent = await sendText(contractor.phone, body);
 	if (!sent.ok) return sent;
 

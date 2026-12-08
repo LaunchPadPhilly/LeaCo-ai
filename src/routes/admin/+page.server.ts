@@ -5,6 +5,8 @@ import { createAgentToken } from '$lib/server/mcp/agentTokens';
 import { allScopes, isMcpScope, scopeToWireFormat } from '$lib/server/mcp/scopes';
 import { sendInviteEmail } from '$lib/server/email';
 import { deriveAccountStatus } from '$lib/server/userStatus';
+import { setTextingTrial, textingTrial } from '$lib/server/settings';
+import { textingConfigured } from '$lib/server/sms/twilio';
 import type { Actions, PageServerLoad } from './$types';
 
 const securityActions = [
@@ -69,7 +71,8 @@ export const load: PageServerLoad = async ({ url }) => {
 		activeAgents,
 		activeUserTokens,
 		activeClients,
-		usersWithScopes
+		usersWithScopes,
+		trial
 	] = await Promise.all([
 		prisma.agentToken.findMany({ orderBy: { createdAt: 'desc' } }),
 		prisma.mcpOAuthClient.findMany({ orderBy: { createdAt: 'desc' }, include: { _count: { select: { accessTokens: true } } } }),
@@ -107,7 +110,8 @@ export const load: PageServerLoad = async ({ url }) => {
 		prisma.agentToken.count({ where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } }),
 		prisma.mcpAccessToken.count({ where: { revokedAt: null, expiresAt: { gt: new Date() } } }),
 		prisma.mcpOAuthClient.count({ where: { disabledAt: null } }),
-		prisma.user.count({ where: { mcpScopes: { some: { revokedAt: null } } } })
+		prisma.user.count({ where: { mcpScopes: { some: { revokedAt: null } } } }),
+		textingTrial()
 	]);
 
 	const activeByClient = new Map(activeCounts.map((row) => [row.clientId, row._count._all]));
@@ -149,6 +153,7 @@ export const load: PageServerLoad = async ({ url }) => {
 			isAdmin: user.roles.some((userRole) => userRole.role.name === 'ADMIN'),
 			scopes: user.mcpScopes.map((grant) => grant.scope)
 		})),
+		texting: { trial, configured: textingConfigured() },
 		activity: {
 			range,
 			totals: {
@@ -167,6 +172,14 @@ export const load: PageServerLoad = async ({ url }) => {
 };
 
 export const actions: Actions = {
+	// --- Texting screen ---
+	setTextingTrial: async ({ request, locals }) => {
+		const actingUserId = requireAdminApi(locals.user).id;
+		const on = (await request.formData()).get('on') === 'true';
+		await setTextingTrial(on, actingUserId);
+		return { screen: 'texting', success: true };
+	},
+
 	// --- Agents screen ---
 	create: async ({ request, locals }) => {
 		const actingUserId = requireAdminApi(locals.user).id;
