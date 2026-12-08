@@ -137,9 +137,13 @@ resource "aws_scheduler_schedule" "ingest" {
       cpu    = var.ingest_task_cpu
       memory = var.ingest_task_memory
       containerOverrides = [{
-        name        = "mcp"
-        command     = ["node_modules/.bin/tsx", "scripts/ingest-documents.ts"]
-        environment = [{ name = "NODE_OPTIONS", value = "--max-old-space-size=${floor(tonumber(var.ingest_task_memory) * 0.75)}" }]
+        name    = "mcp"
+        command = ["node_modules/.bin/tsx", "scripts/ingest-documents.ts"]
+        environment = concat(
+          [{ name = "NODE_OPTIONS", value = "--max-old-space-size=${floor(tonumber(var.ingest_task_memory) * 0.75)}" }],
+          # OCR for scanned PDFs (ocr.tf): only the scheduled sync gets the bucket, so only it runs OCR.
+          local.ocr_enabled ? [{ name = "OCR_BUCKET", value = aws_s3_bucket.ocr[0].bucket }] : []
+        )
       }]
     })
 

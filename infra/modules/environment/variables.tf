@@ -295,6 +295,12 @@ variable "ingest_task_memory" {
   default     = "2048"
 }
 
+variable "ocr_enabled" {
+  description = "Read scanned PDFs in the scheduled document sync with AWS Textract (ocr.tf): a private, day-expiring S3 bucket, Textract and bucket permissions on the task role, and OCR_BUCKET in the sync task. Needs create_task_role. Textract charges per page; OCR_MAX_PAGES (default 200) caps pages per file."
+  type        = bool
+  default     = false
+}
+
 variable "ingest_alert_email" {
   description = "Email for the sync alarms (SNS subscription; AWS sends a confirmation first). Never committed: export TF_VAR_ingest_alert_email. null = no topic, no alarms."
   type        = string
