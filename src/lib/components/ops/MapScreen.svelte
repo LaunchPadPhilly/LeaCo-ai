@@ -80,7 +80,7 @@
 					<li>
 						<button type="button" class:on={selectedProperty === key} aria-pressed={selectedProperty === key} onclick={() => pickProperty(selectedProperty === key ? null : key)}>
 							<b>{PROPERTIES[key].name}</b>
-							<span>{PROPERTIES[key].kind === 'operating' ? `${ops.assets.filter((a) => a.area === key).length} wells and injectors` : 'Land'}</span>
+							<span>{PROPERTIES[key].kind === 'operating' ? `${ops.assets.filter((a) => a.area === key).length} wells and injectors` : PROPERTIES[key].holding === 'owned' ? 'Owned land' : 'Planned land · ownership unconfirmed'}</span>
 						</button>
 					</li>
 				{/each}

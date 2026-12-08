@@ -51,6 +51,36 @@ component styles use those tokens (text on a solid status fill is `--ops-on-fill
 than literal colors, so a new color goes in as a token with all three values. The map's
 base tiles stay as published.
 
+## Map
+
+Map line and area styles are one table, `src/lib/leaco/ops/mapStyle.ts`. The map, the
+Layers panel swatches and the legends all read from it, so a style changes in one place. Map
+colors are fixed: they do not follow the theme, because they sit on the published base tiles.
+
+- **Hue says what a line is.** Roads are cream with a brown casing. Water lines are blue
+  (`#1C7ED6`). Power lines are amber (`#B7791F`) and carry ticks; the Oncor corridor is
+  amber hatching. The ONEOK line is purple (`#AE3EC9`). Supply routes are violet
+  (`#5B3CC4`). The XRI supply area is teal (`#0C8599`). Public pipelines are colored by
+  product: gas `#E8590C`, crude `#6B4226`, NGL `#C2255C`, other `#6C757D`.
+- **Pattern says status.** Solid means it exists. Dashed means planned or proposed. Dotted
+  means abandoned. A long thin dash means the line is approximate.
+- **Width says importance.** Transmission pipelines are drawn wider than gathering lines.
+- **Halos keep lines readable** over the base tiles and over each other.
+- **Red is kept for alerts.** The only red line is a road gap (`#C53030`).
+
+Land is grouped by property in the Layers panel, and each group holds its own layers. How
+the land is held is shown on its outline, and the panel's **Show land** filter
+(All, Owned, Planned, Operated) uses the same three kinds:
+
+| Holding | Outline | Fill | Today |
+|---|---|---|---|
+| Owned | Solid accent | Accent tint | Winkler Ranch |
+| Planned | Dashed | Hatched | Crawford Ranch (ownership unconfirmed) |
+| Operated lease | Dashed accent | None | MLMU, East Eumont, Rhodes & Wills |
+
+A property's holding is `holding` in `src/lib/leaco/ops/properties.ts`. The selected
+property gets a heavier accent outline.
+
 ## Type
 
 - **Inter** for everything (400, 500, 600, 700).
