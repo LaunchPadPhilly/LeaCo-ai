@@ -33,13 +33,14 @@ const KML = `<?xml version="1.0" encoding="UTF-8"?>
 </kml>`;
 
 describe('kindOf', () => {
-	it('maps the four supported extensions, case-insensitively', () => {
+	it('maps the supported extensions, case-insensitively', () => {
 		expect(kindOf('Report.PDF')).toBe('PDF');
 		expect(kindOf('a.docx')).toBe('DOCX');
 		expect(kindOf('mail.msg')).toBe('MSG');
 		expect(kindOf('map.kmz')).toBe('KMZ');
 		expect(kindOf('map.kml')).toBe('KMZ');
-		expect(kindOf('sheet.xlsx')).toBe('OTHER');
+		expect(kindOf('sheet.xlsx')).toBe('SPREADSHEET');
+		expect(kindOf('deck.pptx')).toBe('OTHER');
 		expect(kindOf('noextension')).toBe('OTHER');
 	});
 });
@@ -119,7 +120,7 @@ describe('extract KMZ', () => {
 		expect(result.note).toContain('MB of KML');
 	});
 	it('marks unsupported types without reading them', async () => {
-		expect((await extract('OTHER', 'a.xlsx', new Uint8Array())).status).toBe('UNSUPPORTED');
+		expect((await extract('OTHER', 'a.pptx', new Uint8Array())).status).toBe('UNSUPPORTED');
 	});
 });
 

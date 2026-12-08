@@ -1,4 +1,5 @@
 import type { DropboxFile, DropboxRoot } from '../dropbox/client.ts';
+import { kindOf } from './extract.ts';
 
 /**
  * Pure planning helpers for the document sync: no database, no network, so unit tests can
@@ -14,6 +15,16 @@ export type ExistingDocument = {
 	path: string;
 	contentHash: string | null;
 	status: 'ACTIVE' | 'REMOVED';
+	/** Kind recorded when the file was read. Optional so older callers and tests need not set it. */
+	kind?: string;
+	/** How the file was read, and when OCR last finished for it (scanned PDFs). */
+	extraction?: string;
+	ocrAt?: Date | null;
+};
+
+export type PlanOptions = {
+	/** OCR is available: scanned PDFs never put through it are read again (once). */
+	retryScanned?: boolean;
 };
 
 export type FilePlan = { file: DropboxFile; path: string; existing?: ExistingDocument };
@@ -109,7 +120,7 @@ export function ingestOrder<T extends Pick<FilePlan, 'path'> & { file: Pick<Drop
 }
 
 /** Pure diff between a Dropbox listing and the stored top-level documents. */
-export function planChanges(root: Pick<DropboxRoot, 'pathLower'>, files: DropboxFile[], existing: ExistingDocument[], force = false): ChangePlan {
+export function planChanges(root: Pick<DropboxRoot, 'pathLower'>, files: DropboxFile[], existing: ExistingDocument[], force = false, options: PlanOptions = {}): ChangePlan {
 	const byId = new Map(existing.map((doc) => [doc.sourceFileId, doc]));
 	const plan: ChangePlan = { added: [], updated: [], moved: [], unchanged: [], removed: [] };
 	const seen = new Set<string>();
@@ -120,7 +131,11 @@ export function planChanges(root: Pick<DropboxRoot, 'pathLower'>, files: Dropbox
 		const doc = byId.get(file.id);
 		const item = { file, path, existing: doc };
 		if (!doc || doc.status === 'REMOVED') plan.added.push(item);
-		else if (force || doc.contentHash !== file.contentHash) plan.updated.push(item);
+		// A kind that changed means the sync now reads this type differently (e.g. spreadsheets,
+		// once stored as OTHER and not read): read it again even though the content is the same.
+		else if (force || doc.contentHash !== file.contentHash || (doc.kind !== undefined && doc.kind !== kindOf(file.name))) plan.updated.push(item);
+		// A scanned PDF stored before OCR was available is read again once OCR is on.
+		else if (options.retryScanned && doc.kind === 'PDF' && doc.extraction === 'NO_TEXT' && !doc.ocrAt) plan.updated.push(item);
 		else if (doc.path !== path) plan.moved.push(item);
 		else plan.unchanged.push(item);
 	}

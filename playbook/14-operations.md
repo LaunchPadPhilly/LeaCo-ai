@@ -346,6 +346,14 @@ stores every part of a multi-part placemark** (pads and ponds as point plus outl
 already stored are read again; their content hash has not changed, so a normal run skips
 them. Until then pads and ponds show as points only.
 
+**OCR for scanned PDFs** (`ocr_enabled` in the environment root; UAT `true`, production `false`):
+the schedule passes `OCR_BUCKET`, and each scanned PDF is read once by AWS Textract. The first
+runs after enabling it work through every stored scanned PDF (about 900 in UAT), within the
+45-minute budget per run, and progress lines show `ocr=`. Textract charges per page (about
+$1.50 per 1,000 pages); files over `OCR_MAX_PAGES` (default 200) are skipped. A manual run
+(section E) runs OCR only if its overrides add `OCR_BUCKET` (`terraform output -raw ocr_bucket`)
+and it runs with the task role. An OCR error leaves the file to retry on the next run.
+
 **Enable or change it:** section G, with `TF_VAR_ingest_alert_email` exported. The first
 apply creates the schedule, its IAM role, a dead-letter queue, two log metric filters and,
 with an email set, an SNS topic plus three alarms. AWS emails a subscription confirmation,

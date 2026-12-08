@@ -88,3 +88,8 @@ output "ingest_dlq_url" {
   description = "Dead-letter queue of the hourly sync's RunTask calls (Play 14 section L)."
   value       = var.ingest_schedule_enabled ? aws_sqs_queue.ingest_dlq[0].url : null
 }
+
+output "ocr_bucket" {
+  description = "S3 bucket the document sync uses for Textract OCR (null when ocr_enabled is false)."
+  value       = local.ocr_enabled ? aws_s3_bucket.ocr[0].bucket : null
+}
