@@ -62,3 +62,7 @@ output "ingest_schedule_name" {
 output "ingest_dlq_url" {
   value = module.environment.ingest_dlq_url
 }
+
+output "ocr_bucket" {
+  value = module.environment.ocr_bucket
+}

@@ -60,7 +60,7 @@ make every run slow.
 
 | Type | Library | Result |
 |---|---|---|
-| PDF | `unpdf` (pdf.js) | Text per page. A PDF with no text layer is `NO_TEXT` ("needs OCR"); there is no OCR in this version. |
+| PDF | `unpdf` (pdf.js) | Text per page. A PDF with no text layer is `NO_TEXT`; where OCR is on (`OCR_BUCKET`), it is then read by AWS Textract (below). |
 | DOCX | `mammoth` | Plain text. |
 | MSG | `@kenjiuno/msgreader` | Subject, sender, recipients and sent date (stored in `meta`), body text; PDF, DOCX, KMZ and MSG attachments become their own documents. Embedded emails are listed but not read. |
 | KMZ / KML | `fflate` + `fast-xml-parser` | Each placemark's name, description, KML folder and coordinates, also written as searchable text. |
@@ -99,6 +99,14 @@ page) and a verbatim quote under every claim taken from a document.
   Play 14 section L), with email alarms on failed, partial and missed runs.
 - **Memory:** pdf.js holds the whole PDF in memory while reading it. The 156 MB file needs
   the MCP task to have enough memory headroom for the one-off sync task.
-- **Not covered:** OCR for scanned PDFs, structured numbers from the Daily Reports
+- **OCR (2026-12-08):** scanned PDFs are read by AWS Textract asynchronous text detection
+  (`src/lib/server/documents/ocr.ts`, `infra/modules/environment/ocr.tf`). Textract reads
+  multi-page PDFs only from S3, so each file is put in a private bucket, read and deleted at
+  once (a one-day lifecycle rule removes leftovers). Only the scheduled sync gets `OCR_BUCKET`;
+  the MCP service never runs OCR. Each scanned PDF goes through OCR once (`Document.ocrAt`),
+  files over `OCR_MAX_PAGES` (default 200) are skipped for cost, and OCR text is marked in
+  `extractionNote` so answers say it may contain recognition errors. Textract was chosen over
+  an in-container engine because the sync task already runs near its memory limit.
+- **Not covered:** structured numbers from the Daily Reports
   (injection per well), embedded emails inside emails, and file types other than the four
   above (listed as `UNSUPPORTED`).

@@ -42,6 +42,7 @@ export const documentsInstructions = [
 	'- Versions: results carry `versions` when a file has other versions in its folder (same name apart from dates and words like draft, redline, clean, executed), identical copies elsewhere, a version word in its name, or is a Dropbox conflicted copy. Before quoting terms, prefer the newest version (`newest: true`) and an executed copy over drafts and redlines; if you quote an older version, a draft or a redline, say so. Versions are matched by name only, so check that the files really are versions of one document.',
 	'- Map pins (document_places) are cited by file name and pin name, with the coordinates.',
 	'- Documents marked NO_TEXT (scanned PDFs) or FAILED could not be read; say so rather than guessing at their contents.',
+	'- Scanned PDFs read by OCR say so in extractionNote. Quote them as usual, but say the text came from OCR, and treat odd characters, numbers and names in it with care: recognition errors are possible.',
 	'- If the documents do not contain the answer, say so plainly.'
 ].join('\n');
 

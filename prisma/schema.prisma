@@ -312,6 +312,9 @@ model Document {
   extraction     ExtractionStatus
   extractionNote String?
   pageCount      Int              @default(0)
+  /// When OCR (AWS Textract) last finished for this scanned PDF: text found, none found, or over
+  /// the page cap. Null = never tried, or the last try failed; the sync then tries again.
+  ocrAt          DateTime?
   /// Email headers for MSG files: { subject, from, to, cc, sentAt }.
   meta           Json?
   firstSeenAt    DateTime         @default(now())

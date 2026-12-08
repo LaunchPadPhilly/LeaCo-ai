@@ -133,3 +133,9 @@ variable "google_allowed_email_domains" {
   type        = string
   default     = "leacooperating.com"
 }
+
+variable "ocr_enabled" {
+  description = "Read scanned PDFs in the document sync with AWS Textract (module ocr.tf). Charged per page."
+  type        = bool
+  default     = true
+}

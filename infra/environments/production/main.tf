@@ -68,6 +68,8 @@ module "environment" {
   # committed: export TF_VAR_ingest_alert_email before planning, or alarms are removed.
   ingest_schedule_enabled = var.ingest_schedule_enabled
   ingest_alert_email      = var.ingest_alert_email
+  # OCR for scanned PDFs with AWS Textract (module ocr.tf); charged per page.
+  ocr_enabled = var.ocr_enabled
   # Hourly, like UAT: the /LeaCo folder is large, and the owner chose hourly (2026-12-04).
   ingest_schedule_expression = "rate(1 hour)"
 
