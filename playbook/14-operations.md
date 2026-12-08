@@ -346,6 +346,13 @@ stores every part of a multi-part placemark** (pads and ponds as point plus outl
 already stored are read again; their content hash has not changed, so a normal run skips
 them. Until then pads and ponds show as points only.
 
+**Exclude a folder** (sensitive or not needed): add it to `DOCUMENTS_INCLUDE_FOLDERS` in the
+secret with a leading `!`, e.g. `"!Operations/Timesheets"`, following section C (merge the one key;
+never print the secret). The scheduled sync reads the secret at task start, so the next run
+applies it, logs `purged=<n>`, and deletes what was stored from that folder, text included. The
+`mcp` service caches the scope until it restarts: `aws ecs update-service --cluster <slug>-uat-cluster
+--service <slug>-uat-mcp --force-new-deployment` so `document_source_browse` hides the folder at once.
+
 **OCR for scanned PDFs** (`ocr_enabled` in the environment root; UAT `true`, production `false`):
 the schedule passes `OCR_BUCKET`, and each scanned PDF is read once by AWS Textract. The first
 runs after enabling it work through every stored scanned PDF (about 900 in UAT), within the

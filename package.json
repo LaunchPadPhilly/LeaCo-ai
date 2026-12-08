@@ -41,6 +41,7 @@
 		"@types/d3": "^7.4.3",
 		"@types/node": "^26.6.4",
 		"@types/pg": "^8.23.1",
+		"@types/word-extractor": "1.0.6",
 		"svelte": "^5.57.2",
 		"svelte-check": "^4.7.6",
 		"tsx": "^4.23.15",
@@ -63,8 +64,11 @@
 		"jose": "^6.2.12",
 		"mammoth": "^1.13.0",
 		"pg": "^8.23.1",
+		"postal-mime": "4.2.1",
 		"prisma": "^7.10.0",
 		"unpdf": "^2.2.2",
+		"word-extractor": "1.0.4",
+		"xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
 		"zod": "^4.6.5"
 	},
 	"description": "LeaCo AI: SvelteKit + Prisma/PostgreSQL + read-only MCP server + Terraform ECS Fargate."

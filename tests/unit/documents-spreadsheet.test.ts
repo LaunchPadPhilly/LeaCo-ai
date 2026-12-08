@@ -39,12 +39,11 @@ const workbook = () =>
 	});
 
 describe('spreadsheet kind', () => {
-	it('reads .xlsx, .xlsm and .csv as spreadsheets; old .xls and slides stay unsupported', () => {
+	it('reads .xlsx, .xlsm and .csv as spreadsheets', () => {
 		expect(kindOf('C-115 2026.10.xlsx')).toBe('SPREADSHEET');
 		expect(kindOf('macro.XLSM')).toBe('SPREADSHEET');
 		expect(kindOf('export.csv')).toBe('SPREADSHEET');
-		expect(kindOf('old.xls')).toBe('OTHER');
-		expect(kindOf('deck.pptx')).toBe('OTHER');
+		expect(kindOf('old.ppt')).toBe('OTHER');
 	});
 });
 
@@ -111,12 +110,12 @@ describe('planChanges and newly readable kinds', () => {
 	const root = { pathLower: '/leaco' };
 	const file = (name: string): DropboxFile => ({ id: `id:${name}`, name, pathDisplay: `/LeaCo/${name}`, pathLower: `/leaco/${name.toLowerCase()}`, size: 1, contentHash: 'h1', serverModified: '' });
 	it('reads a stored spreadsheet again when it was stored as OTHER, even with the same content', () => {
-		const plan = planChanges(root, [file('a.xlsx'), file('b.pptx'), file('c.xlsx')], [
+		const plan = planChanges(root, [file('a.xlsx'), file('b.heic'), file('c.xlsx')], [
 			{ id: '1', sourceFileId: 'id:a.xlsx', path: 'a.xlsx', contentHash: 'h1', status: 'ACTIVE', kind: 'OTHER' },
-			{ id: '2', sourceFileId: 'id:b.pptx', path: 'b.pptx', contentHash: 'h1', status: 'ACTIVE', kind: 'OTHER' },
+			{ id: '2', sourceFileId: 'id:b.heic', path: 'b.heic', contentHash: 'h1', status: 'ACTIVE', kind: 'OTHER' },
 			{ id: '3', sourceFileId: 'id:c.xlsx', path: 'c.xlsx', contentHash: 'h1', status: 'ACTIVE', kind: 'SPREADSHEET' }
 		]);
 		expect(plan.updated.map((p) => p.path)).toEqual(['a.xlsx']);
-		expect(plan.unchanged.map((p) => p.path)).toEqual(['b.pptx', 'c.xlsx']);
+		expect(plan.unchanged.map((p) => p.path)).toEqual(['b.heic', 'c.xlsx']);
 	});
 });

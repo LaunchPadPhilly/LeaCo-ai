@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import { strFromU8, unzipSync } from 'fflate';
+import type { CellObject } from 'xlsx';
 
 /**
  * Text extraction for the document source. Pure functions over bytes: no network, no
@@ -7,7 +8,7 @@ import { strFromU8, unzipSync } from 'fflate';
  * contents.
  */
 
-export type DocumentKindName = 'PDF' | 'DOCX' | 'MSG' | 'KMZ' | 'SPREADSHEET' | 'OTHER';
+export type DocumentKindName = 'PDF' | 'DOCX' | 'MSG' | 'KMZ' | 'SPREADSHEET' | 'PRESENTATION' | 'OTHER';
 
 export type Place = {
 	name: string | null;
@@ -41,10 +42,12 @@ export type Extracted = {
 export function kindOf(fileName: string): DocumentKindName {
 	const ext = fileName.toLowerCase().split('.').pop() ?? '';
 	if (ext === 'pdf') return 'PDF';
-	if (ext === 'docx') return 'DOCX';
-	if (ext === 'msg') return 'MSG';
+	// Kinds are what a file is to a reader: .doc is Word, .eml is an email, .xls is Excel.
+	if (ext === 'docx' || ext === 'doc') return 'DOCX';
+	if (ext === 'msg' || ext === 'eml') return 'MSG';
 	if (ext === 'kmz' || ext === 'kml') return 'KMZ';
-	if (ext === 'xlsx' || ext === 'xlsm' || ext === 'csv') return 'SPREADSHEET';
+	if (ext === 'xlsx' || ext === 'xlsm' || ext === 'csv' || ext === 'xls' || ext === 'xlsb') return 'SPREADSHEET';
+	if (ext === 'pptx') return 'PRESENTATION';
 	return 'OTHER';
 }
 
@@ -77,17 +80,21 @@ export async function extract(kind: DocumentKindName, fileName: string, bytes: U
 		case 'PDF':
 			return extractPdf(bytes);
 		case 'DOCX':
-			return extractDocx(bytes);
+			return extensionOf(fileName) === 'doc' ? extractDoc(bytes) : extractDocx(bytes);
 		case 'MSG':
-			return extractMsg(bytes);
+			return extensionOf(fileName) === 'eml' ? extractEml(bytes) : extractMsg(bytes);
 		case 'KMZ':
 			return extractKmz(fileName, bytes);
 		case 'SPREADSHEET':
 			return extractSpreadsheet(fileName, bytes);
+		case 'PRESENTATION':
+			return extractPptx(bytes);
 		default:
 			return { status: 'UNSUPPORTED', pages: [], note: 'File type is not read.' };
 	}
 }
+
+const extensionOf = (fileName: string) => fileName.toLowerCase().split('.').pop() ?? '';
 
 // --- PDF ---------------------------------------------------------------------------
 
@@ -117,6 +124,17 @@ async function extractDocx(bytes: Uint8Array): Promise<Extracted> {
 	return text ? { status: 'OK', pages: [text] } : { status: 'NO_TEXT', pages: [''], note: 'The document has no text.' };
 }
 
+// --- DOC (Word 97-2003) -------------------------------------------------------------
+
+async function extractDoc(bytes: Uint8Array): Promise<Extracted> {
+	const WordExtractor = (await import('word-extractor')).default;
+	const doc = await new WordExtractor().extract(Buffer.from(bytes));
+	// Forms such as the NMOCD C-103 keep much of their text in text boxes, headers and footnotes.
+	const parts = [doc.getBody(), doc.getTextboxes({ includeHeadersAndFooters: false, includeBody: true }), doc.getHeaders({ includeFooters: true }), doc.getFootnotes(), doc.getEndnotes()];
+	const text = cleanText(parts.filter((part) => part && part.trim()).join('\n\n'));
+	return text ? { status: 'OK', pages: [text] } : { status: 'NO_TEXT', pages: [''], note: 'The document has no text.' };
+}
+
 // --- MSG (Outlook email) -------------------------------------------------------------
 
 type MsgFields = {
@@ -133,7 +151,7 @@ type MsgFields = {
 	error?: string;
 };
 
-const ATTACHMENT_KINDS = new Set<DocumentKindName>(['PDF', 'DOCX', 'KMZ', 'MSG', 'SPREADSHEET']);
+const ATTACHMENT_KINDS = new Set<DocumentKindName>(['PDF', 'DOCX', 'KMZ', 'MSG', 'SPREADSHEET', 'PRESENTATION']);
 
 function person(name?: string, email?: string) {
 	if (name && email && name !== email) return `${name} <${email}>`;
@@ -165,18 +183,8 @@ async function extractMsg(bytes: Uint8Array): Promise<Extracted> {
 		sentAt
 	};
 
-	const body = cleanText(data.body || (data.bodyHtml ? stripHtml(data.bodyHtml) : ''));
+	const body = data.body || (data.bodyHtml ? stripHtml(data.bodyHtml) : '');
 	const attachmentNames = (data.attachments ?? []).map((a) => a.fileName).filter((n): n is string => Boolean(n));
-	const header = [
-		meta.subject && `Subject: ${meta.subject}`,
-		meta.from && `From: ${meta.from}`,
-		meta.to.length && `To: ${meta.to.join('; ')}`,
-		meta.cc.length && `Cc: ${meta.cc.join('; ')}`,
-		meta.sentAt && `Sent: ${meta.sentAt}`,
-		attachmentNames.length && `Attachments: ${attachmentNames.join('; ')}`
-	]
-		.filter(Boolean)
-		.join('\n');
 
 	const attachments: { name: string; bytes: Uint8Array }[] = [];
 	const skipped: string[] = [];
@@ -197,13 +205,59 @@ async function extractMsg(bytes: Uint8Array): Promise<Extracted> {
 
 	return {
 		status: 'OK',
-		pages: [cleanText(`${header}\n\n${body}`)],
+		pages: [emailPage(meta, body, attachmentNames)],
 		meta,
 		attachments,
 		note: skipped.length ? `Attachments not read: ${skipped.join('; ')}.` : undefined
 	};
 }
 
+/** One email as stored text: a short header (subject, people, date, attachment names), then the body. */
+function emailPage(meta: EmailMeta, body: string, attachmentNames: string[]): string {
+	const header = [
+		meta.subject && `Subject: ${meta.subject}`,
+		meta.from && `From: ${meta.from}`,
+		meta.to.length && `To: ${meta.to.join('; ')}`,
+		meta.cc.length && `Cc: ${meta.cc.join('; ')}`,
+		meta.sentAt && `Sent: ${meta.sentAt}`,
+		attachmentNames.length && `Attachments: ${attachmentNames.join('; ')}`
+	]
+		.filter(Boolean)
+		.join('\n');
+	return cleanText(`${header}\n\n${body}`);
+}
+
+// --- EML (standard email file) --------------------------------------------------------
+
+type MailAddress = { name?: string; address?: string; group?: { name?: string; address?: string }[] };
+
+function addresses(list: MailAddress[] | MailAddress | undefined): string[] {
+	const flat = (Array.isArray(list) ? list : list ? [list] : []).flatMap((a) => (a.group ? a.group : [a]));
+	return flat.map((a) => person(a.name || undefined, a.address || undefined)).filter((v): v is string => Boolean(v));
+}
+
+async function extractEml(bytes: Uint8Array): Promise<Extracted> {
+	const PostalMime = (await import('postal-mime')).default;
+	const email = await PostalMime.parse(bytes, { attachmentEncoding: 'arraybuffer', maxPartCount: 500 });
+	const sentAt = email.date && !Number.isNaN(Date.parse(email.date)) ? new Date(email.date).toISOString() : null;
+	const meta: EmailMeta = {
+		subject: email.subject ?? null,
+		from: addresses(email.from as MailAddress | undefined)[0] ?? null,
+		to: addresses(email.to as MailAddress[] | undefined),
+		cc: addresses(email.cc as MailAddress[] | undefined),
+		sentAt
+	};
+	const body = email.text || (email.html ? stripHtml(email.html) : '');
+	const named = email.attachments.filter((a) => a.filename);
+	const attachments: { name: string; bytes: Uint8Array }[] = [];
+	for (const attachment of named) {
+		const name = attachment.filename!;
+		if (!ATTACHMENT_KINDS.has(kindOf(name)) || typeof attachment.content === 'string') continue;
+		attachments.push({ name, bytes: attachment.content instanceof Uint8Array ? attachment.content : new Uint8Array(attachment.content) });
+	}
+	if (!meta.subject && !meta.from && !body.trim()) return { status: 'NO_TEXT', pages: [''], note: 'Not a readable email file.' };
+	return { status: 'OK', pages: [emailPage(meta, body, named.map((a) => a.filename!))], meta, attachments };
+}
 // --- Spreadsheets (XLSX, XLSM, CSV) ----------------------------------------------------
 
 /** Text per stored page of a spreadsheet; each page is one sheet or a run of its rows. */
@@ -403,8 +457,136 @@ function extractCsv(bytes: Uint8Array): Extracted {
 	return pages.length ? { status: 'OK', pages } : { status: 'NO_TEXT', pages: [''], note: 'The file has no text.' };
 }
 
+/** A row of cell texts as one line: trailing blanks dropped, long gaps squeezed as in sheetRows. */
+function rowLine(cells: unknown[]): string {
+	const values = cells.map((cell) => String(cell ?? '').replace(/\s+/g, ' ').trim());
+	while (values.length && !values.at(-1)) values.pop();
+	const out: string[] = [];
+	let empty = 0;
+	for (const value of values) {
+		empty = value ? 0 : empty + 1;
+		if (empty <= MAX_EMPTY_COLUMNS) out.push(value);
+	}
+	return out.join(' | ');
+}
+
+/** Excel 97-2003 (.xls) and binary (.xlsb) workbooks, read with SheetJS. */
+async function extractLegacyWorkbook(bytes: Uint8Array): Promise<Extracted> {
+	const XLSX = await import('xlsx');
+	const workbook = XLSX.read(bytes, { type: 'array', cellNF: true, cellFormula: false, cellHTML: false, cellStyles: false, dense: true });
+	const pages: string[] = [];
+	const skipped: string[] = [];
+	let total = 0;
+	for (const [index, name] of workbook.SheetNames.entries()) {
+		const sheet = workbook.Sheets[name];
+		if (!sheet) continue;
+		// Date cells as ISO dates, as the .xlsx reader stores them (cells are serial day numbers).
+		for (const row of (sheet['!data'] ?? []) as (CellObject | undefined)[][]) {
+			for (const cell of row ?? []) {
+				if (cell?.t === 'n' && typeof cell.v === 'number' && typeof cell.z === 'string' && isDateFormat(cell.z)) cell.w = excelDate(cell.v) ?? cell.w;
+			}
+		}
+		const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, blankrows: false, defval: '', dateNF: 'yyyy-mm-dd' });
+		const hidden = Boolean(workbook.Workbook?.Sheets?.[index]?.Hidden);
+		const lines = rows.map(rowLine).filter(Boolean);
+		for (const page of sheetPages(hidden ? `${name} (hidden)` : name, lines)) {
+			if (total + page.length > WORKBOOK_MAX_CHARS) {
+				skipped.push(`the rest of ${name} (workbook text limit reached)`);
+				break;
+			}
+			pages.push(page);
+			total += page.length;
+		}
+		if (total >= WORKBOOK_MAX_CHARS) break;
+	}
+	const note = skipped.length ? `Sheets not read: ${skipped.join('; ')}.` : undefined;
+	if (!pages.length) return { status: 'NO_TEXT', pages: [''], note: note ?? 'The workbook has no cell values.' };
+	return { status: 'OK', pages, note };
+}
+
 async function extractSpreadsheet(fileName: string, bytes: Uint8Array): Promise<Extracted> {
-	return fileName.toLowerCase().endsWith('.csv') ? extractCsv(bytes) : extractXlsx(bytes);
+	const ext = extensionOf(fileName);
+	if (ext === 'csv') return extractCsv(bytes);
+	if (ext === 'xls' || ext === 'xlsb') return extractLegacyWorkbook(bytes);
+	return extractXlsx(bytes);
+}
+
+// --- PPTX (PowerPoint) ------------------------------------------------------------------
+
+/** Largest slide or notes XML read; slides are small, so anything bigger is not a normal slide. */
+const SLIDE_MAX_BYTES = 8 * 1_048_576;
+
+export function decodeXml(text: string): string {
+	return text
+		.replace(/&lt;/g, '<')
+		.replace(/&gt;/g, '>')
+		.replace(/&quot;/g, '"')
+		.replace(/&apos;/g, "'")
+		.replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+		.replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+		.replace(/&amp;/g, '&');
+}
+
+/** Text of one slide (or notes page): one line per paragraph, fields such as slide numbers left out. */
+export function slideText(xml: string): string {
+	const withoutFields = xml.replace(/<a:fld\b[\s\S]*?<\/a:fld>/g, '');
+	return withoutFields
+		.split(/<\/a:p>/)
+		.map((paragraph) => decodeXml([...paragraph.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]).join('')).trim())
+		.filter(Boolean)
+		.join('\n');
+}
+
+const slideNumber = (path: string) => Number(path.match(/(\d+)\.xml$/)?.[1] ?? 0);
+
+/** Slides in presentation order (presentation.xml), falling back to their file numbers. */
+function slideOrder(entries: Record<string, Uint8Array>): string[] {
+	const files = Object.keys(entries).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
+	const presentation = entries['ppt/presentation.xml'];
+	const rels = entries['ppt/_rels/presentation.xml.rels'];
+	if (presentation && rels) {
+		const targets = new Map([...strFromU8(rels).matchAll(/<Relationship\b[^>]*>/g)].map((m) => [m[0].match(/\bId="([^"]+)"/)?.[1], m[0].match(/\bTarget="([^"]+)"/)?.[1]]));
+		const ordered = [...strFromU8(presentation).matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)]
+			.map((m) => targets.get(m[1]))
+			.filter((t): t is string => Boolean(t))
+			.map((t) => (t.startsWith('/') ? t.slice(1) : `ppt/${t.replace(/^\.\//, '')}`))
+			.filter((path) => files.includes(path));
+		if (ordered.length) return ordered;
+	}
+	return files.sort((a, b) => slideNumber(a) - slideNumber(b));
+}
+
+async function extractPptx(bytes: Uint8Array): Promise<Extracted> {
+	const wanted = (name: string) =>
+		name === 'ppt/presentation.xml' ||
+		name === 'ppt/_rels/presentation.xml.rels' ||
+		/^ppt\/slides\/(_rels\/)?slide\d+\.xml(\.rels)?$/.test(name) ||
+		/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(name);
+	const skipped: string[] = [];
+	const entries = unzipSync(bytes, {
+		filter: (file) => {
+			if (!wanted(file.name)) return false;
+			if (file.originalSize > SLIDE_MAX_BYTES) {
+				skipped.push(file.name);
+				return false;
+			}
+			return true;
+		}
+	});
+	const slides = slideOrder(entries);
+	if (!slides.length) return { status: 'NO_TEXT', pages: [''], note: 'Not a readable PowerPoint file.' };
+
+	const pages = slides.map((path, index) => {
+		const text = slideText(strFromU8(entries[path]));
+		const relsXml = entries[path.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels'];
+		const notesTarget = relsXml && strFromU8(relsXml).match(/Target="([^"]*notesSlide\d+\.xml)"/)?.[1];
+		const notesPath = notesTarget ? `ppt/notesSlides/${notesTarget.split('/').pop()}` : null;
+		const notes = notesPath && entries[notesPath] ? slideText(strFromU8(entries[notesPath])) : '';
+		return cleanText([`[Slide ${index + 1}]`, text, notes && `Notes:\n${notes}`].filter(Boolean).join('\n'));
+	});
+	const note = skipped.length ? `${skipped.length} slide part(s) too large to read.` : undefined;
+	if (pages.every((page) => /^\[Slide \d+\]$/.test(page))) return { status: 'NO_TEXT', pages: [''], note: note ?? 'The slides have no text (pictures only).' };
+	return { status: 'OK', pages, note };
 }
 
 // --- KMZ / KML -----------------------------------------------------------------------
