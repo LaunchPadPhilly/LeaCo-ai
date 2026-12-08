@@ -203,12 +203,38 @@ async function extractMsg(bytes: Uint8Array): Promise<Extracted> {
 
 // --- KMZ / KML -----------------------------------------------------------------------
 
+/**
+ * Largest KML text the sync parses. A KMZ is compressed, so a map of a few MB (county parcel
+ * layers, for example) can hold hundreds of MB of KML, and parsing that takes several times its
+ * size in memory: enough to kill the task without a log line. Such a map is recorded as not read.
+ */
+export const KML_MAX_BYTES = 32 * 1_048_576;
+
+const tooLargeKml = (bytes: number): Extracted => ({
+	status: 'UNSUPPORTED',
+	pages: [],
+	note: `The map holds ${Math.round(bytes / 1_048_576)} MB of KML, more than the ${KML_MAX_BYTES / 1_048_576} MB the sync reads.`
+});
+
 async function extractKmz(fileName: string, bytes: Uint8Array): Promise<Extracted> {
 	let kml: string | undefined;
 	if (fileName.toLowerCase().endsWith('.kml')) {
+		if (bytes.length > KML_MAX_BYTES) return tooLargeKml(bytes.length);
 		kml = strFromU8(bytes);
 	} else {
-		const files = unzipSync(bytes, { filter: (file) => file.name.toLowerCase().endsWith('.kml') });
+		// The filter sees each entry's uncompressed size before anything is inflated.
+		let oversize = 0;
+		const files = unzipSync(bytes, {
+			filter: (file) => {
+				if (!file.name.toLowerCase().endsWith('.kml')) return false;
+				if (file.originalSize > KML_MAX_BYTES) {
+					oversize = Math.max(oversize, file.originalSize);
+					return false;
+				}
+				return true;
+			}
+		});
+		if (oversize && !Object.keys(files).length) return tooLargeKml(oversize);
 		// The main document is doc.kml by convention; otherwise the first KML in the archive.
 		const names = Object.keys(files).sort((a, b) => Number(b.toLowerCase().endsWith('doc.kml')) - Number(a.toLowerCase().endsWith('doc.kml')));
 		if (names.length) kml = strFromU8(files[names[0]]);

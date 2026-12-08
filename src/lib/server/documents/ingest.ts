@@ -46,8 +46,12 @@ const EXTRACT_TIMEOUT_MS = 5 * 60_000;
 const RUN_BUDGET_MS = 45 * 60_000;
 /** Progress line (counts only) every this many files. */
 const PROGRESS_EVERY = 100;
-/** A RUNNING row older than this is a crashed run; it is closed as FAILED so a new run can start. */
-const STALE_RUN_MS = 3 * 60 * 60_000;
+/**
+ * A RUNNING row older than this is a crashed run; it is closed as FAILED so a new run can start.
+ * A live run ends within RUN_BUDGET_MS plus one file, so 90 minutes means a crashed run costs the
+ * hourly schedule one skipped run, not three.
+ */
+const STALE_RUN_MS = 90 * 60_000;
 const CRASH_NOTE = 'The sync stopped while reading this file (it may be too large to read). It is skipped until it changes, or on a --force run.';
 
 // --- Running -----------------------------------------------------------------------
@@ -184,7 +188,7 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
 				if (outcome.extraction === 'FAILED') counts.failed++;
 				if (outcome.extraction === 'NO_TEXT') counts.noText++;
 				if (options.verbose) log(`${item.label} ${outcome.extraction} ${formatBytes(item.file.size)} ${item.path}`);
-				if ((index + 1) % PROGRESS_EVERY === 0) log(`progress ${index + 1}/${queue.length} failed=${counts.failed} noText=${counts.noText}`);
+				if ((index + 1) % PROGRESS_EVERY === 0) log(`progress ${index + 1}/${queue.length} failed=${counts.failed} noText=${counts.noText} rssMB=${Math.round(process.memoryUsage.rss() / 1_048_576)}`);
 			}
 		} finally {
 			await rm(workDir, { recursive: true, force: true });
