@@ -1,3 +1,4 @@
+import type { Holding } from './mapStyle';
 import type { LonLat, PropertyKey } from './types';
 
 /**
@@ -9,6 +10,8 @@ export type Property = {
 	name: string;
 	near: string;
 	kind: 'operating' | 'land';
+	/** How LeaCo holds it: owned (deed), planned (not yet held, or ownership unconfirmed) or an operated lease. */
+	holding: Holding;
 	/** Caveat shown on the card (operator of record, confidence). */
 	warn: string | null;
 	facts: [string, string][];
@@ -23,6 +26,7 @@ export const PROPERTIES: Record<PropertyKey, Property> = {
 		name: 'Myers Langlie Mattix',
 		near: 'near Jal, NM',
 		kind: 'operating',
+		holding: 'operated',
 		warn: 'State records list J R Oil, Ltd. Co. as operator.',
 		facts: [],
 		source: 'LeaCo Daily Reports; NM OCD'
@@ -32,6 +36,7 @@ export const PROPERTIES: Record<PropertyKey, Property> = {
 		name: 'East Eumont',
 		near: 'near Eunice, NM',
 		kind: 'operating',
+		holding: 'operated',
 		warn: 'State records list J R Oil, Ltd. Co. as operator.',
 		facts: [],
 		source: 'LeaCo Daily Reports; NM OCD'
@@ -41,6 +46,7 @@ export const PROPERTIES: Record<PropertyKey, Property> = {
 		name: 'Rhodes & Wills',
 		near: 'NM–TX line',
 		kind: 'operating',
+		holding: 'operated',
 		warn: null,
 		facts: [],
 		source: 'LeaCo Daily Reports; NM OCD'
@@ -50,6 +56,7 @@ export const PROPERTIES: Record<PropertyKey, Property> = {
 		name: 'Winkler Ranch',
 		near: 'Winkler Co., TX',
 		kind: 'land',
+		holding: 'owned',
 		warn: null,
 		facts: [
 			['What it is', 'Owned land, planned water disposal under the XRI deal'],
@@ -69,6 +76,7 @@ export const PROPERTIES: Record<PropertyKey, Property> = {
 		name: 'Crawford Ranch',
 		near: 'Lea Co., NM',
 		kind: 'land',
+		holding: 'planned',
 		warn: 'Ownership and current use unconfirmed.',
 		facts: [
 			['Size', '~2,400 ac; private surface per BLM'],

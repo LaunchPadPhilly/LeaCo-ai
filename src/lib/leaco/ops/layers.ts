@@ -1,25 +1,40 @@
+import { HOLDING, LINE, POINT, PIPE_COLORS, areaSwatch, dotSwatch, lineSwatch, type Holding } from './mapStyle';
+import type { AreaKey, PropertyKey } from './types';
+
 /**
  * Map layers: name, source and confidence in one table, so no layer can be drawn without
  * its citation (brief §4 rules 2 and 3). The layers panel, the legend and the map all
- * read from here.
+ * read from here; how each layer looks is in mapStyle.ts.
+ *
+ * Layers are grouped by property (each operated lease, Winkler Ranch, Crawford Ranch), then
+ * what connects the properties, then reference and public records. An operated lease's
+ * area, wells and injectors are its own layers (`mlmu_wells`, …) so each property can be
+ * switched on its own.
  */
+export const AREA_LAYER_KINDS = ['area', 'wells', 'inj'] as const;
+export type AreaLayerKind = (typeof AREA_LAYER_KINDS)[number];
+export type AreaLayerId = `${AreaKey}_${AreaLayerKind}`;
+
+const AREAS = ['mlmu', 'eeu', 'rw'] as const satisfies readonly AreaKey[];
+const areaIds = (k: AreaKey) => AREA_LAYER_KINDS.map((kind) => `${k}_${kind}` as AreaLayerId);
+
 export const LAYER_IDS = [
 	'state',
-	'injectors',
-	'wells',
-	'areas',
-	'dp',
+	...areaIds('mlmu'),
+	...areaIds('eeu'),
+	...areaIds('rw'),
 	'winkler',
-	'crawford',
-	'supply',
-	'swd',
+	'road',
 	'flow',
+	'power',
+	'swd',
 	'fw',
 	'pond',
-	'power',
-	'road',
-	'routes',
 	'oncor',
+	'crawford',
+	'routes',
+	'dp',
+	'supply',
 	'oneok',
 	'nmw',
 	'txw',
@@ -32,9 +47,12 @@ export const LAYER_IDS = [
 export type LayerId = (typeof LAYER_IDS)[number];
 export type LayerState = Record<LayerId, boolean>;
 
+/** The layer id for one operated lease's area, wells or injectors. */
+export const areaLayer = (k: AreaKey, kind: AreaLayerKind) => `${k}_${kind}` as AreaLayerId;
+
 /**
- * Layers drawn from LeaCo's own map files and contracts (data/private/, never committed): only
- * present where those files are, i.e. locally. Elsewhere the panel says they aren't loaded.
+ * Layers drawn from LeaCo's own map files and contracts (data/private/ locally; Dropbox KMZs
+ * when deployed). Where there's no data the panel says they aren't loaded.
  */
 export const LAND_LAYER_IDS = ['supply', 'swd', 'flow', 'fw', 'pond', 'power', 'road', 'oncor', 'oneok'] as const;
 export type LandLayerId = (typeof LAND_LAYER_IDS)[number];
@@ -54,74 +72,100 @@ export type LayerDef = {
 	swatch?: string;
 };
 
-export type LayerGroup = { title: string; layers: LayerDef[] };
+export type LayerGroup = {
+	/** Stable key (the panel remembers which groups are open). */
+	key: string;
+	title: string;
+	/** Set on a property's group: its holding badge, "Go to" and the Show filter. */
+	property?: PropertyKey;
+	/** One line under the title. */
+	sub?: string;
+	layers: LayerDef[];
+	/** Things this property has that no map file covers yet: listed, greyed, never invented. */
+	missing?: string[];
+};
 
-const line = (stroke: string, w: number, dash = '') =>
-	`<svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="${stroke}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''}/></svg>`;
-const dot = (color: string, r: number, hollow = false) =>
-	`<svg width="14" height="14"><circle cx="7" cy="7" r="${r}" fill="${hollow ? 'none' : color}"${hollow ? ` stroke="${color}"` : ''}/></svg>`;
-const box = (attrs: string) => `<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" ${attrs}/></svg>`;
+const AREA_SOURCE = 'LeaCo Daily Reports / Amplified; locations NM OCD';
+const areaGroup = (k: AreaKey, title: string, sub: string): LayerGroup => ({
+	key: k,
+	title,
+	property: k,
+	sub,
+	layers: [
+		{ id: areaLayer(k, 'area'), name: 'Operating area', source: 'Drawn around LeaCo’s well locations', confidence: 'Approximate, not lease lines' },
+		{ id: areaLayer(k, 'wells'), name: 'Producing wells', source: AREA_SOURCE, confidence: 'Locations approximate' },
+		{ id: areaLayer(k, 'inj'), name: 'Injectors', source: AREA_SOURCE, confidence: 'Locations approximate' }
+	],
+	missing: ['Lease roads · no map file yet']
+});
 
-/**
- * Same groups, order and names as the reference LeaCo Map (claude.ai artifact "LeaCo Map").
- * "Public roads (U.S. Census)" stays out (owner request 2026-11-20, decision A6).
- */
 export const LAYER_GROUPS: LayerGroup[] = [
 	{
-		title: 'Reference',
-		layers: [{ id: 'state', name: 'State line (Texas / New Mexico)', source: 'U.S. Census TIGER' }]
-	},
-	{
-		title: 'LeaCo operations (selected period)',
+		key: 'winkler',
+		title: 'Winkler Ranch',
+		property: 'winkler',
+		sub: 'Winkler Co., TX · 1,933 ac',
 		layers: [
-			{ id: 'injectors', name: 'Injectors', source: 'LeaCo Daily Reports; locations NM OCD', confidence: 'Locations approximate' },
-			{ id: 'wells', name: 'Producing wells', source: 'LeaCo Daily Reports; locations NM OCD', confidence: 'Locations approximate' },
-			{ id: 'areas', name: 'Operating areas (approximate)', source: 'Drawn around LeaCo’s well locations', confidence: 'Approximate, not lease lines' },
-			{ id: 'dp', name: 'XRI water delivery point', source: 'XRI Water Services Agreement, Annex I' }
+			{ id: 'winkler', name: 'Boundary', source: 'LeaCo KMZ; deed Doc. C39760', swatch: areaSwatch(HOLDING.owned) },
+			{ id: 'road', name: 'Planned roads', source: 'LeaCo map files', swatch: lineSwatch(LINE.road) },
+			{ id: 'flow', name: 'Planned water lines', source: 'LeaCo map files', swatch: lineSwatch(LINE.flow) },
+			{ id: 'power', name: 'Planned power lines', source: 'LeaCo map files', swatch: lineSwatch(LINE.power) },
+			{ id: 'swd', name: 'SWD pads (24 planned, 3 permitted)', source: 'LeaCo map files', swatch: '<svg width="14" height="14"><rect x="2" y="2" width="10" height="10" fill="' + POINT.swd.color + '"/></svg>' },
+			{ id: 'fw', name: 'Fresh water wells (planned)', source: 'LeaCo map files', swatch: dotSwatch(POINT.fw.color, 3.5) },
+			{ id: 'pond', name: 'Ponds (planned)', source: 'LeaCo map files', swatch: '<svg width="22" height="14"><rect x="3" y="3" width="16" height="9" rx="2" fill="' + POINT.pond.color + '" opacity=".7"/></svg>' },
+			{ id: 'oncor', name: 'Oncor 345 kV & 765 kV corridor', source: 'LeaCo map files; Oncor survey', swatch: areaSwatch(LINE.oncor) }
 		]
 	},
 	{
-		title: 'LeaCo land',
-		layers: [
-			{ id: 'winkler', name: 'Winkler Ranch', source: 'LeaCo KMZ' },
-			{ id: 'crawford', name: 'Crawford Ranch', source: 'BLM NM surface ownership', confidence: 'Ownership unconfirmed' },
-			{ id: 'supply', name: 'XRI supply area (T26S R37E)', source: 'XRI Water Services Agreement, Annex IV', swatch: box('fill="rgba(221,107,32,.08)" stroke="#dd6b20" stroke-dasharray="4 3"') },
-			{ id: 'swd', name: 'Winkler SWD pads (24 planned, 3 permitted)', source: 'LeaCo map files', swatch: '<svg width="14" height="14"><rect x="2" y="2" width="10" height="10" fill="#1f5f6b"/></svg>' },
-			{ id: 'flow', name: 'Winkler planned water lines', source: 'LeaCo map files', swatch: line('#2b6cb0', 2) },
-			{ id: 'fw', name: 'Winkler planned fresh water wells', source: 'LeaCo map files', swatch: dot('#3d8fd1', 3.5) },
-			{ id: 'pond', name: 'Winkler planned ponds', source: 'LeaCo map files', swatch: box('fill="#29a3b8" opacity=".7" stroke="none"') },
-			{ id: 'power', name: 'Winkler planned power lines', source: 'LeaCo map files', swatch: line('#d69e2e', 2, '4 3') },
-			{ id: 'road', name: 'Winkler planned roads', source: 'LeaCo map files', swatch: line('#9a8f7c', 2) }
-		]
+		key: 'crawford',
+		title: 'Crawford Ranch',
+		property: 'crawford',
+		sub: 'Lea Co., NM · ~2,400 ac',
+		layers: [{ id: 'crawford', name: 'Boundary', source: 'BLM NM surface ownership', confidence: 'Ownership unconfirmed', swatch: areaSwatch(HOLDING.planned) }],
+		missing: ['Planned XRI disposal wells · not mapped yet']
 	},
+	areaGroup('mlmu', 'Myers Langlie Mattix', 'near Jal, NM'),
+	areaGroup('eeu', 'East Eumont', 'near Eunice, NM'),
+	areaGroup('rw', 'Rhodes & Wills', 'NM–TX line'),
 	{
-		title: 'Roads',
+		key: 'connections',
+		title: 'Connections between properties',
+		sub: 'Roads, water and pipelines that join them',
 		layers: [
 			{
 				id: 'routes',
-				name: 'Routes between LeaCo areas',
+				name: 'Driving routes',
 				source: 'Computed on U.S. Census TIGER roads',
 				confidence: 'Shortest drive on public roads, not confirmed with LeaCo'
-			}
+			},
+			{ id: 'dp', name: 'XRI water delivery point', source: 'XRI Water Services Agreement, Annex I' },
+			{ id: 'supply', name: 'XRI supply area (T26S R37E)', source: 'XRI Water Services Agreement, Annex IV', swatch: areaSwatch(LINE.supply) },
+			{ id: 'oneok', name: 'ONEOK Lizard Loop (proposed)', source: 'LeaCo map files', swatch: lineSwatch(LINE.oneok) }
 		]
 	},
 	{
-		title: 'Easements & third parties',
-		layers: [
-			{ id: 'oncor', name: 'Oncor 345 kV & 765 kV', source: 'LeaCo map files; Oncor survey', swatch: '<svg width="22" height="14"><rect x="1.5" y="3" width="19" height="8" fill="rgba(197,48,48,.18)" stroke="#c53030"/></svg>' },
-			{ id: 'oneok', name: 'ONEOK Lizard Loop (proposed)', source: 'LeaCo map files', swatch: line('#2f855a', 2.6) }
-		]
+		key: 'reference',
+		title: 'Reference',
+		layers: [{ id: 'state', name: 'State line (Texas / New Mexico)', source: 'U.S. Census TIGER', swatch: lineSwatch(LINE.state) }]
 	},
 	{
+		key: 'public',
 		title: 'Public records (~5 mi)',
+		sub: 'Other operators’ wells, pipelines, survey sections',
 		layers: [
-			{ id: 'nmw', name: 'NM wells, other operators', source: 'NM Oil Conservation Division', swatch: dot('#7d7a73', 2.6) },
-			{ id: 'txw', name: 'TX wells, active/permitted', source: 'Railroad Commission of Texas', swatch: dot('#5f5a52', 2.6) },
-			{ id: 'txp', name: 'TX wells, plugged/dry', source: 'Railroad Commission of Texas', swatch: dot('#a8a294', 2.2, true) },
-			{ id: 'pipes', name: 'Texas pipelines, in service (RRC)', source: 'Railroad Commission of Texas', swatch: line('#e8590c', 2) },
-			{ id: 'pipesab', name: 'Texas pipelines, abandoned (RRC)', source: 'Railroad Commission of Texas', swatch: line('#9a948a', 1.4, '2 3') },
-			{ id: 'eia', name: 'New Mexico major pipelines (EIA, approximate)', source: 'U.S. EIA', confidence: 'Approximate routes', swatch: line('#e8590c', 2.4, '7 3') },
-			{ id: 'surv', name: 'TX survey sections', source: 'Railroad Commission of Texas', swatch: box('fill="none" stroke="#b8ad95" stroke-dasharray="3 2"') }
+			{ id: 'nmw', name: 'NM wells, other operators', source: 'NM Oil Conservation Division', swatch: dotSwatch('#7d7a73', 2.6) },
+			{ id: 'txw', name: 'TX wells, active/permitted', source: 'Railroad Commission of Texas', swatch: dotSwatch('#5f5a52', 2.6) },
+			{ id: 'txp', name: 'TX wells, plugged/dry', source: 'Railroad Commission of Texas', swatch: dotSwatch('#a8a294', 2.2, true) },
+			{ id: 'pipes', name: 'Texas pipelines, in service (RRC)', source: 'Railroad Commission of Texas', swatch: lineSwatch(LINE.pipe) },
+			{ id: 'pipesab', name: 'Texas pipelines, abandoned (RRC)', source: 'Railroad Commission of Texas', swatch: lineSwatch(LINE.pipeAbandoned) },
+			{
+				id: 'eia',
+				name: 'New Mexico major pipelines (EIA, approximate)',
+				source: 'U.S. EIA',
+				confidence: 'Approximate routes',
+				swatch: lineSwatch({ ...LINE.eia, color: PIPE_COLORS.gas })
+			},
+			{ id: 'surv', name: 'TX survey sections', source: 'Railroad Commission of Texas', swatch: areaSwatch({ ...LINE.survey, dash: '1.5 2' }) }
 		]
 	}
 ];
@@ -130,14 +174,25 @@ export const LAYERS: Record<LayerId, LayerDef> = Object.fromEntries(
 	LAYER_GROUPS.flatMap((g) => g.layers).map((l) => [l.id, l])
 ) as Record<LayerId, LayerDef>;
 
+/** Which property a layer belongs to, if any (connections, reference and public records belong to none). */
+export const LAYER_PROPERTY: Partial<Record<LayerId, PropertyKey>> = Object.fromEntries(
+	LAYER_GROUPS.flatMap((g) => (g.property ? g.layers.map((l) => [l.id, g.property]) : []))
+);
+
+/** The panel's "Show" filter: every property, or only those LeaCo holds a given way. */
+export type HoldingFilter = 'all' | Holding;
+
 export type LayerView = 'ops' | 'land' | 'all';
+
+const ALL_AREA_LAYERS = AREAS.flatMap(areaIds);
+const WELLS_AND_INJECTORS = AREAS.flatMap((k) => [areaLayer(k, 'wells'), areaLayer(k, 'inj')]);
 
 /** Quick sets, as on the reference map (less "Public roads", decision A6). */
 export const VIEWS: Record<LayerView, { label: string; on: LayerId[] }> = {
-	ops: { label: 'Operations', on: ['state', 'injectors', 'wells', 'areas', 'dp', 'winkler', 'crawford', 'routes'] },
+	ops: { label: 'Operations', on: ['state', ...ALL_AREA_LAYERS, 'dp', 'winkler', 'crawford', 'routes'] },
 	land: {
 		label: 'Land & rights',
-		on: ['state', 'injectors', 'wells', 'dp', 'winkler', 'crawford', 'supply', 'swd', 'flow', 'oncor', 'oneok', 'txw', 'pipes', 'eia', 'surv', 'nmw']
+		on: ['state', ...WELLS_AND_INJECTORS, 'dp', 'winkler', 'crawford', 'supply', 'swd', 'flow', 'oncor', 'oneok', 'txw', 'pipes', 'eia', 'surv', 'nmw']
 	},
 	all: { label: 'Everything', on: [...LAYER_IDS] }
 };
@@ -159,15 +214,36 @@ export function viewsOf(state: LayerState): LayerView[] {
 	});
 }
 
-/** Reads a saved selection, ignoring anything malformed or unknown. Layers it doesn't mention start off. */
+/** Selections saved before layers were grouped by property used one switch for every lease. */
+const LEGACY: Record<string, AreaLayerKind> = { areas: 'area', wells: 'wells', injectors: 'inj' };
+
+/** Reads a saved selection, ignoring anything malformed or unknown. Layers it doesn't mention start as in the Operations set. */
 export function parseLayerState(raw: string | null): LayerState | null {
 	if (!raw) return null;
 	try {
 		const obj = JSON.parse(raw) as Record<string, unknown>;
+		if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
 		const base = viewState('ops');
+		for (const [old, kind] of Object.entries(LEGACY))
+			if (typeof obj[old] === 'boolean') for (const k of AREAS) base[areaLayer(k, kind)] = obj[old] as boolean;
 		for (const id of LAYER_IDS) if (typeof obj[id] === 'boolean') base[id] = obj[id] as boolean;
 		return base;
 	} catch {
 		return null;
 	}
+}
+
+/** The selection with every property the Show filter hides switched off: what the map actually draws. */
+export function visibleLayers(state: LayerState, filter: HoldingFilter, holdingOf: (k: PropertyKey) => Holding): LayerState {
+	if (filter === 'all') return state;
+	const out = { ...state };
+	for (const id of LAYER_IDS) {
+		const p = LAYER_PROPERTY[id];
+		if (p && holdingOf(p) !== filter) out[id] = false;
+	}
+	return out;
+}
+
+export function parseHoldingFilter(raw: string | null): HoldingFilter | null {
+	return raw === 'all' || raw === 'owned' || raw === 'planned' || raw === 'operated' ? raw : null;
 }
