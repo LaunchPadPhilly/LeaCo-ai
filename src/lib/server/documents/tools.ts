@@ -14,7 +14,7 @@ import { inScope, relativePath } from './plan.ts';
  */
 
 const SCOPE = 'DOCUMENTS_READ' as const;
-const KINDS = ['PDF', 'DOCX', 'MSG', 'KMZ', 'OTHER'] as const;
+const KINDS = ['PDF', 'DOCX', 'MSG', 'KMZ', 'SPREADSHEET', 'OTHER'] as const;
 const READABILITY = ['OK', 'NO_TEXT', 'UNSUPPORTED', 'FAILED'] as const;
 
 /** Every word must appear somewhere in the file's path (folder or name), case ignored. */
@@ -37,6 +37,7 @@ export const documentsInstructions = [
 	'- Quotes are copied verbatim from tool results (document_get text or a search snippet without its « » markers). Never paraphrase inside quotation marks or join separate passages; mark omissions with "…". Keep each quote to a sentence or two.',
 	'- For emails (kind MSG) cite the subject, sender and sent date as well. For email attachments, cite the attachment name and the email it came from.',
 	'- Page numbers are real PDF pages. For Word documents and emails, "page" is a section of the text; say "section N" instead.',
+	'- For spreadsheets (kind SPREADSHEET), each page starts with [Sheet: <name>] (and the rows it covers); cite the sheet name and row, not a page. Cell values are shown as stored: dates may appear as Excel serial numbers and formulas as their last calculated value.',
 	'- Map pins (document_places) are cited by file name and pin name, with the coordinates.',
 	'- Documents marked NO_TEXT (scanned PDFs) or FAILED could not be read; say so rather than guessing at their contents.',
 	'- If the documents do not contain the answer, say so plainly.'
@@ -68,7 +69,7 @@ type SearchRow = {
 const searchTool = defineTool({
 	name: 'documents_search',
 	description:
-		"Keyword search across the text of LeaCo's Dropbox documents (PDF pages, Word documents, Outlook emails and their attachments, KMZ map pins). " +
+		"Keyword search across the text of LeaCo's Dropbox documents (PDF pages, Word documents, Excel and CSV sheets, Outlook emails and their attachments, KMZ map pins). " +
 		'Supports quoted phrases, OR, and -exclusions (web-search syntax). Returns the best-matching pages with a snippet (matches marked « »), plus files whose name matches. ' +
 		"Example: 'what does the Oncor agreement say about easement width?' → { query: 'easement width', folder: 'Oncor' }. " +
 		'Follow up with document_get for the full page text before quoting.',
