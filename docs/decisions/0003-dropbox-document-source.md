@@ -74,11 +74,15 @@ without changing the storage.
 
 ### 6. Access: a separate `documents:read` scope
 
-The counterparty folders are more sensitive than operational data, so the six tools
-(`documents_search`, `document_get`, `document_folders_browse`, `document_source_status`,
-`document_source_changes`, `document_places`) require a new `DOCUMENTS_READ` scope that an
-admin grants per user. It is not the default scope. All tools read the database only,
-except `document_source_changes`, which also lists Dropbox with the read-only app.
+The counterparty folders are more sensitive than operational data, so the document tools
+(`documents_search`, `document_get`, `document_folders_browse`, `document_find`,
+`document_source_browse`, `document_source_status`, `document_source_changes`,
+`document_places`) require a new `DOCUMENTS_READ` scope that an admin grants per user. It is
+not the default scope. All tools read the database only, except `document_source_changes`
+and `document_source_browse`, which also list Dropbox with the read-only app.
+`document_source_browse` shows names, sizes and dates for every file under the root,
+including folders outside the sync scope (contents of those are never read); the listing is
+kept in the MCP process for five minutes.
 
 The MCP server now sends instructions at connect time requiring a citation (file, folder,
 page) and a verbatim quote under every claim taken from a document.
