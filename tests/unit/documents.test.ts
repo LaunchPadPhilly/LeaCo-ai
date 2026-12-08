@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { cleanText, extract, kindOf, parseKml, stripHtml } from '../../src/lib/server/documents/extract.ts';
+import { cleanText, extract, KML_MAX_BYTES, kindOf, parseKml, stripHtml } from '../../src/lib/server/documents/extract.ts';
 import { DEFAULT_MAX_FILE_MB, folderOf, ingestOrder, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument } from '../../src/lib/server/documents/plan.ts';
 import type { DropboxFile } from '../../src/lib/server/dropbox/client.ts';
 
@@ -109,6 +109,14 @@ describe('extract KMZ', () => {
 	it('reports a KMZ with no KML inside as NO_TEXT rather than failing', async () => {
 		const result = await extract('KMZ', 'empty.kmz', zipSync({ 'readme.txt': strToU8('hi') }));
 		expect(result.status).toBe('NO_TEXT');
+	});
+	it('records a KMZ whose KML is too large as not read, without inflating it', async () => {
+		const huge = new Uint8Array(KML_MAX_BYTES + 1).fill(32); // spaces: compresses to a few KB
+		const kmz = zipSync({ 'doc.kml': huge }, { level: 1 });
+		expect(kmz.length).toBeLessThan(1_048_576);
+		const result = await extract('KMZ', 'County parcels.kmz', kmz);
+		expect(result.status).toBe('UNSUPPORTED');
+		expect(result.note).toContain('MB of KML');
 	});
 	it('marks unsupported types without reading them', async () => {
 		expect((await extract('OTHER', 'a.xlsx', new Uint8Array())).status).toBe('UNSUPPORTED');
