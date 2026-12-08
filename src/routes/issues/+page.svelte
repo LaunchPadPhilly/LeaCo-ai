@@ -452,8 +452,17 @@
 						<div class="note">
 							<div class="msghead">
 								<label for="text-msg">Message{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
-								<button type="button" class="linkbtn" disabled={drafting} onclick={() => texting && loadDraft(texting.id)}>Redraft</button>
+								<span>
+									{#if data.texting.trial}
+										<button type="button" class="linkbtn" disabled={drafting} onclick={() => (draftText = 'sms_appointment_reminders')}>Use trial template</button>
+										·
+									{/if}
+									<button type="button" class="linkbtn" disabled={drafting} onclick={() => texting && loadDraft(texting.id)}>Redraft</button>
+								</span>
 							</div>
+							{#if data.texting.trial}
+								<p class="small">Twilio trial: texts only go to numbers verified in Twilio, and the message must be a template name. “Use trial template” sends Twilio’s sample appointment reminder, without the lines below. Turn trial mode off in Admin → Texting once the account is upgraded.</p>
+							{/if}
 							<textarea id="text-msg" name="description" rows="7" maxlength="600" required bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
 							<p class="small" id="text-msg-note" aria-live="polite">{draftNote}</p>
 						</div>

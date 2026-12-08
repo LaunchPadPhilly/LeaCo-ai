@@ -39,6 +39,33 @@ export function textingConfigured(): boolean {
 	return config() !== null;
 }
 
+/**
+ * Twilio trial accounts accept only these message bodies: the template's name, which Twilio
+ * swaps for its sample text (error 572006 otherwise, even for a copy of that text).
+ */
+export const TRIAL_TEMPLATES = [
+	'sms_appointment_reminders',
+	'sms_internal_alerts',
+	'sms_account_alerts',
+	'sms_order_confirmation',
+	'sms_delivery_updates',
+	'sms_customer_support',
+	'sms_event_notifications',
+	'sms_feedback_surveys',
+	'sms_marketing_promotions',
+	'sms_2fa'
+] as const;
+
+/**
+ * The trial template this message names, or null. Only used while trial mode is on (Admin →
+ * Texting, textingTrial in settings.ts): such a message is sent bare, without the location or
+ * STOP lines.
+ */
+export function trialTemplate(text: string): string | null {
+	const t = text.trim();
+	return (TRIAL_TEMPLATES as readonly string[]).includes(t) ? t : null;
+}
+
 export type SendResult = { ok: true; sid: string; status: string } | { ok: false; message: string };
 
 /** Send one text. The status callback is set only when the public origin is https (Twilio needs to reach it). */
