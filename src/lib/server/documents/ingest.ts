@@ -87,7 +87,7 @@ class AlreadyRunning extends Error {
 async function loadExisting(): Promise<ExistingDocument[]> {
 	return prisma.document.findMany({
 		where: { source: SOURCE, parentId: null },
-		select: { id: true, sourceFileId: true, path: true, contentHash: true, status: true }
+		select: { id: true, sourceFileId: true, path: true, contentHash: true, status: true, kind: true }
 	});
 }
 
@@ -250,7 +250,8 @@ function safeReason(error: unknown) {
 
 /** Page texts ready to store: sections for single-page kinds, capped per page. */
 function pagesFor(kind: DocumentKindName, extracted: Extracted): string[] {
-	const pages = kind === 'PDF' ? extracted.pages : extracted.pages.flatMap((page) => toSections(page));
+	// PDF pages and spreadsheet pages (a sheet, or a run of its rows) are stored as made; other kinds are one long text, split here.
+	const pages = kind === 'PDF' || kind === 'SPREADSHEET' ? extracted.pages : extracted.pages.flatMap((page) => toSections(page));
 	return pages.map((page) => (page.length > MAX_PAGE_CHARS ? page.slice(0, MAX_PAGE_CHARS) : page));
 }
 

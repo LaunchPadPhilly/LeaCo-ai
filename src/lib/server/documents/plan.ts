@@ -1,4 +1,5 @@
 import type { DropboxFile, DropboxRoot } from '../dropbox/client.ts';
+import { kindOf } from './extract.ts';
 
 /**
  * Pure planning helpers for the document sync: no database, no network, so unit tests can
@@ -14,6 +15,8 @@ export type ExistingDocument = {
 	path: string;
 	contentHash: string | null;
 	status: 'ACTIVE' | 'REMOVED';
+	/** Kind recorded when the file was read. Optional so older callers and tests need not set it. */
+	kind?: string;
 };
 
 export type FilePlan = { file: DropboxFile; path: string; existing?: ExistingDocument };
@@ -120,7 +123,9 @@ export function planChanges(root: Pick<DropboxRoot, 'pathLower'>, files: Dropbox
 		const doc = byId.get(file.id);
 		const item = { file, path, existing: doc };
 		if (!doc || doc.status === 'REMOVED') plan.added.push(item);
-		else if (force || doc.contentHash !== file.contentHash) plan.updated.push(item);
+		// A kind that changed means the sync now reads this type differently (e.g. spreadsheets,
+		// once stored as OTHER and not read): read it again even though the content is the same.
+		else if (force || doc.contentHash !== file.contentHash || (doc.kind !== undefined && doc.kind !== kindOf(file.name))) plan.updated.push(item);
 		else if (doc.path !== path) plan.moved.push(item);
 		else plan.unchanged.push(item);
 	}
