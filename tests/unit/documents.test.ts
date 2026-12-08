@@ -40,7 +40,7 @@ describe('kindOf', () => {
 		expect(kindOf('map.kmz')).toBe('KMZ');
 		expect(kindOf('map.kml')).toBe('KMZ');
 		expect(kindOf('sheet.xlsx')).toBe('SPREADSHEET');
-		expect(kindOf('deck.pptx')).toBe('OTHER');
+		expect(kindOf('deck.pptx')).toBe('PRESENTATION');
 		expect(kindOf('noextension')).toBe('OTHER');
 	});
 });
@@ -120,7 +120,7 @@ describe('extract KMZ', () => {
 		expect(result.note).toContain('MB of KML');
 	});
 	it('marks unsupported types without reading them', async () => {
-		expect((await extract('OTHER', 'a.pptx', new Uint8Array())).status).toBe('UNSUPPORTED');
+		expect((await extract('OTHER', 'a.ppt', new Uint8Array())).status).toBe('UNSUPPORTED');
 	});
 });
 

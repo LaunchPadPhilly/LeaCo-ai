@@ -55,10 +55,16 @@ export function folderOf(path: string): string {
  * Which files under the root the sync reads. The folder list is configuration, not code: it
  * names the client's folders, and this repository is public. It comes from the environment
  * secret as DOCUMENTS_INCLUDE_FOLDERS (a JSON array of folder paths relative to the root).
+ * An entry starting with "!" excludes that folder instead, wherever it sits, map files included:
+ * ["Operations", "!Operations/Timesheets"]. Only exclusions means every folder but those. Files
+ * already stored from an excluded folder are deleted, text and all, on the next run
+ * (purgeExcluded in ingest.ts), so sensitive folders leave nothing behind.
  */
 export type SyncScope = {
 	/** Lower-cased folder paths, no leading or trailing slash. Empty means every folder. */
 	includeFolders: string[];
+	/** Lower-cased folders never read or kept ("!" entries); wins over everything else. */
+	excludeFolders: string[];
 	/** Files larger than this are listed and recorded but never downloaded. */
 	maxFileBytes: number;
 };
@@ -78,6 +84,7 @@ const normalizeFolder = (folder: string) =>
  */
 export function parseSyncScope(env: { DOCUMENTS_INCLUDE_FOLDERS?: string; DOCUMENTS_MAX_FILE_MB?: string }): SyncScope {
 	let includeFolders: string[] = [];
+	let excludeFolders: string[] = [];
 	const rawFolders = env.DOCUMENTS_INCLUDE_FOLDERS?.trim();
 	if (rawFolders) {
 		let parsed: unknown;
@@ -89,8 +96,10 @@ export function parseSyncScope(env: { DOCUMENTS_INCLUDE_FOLDERS?: string; DOCUME
 		if (!Array.isArray(parsed) || parsed.some((f) => typeof f !== 'string')) {
 			throw new Error('DOCUMENTS_INCLUDE_FOLDERS must be a JSON array of strings.');
 		}
-		includeFolders = [...new Set((parsed as string[]).map(normalizeFolder).filter(Boolean))];
-		if (includeFolders.length === 0) throw new Error('DOCUMENTS_INCLUDE_FOLDERS lists no folders; leave it unset to read every folder.');
+		const entries = (parsed as string[]).map((entry) => entry.trim());
+		includeFolders = [...new Set(entries.filter((e) => !e.startsWith('!')).map(normalizeFolder).filter(Boolean))];
+		excludeFolders = [...new Set(entries.filter((e) => e.startsWith('!')).map((e) => normalizeFolder(e.slice(1))).filter(Boolean))];
+		if (includeFolders.length === 0 && excludeFolders.length === 0) throw new Error('DOCUMENTS_INCLUDE_FOLDERS lists no folders; leave it unset to read every folder.');
 	}
 
 	let maxFileMb = DEFAULT_MAX_FILE_MB;
@@ -99,14 +108,21 @@ export function parseSyncScope(env: { DOCUMENTS_INCLUDE_FOLDERS?: string; DOCUME
 		maxFileMb = Number(rawMax);
 		if (!Number.isFinite(maxFileMb) || maxFileMb <= 0) throw new Error('DOCUMENTS_MAX_FILE_MB must be a positive number of megabytes.');
 	}
-	return { includeFolders, maxFileBytes: Math.round(maxFileMb * 1_048_576) };
+	return { includeFolders, excludeFolders, maxFileBytes: Math.round(maxFileMb * 1_048_576) };
 }
 
 /** Whether a file (path relative to the root) is read by the sync. */
-export function inScope(path: string, scope: Pick<SyncScope, 'includeFolders'>): boolean {
+export function inScope(path: string, scope: Pick<SyncScope, 'includeFolders'> & Partial<Pick<SyncScope, 'excludeFolders'>>): boolean {
+	if (isExcluded(path, scope)) return false;
 	if (scope.includeFolders.length === 0 || ALWAYS_INCLUDED.test(path)) return true;
 	const lower = path.toLowerCase();
 	return scope.includeFolders.some((folder) => lower.startsWith(`${folder}/`));
+}
+
+/** Whether a file sits in an excluded folder: never read, listed by name, or kept. */
+export function isExcluded(path: string, scope: Partial<Pick<SyncScope, 'excludeFolders'>>): boolean {
+	const lower = path.toLowerCase();
+	return (scope.excludeFolders ?? []).some((folder) => lower.startsWith(`${folder}/`));
 }
 
 /**

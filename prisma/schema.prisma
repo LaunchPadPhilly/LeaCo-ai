@@ -266,6 +266,8 @@ enum DocumentKind {
   KMZ
   /// Excel workbooks (.xlsx, .xlsm) and CSV: one page per sheet, or per run of a long sheet's rows.
   SPREADSHEET
+  /// PowerPoint (.pptx): one page per slide, speaker notes included.
+  PRESENTATION
   OTHER
 }
 

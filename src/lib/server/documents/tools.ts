@@ -4,7 +4,7 @@ import type { McpToolDefinition } from '$lib/server/mcp/handler';
 import { DropboxError, getRoot, isDropboxConfigured, listAllFiles } from '$lib/server/dropbox/client';
 import { previewChanges, syncScope } from './ingest.ts';
 import { cleanFolder, folderView, pathTerms, type ListedFile } from './find.ts';
-import { inScope, relativePath } from './plan.ts';
+import { inScope, isExcluded, relativePath } from './plan.ts';
 import { versionInfo, type VersionInfo } from './versions.ts';
 
 /**
@@ -15,7 +15,7 @@ import { versionInfo, type VersionInfo } from './versions.ts';
  */
 
 const SCOPE = 'DOCUMENTS_READ' as const;
-const KINDS = ['PDF', 'DOCX', 'MSG', 'KMZ', 'SPREADSHEET', 'OTHER'] as const;
+const KINDS = ['PDF', 'DOCX', 'MSG', 'KMZ', 'SPREADSHEET', 'PRESENTATION', 'OTHER'] as const;
 const READABILITY = ['OK', 'NO_TEXT', 'UNSUPPORTED', 'FAILED'] as const;
 
 /** Every word must appear somewhere in the file's path (folder or name), case ignored. */
@@ -36,9 +36,10 @@ export const documentsInstructions = [
 	'- Put the source directly under the claim, as: — *<file name>*, <folder>, page <N>',
 	'  > "<exact quote>"',
 	'- Quotes are copied verbatim from tool results (document_get text or a search snippet without its « » markers). Never paraphrase inside quotation marks or join separate passages; mark omissions with "…". Keep each quote to a sentence or two.',
-	'- For emails (kind MSG) cite the subject, sender and sent date as well. For email attachments, cite the attachment name and the email it came from.',
-	'- Page numbers are real PDF pages. For Word documents and emails, "page" is a section of the text; say "section N" instead.',
-	'- For spreadsheets (kind SPREADSHEET), each page starts with [Sheet: <name>] (and the rows it covers); cite the sheet name and row, not a page. Date cells are shown as YYYY-MM-DD; formulas show their last calculated value.',
+	'- For emails (kind MSG: Outlook .msg and .eml files) cite the subject, sender and sent date as well. For email attachments, cite the attachment name and the email it came from.',
+	'- Page numbers are real PDF pages. For Word documents (.docx and old .doc) and emails, "page" is a section of the text; say "section N" instead.',
+	'- For slide decks (kind PRESENTATION, .pptx), page N is slide N and starts with [Slide N]; cite "slide N". Speaker notes follow "Notes:" on the same page; say when a quote comes from the notes.',
+	'- For spreadsheets (kind SPREADSHEET: .xlsx, .xlsm, .xls, .xlsb, .csv), each page starts with [Sheet: <name>] (and the rows it covers); cite the sheet name and row, not a page. Date cells are shown as YYYY-MM-DD; formulas show their last calculated value.',
 	'- Versions: results carry `versions` when a file has other versions in its folder (same name apart from dates and words like draft, redline, clean, executed), identical copies elsewhere, a version word in its name, or is a Dropbox conflicted copy. Before quoting terms, prefer the newest version (`newest: true`) and an executed copy over drafts and redlines; if you quote an older version, a draft or a redline, say so. Versions are matched by name only, so check that the files really are versions of one document.',
 	'- Map pins (document_places) are cited by file name and pin name, with the coordinates.',
 	'- Documents marked NO_TEXT (scanned PDFs) or FAILED could not be read; say so rather than guessing at their contents.',
@@ -90,7 +91,7 @@ type SearchRow = {
 const searchTool = defineTool({
 	name: 'documents_search',
 	description:
-		"Keyword search across the text of LeaCo's Dropbox documents (PDF pages, Word documents, Excel and CSV sheets, Outlook emails and their attachments, KMZ map pins). " +
+		"Keyword search across the text of LeaCo's Dropbox documents (PDF pages, Word documents, Excel and CSV sheets, PowerPoint slides, emails and their attachments, KMZ map pins). " +
 		'Supports quoted phrases, OR, and -exclusions (web-search syntax). Returns the best-matching pages with a snippet (matches marked « »), plus files whose name matches. ' +
 		"Example: 'what does the Oncor agreement say about easement width?' → { query: 'easement width', folder: 'Oncor' }. " +
 		'Follow up with document_get for the full page text before quoting.',
@@ -302,7 +303,7 @@ const changesTool = defineTool({
 				root: root.pathDisplay,
 				filesInScope: files.length,
 				filesOutOfScope: outOfScope,
-				scope: { includeFolders: scope.includeFolders.length || 'all', mapFilesAlwaysIncluded: true, maxFileMB: Math.round(scope.maxFileBytes / 1_048_576) },
+				scope: { includeFolders: scope.includeFolders.length || 'all', excludedFolders: scope.excludeFolders.length, mapFilesAlwaysIncluded: true, maxFileMB: Math.round(scope.maxFileBytes / 1_048_576) },
 				added: sample(plan.added.map((p) => p.path)),
 				updated: sample(plan.updated.map((p) => p.path)),
 				moved: sample(plan.moved.map((p) => `${p.existing?.path} → ${p.path}`)),
@@ -369,7 +370,7 @@ const findTool = defineTool({
 	inputSchema: {
 		query: z.string().trim().max(200).optional().describe('Words to find in the file name or folder path, e.g. "goodnight agreement" or "xlsx".'),
 		folder: z.string().max(300).optional().describe('Limit to a folder and its subfolders.'),
-		kind: z.enum(KINDS).optional().describe('Limit to one file type (SPREADSHEET = Excel and CSV; OTHER = slides, old .xls, images and the rest).'),
+		kind: z.enum(KINDS).optional().describe('Limit to one file type (DOCX = Word, .docx and .doc; MSG = emails, .msg and .eml; SPREADSHEET = Excel and CSV; PRESENTATION = PowerPoint .pptx; OTHER = images, old .ppt and the rest).'),
 		readability: z.enum(READABILITY).optional().describe('OK = text read; NO_TEXT = scanned PDF; UNSUPPORTED = type not read or too large; FAILED = reading failed.'),
 		includeAttachments: z.boolean().optional().describe('Also match email attachments (default false).'),
 		limit: z.number().int().min(1).max(500).optional().describe('Maximum files (default 100).'),
@@ -415,10 +416,11 @@ async function dropboxListing() {
 	if (listingCache && Date.now() - listingCache.at < LISTING_TTL_MS) return listingCache;
 	const [root, listed] = await Promise.all([getRoot(), listAllFiles()]);
 	const scope = syncScope();
-	const files = listed.map((file) => {
-		const path = relativePath(root, file);
-		return { id: file.id, path, size: file.size, modifiedAt: file.serverModified, inScope: inScope(path, scope) };
-	});
+	// Excluded folders (sensitive: "!" in the folder list) are left out entirely, names included.
+	const files = listed
+		.map((file) => ({ file, path: relativePath(root, file) }))
+		.filter(({ path }) => !isExcluded(path, scope))
+		.map(({ file, path }) => ({ id: file.id, path, size: file.size, modifiedAt: file.serverModified, inScope: inScope(path, scope) }));
 	listingCache = { at: Date.now(), files, root: root.pathDisplay };
 	return listingCache;
 }

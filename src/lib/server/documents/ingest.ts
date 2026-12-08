@@ -75,6 +75,8 @@ export type IngestCounts = {
 	remaining: number;
 	/** Scanned PDFs read by OCR in this run. */
 	ocr: number;
+	/** Stored files deleted, text and all, because their folder is excluded ("!" in the folder list). */
+	purged: number;
 };
 
 export type IngestResult =
@@ -103,6 +105,15 @@ export async function previewChanges(force = false) {
 	return { root, files, scope, outOfScope: listed.length - files.length, plan: planChanges(root, files, existing, force, { retryScanned: ocrConfig() !== null }) };
 }
 
+/** Deletes every stored document (any status) in an excluded folder; returns their ids. */
+async function purgeExcluded(scope: SyncScope): Promise<Set<string>> {
+	if (!scope.excludeFolders.length) return new Set();
+	const where = { source: SOURCE, parentId: null, OR: scope.excludeFolders.map((folder) => ({ path: { startsWith: `${folder}/`, mode: 'insensitive' as const } })) };
+	const docs = await prisma.document.findMany({ where, select: { id: true } });
+	if (docs.length) await prisma.document.deleteMany({ where: { id: { in: docs.map((d) => d.id) } } });
+	return new Set(docs.map((d) => d.id));
+}
+
 /** Read from the process environment on each call, so a changed secret applies on the next task. */
 export function syncScope(): SyncScope {
 	return parseSyncScope(process.env);
@@ -110,7 +121,7 @@ export function syncScope(): SyncScope {
 
 export async function runIngest(options: IngestOptions = {}): Promise<IngestResult> {
 	const log = options.log ?? (() => {});
-	const counts: IngestCounts = { listed: 0, added: 0, updated: 0, moved: 0, removed: 0, unchanged: 0, failed: 0, noText: 0, attachments: 0, largestFileBytes: 0, remaining: 0, ocr: 0 };
+	const counts: IngestCounts = { listed: 0, added: 0, updated: 0, moved: 0, removed: 0, unchanged: 0, failed: 0, noText: 0, attachments: 0, largestFileBytes: 0, remaining: 0, ocr: 0, purged: 0 };
 
 	if (options.dryRun) {
 		const { root, files, plan } = await previewChanges(options.force);
@@ -152,9 +163,15 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
 		counts.listed = files.length;
 		counts.unchanged = plan.unchanged.length;
 		counts.largestFileBytes = Math.max(0, ...files.map((f) => f.size));
-		log(`root=${root.pathDisplay} listed=${files.length} outOfScope=${outOfScope} includeFolders=${scope.includeFolders.length || 'all'} maxFileMB=${Math.round(scope.maxFileBytes / 1_048_576)} added=${plan.added.length} updated=${plan.updated.length} moved=${plan.moved.length} removed=${plan.removed.length}`);
+		log(`root=${root.pathDisplay} listed=${files.length} outOfScope=${outOfScope} includeFolders=${scope.includeFolders.length || 'all'} excludeFolders=${scope.excludeFolders.length} maxFileMB=${Math.round(scope.maxFileBytes / 1_048_576)} added=${plan.added.length} updated=${plan.updated.length} moved=${plan.moved.length} removed=${plan.removed.length}`);
 
 		// Database-only changes first: they take seconds and must not wait on the download queue.
+		// Excluded folders hold sensitive files: delete what is stored from them, pages and
+		// attachments included (cascade), rather than keep it as REMOVED.
+		const purged = await purgeExcluded(scope);
+		counts.purged = purged.size;
+		if (purged.size) log(`purged=${purged.size} (excluded folders)`);
+
 		for (const item of plan.moved) {
 			await prisma.document.update({
 				where: { id: item.existing!.id },
@@ -166,6 +183,7 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
 
 		const removedAt = new Date();
 		for (const doc of plan.removed) {
+			if (purged.has(doc.id)) continue;
 			await prisma.document.updateMany({ where: { OR: [{ id: doc.id }, { parentId: doc.id }] }, data: { status: 'REMOVED', removedAt } });
 			counts.removed++;
 			if (options.verbose) log(`removed ${doc.path}`);
@@ -244,8 +262,8 @@ function safeReason(error: unknown) {
 
 /** Page texts ready to store: sections for single-page kinds, capped per page. */
 function pagesFor(kind: DocumentKindName, extracted: Extracted): string[] {
-	// PDF pages and spreadsheet pages (a sheet, or a run of its rows) are stored as made; other kinds are one long text, split here.
-	const pages = kind === 'PDF' || kind === 'SPREADSHEET' ? extracted.pages : extracted.pages.flatMap((page) => toSections(page));
+	// PDF pages, spreadsheet pages (a sheet, or a run of its rows) and slides are stored as made; other kinds are one long text, split here.
+	const pages = kind === 'PDF' || kind === 'SPREADSHEET' || kind === 'PRESENTATION' ? extracted.pages : extracted.pages.flatMap((page) => toSections(page));
 	return pages.map((page) => (page.length > MAX_PAGE_CHARS ? page.slice(0, MAX_PAGE_CHARS) : page));
 }
 
