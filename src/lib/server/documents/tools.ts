@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { prisma } from '$lib/server/prisma';
 import type { McpToolDefinition } from '$lib/server/mcp/handler';
-import { DropboxError, isDropboxConfigured } from '$lib/server/dropbox/client';
-import { previewChanges } from './ingest.ts';
+import { DropboxError, getRoot, isDropboxConfigured, listAllFiles } from '$lib/server/dropbox/client';
+import { previewChanges, syncScope } from './ingest.ts';
+import { cleanFolder, folderView, pathTerms, type ListedFile } from './find.ts';
+import { inScope, relativePath } from './plan.ts';
 
 /**
  * MCP tools over the ingested documents (ADR 0003). All read the database only, except
@@ -13,6 +15,13 @@ import { previewChanges } from './ingest.ts';
 
 const SCOPE = 'DOCUMENTS_READ' as const;
 const KINDS = ['PDF', 'DOCX', 'MSG', 'KMZ', 'OTHER'] as const;
+const READABILITY = ['OK', 'NO_TEXT', 'UNSUPPORTED', 'FAILED'] as const;
+
+/** Every word must appear somewhere in the file's path (folder or name), case ignored. */
+function pathWordsFilter(query: string | undefined) {
+	const terms = query ? pathTerms(query) : [];
+	return terms.length ? { AND: terms.map((term) => ({ path: { contains: term, mode: 'insensitive' as const } })) } : {};
+}
 const DEFAULT_MAX_CHARS = 30_000;
 
 /** Keeps the handler's input typed from its own shape, then widens for the shared list. */
@@ -91,11 +100,11 @@ const searchTool = defineTool({
 		const nameMatches = await prisma.document.findMany({
 			where: {
 				status: 'ACTIVE',
-				name: { contains: query, mode: 'insensitive' },
+				...pathWordsFilter(query),
 				...(kind ? { kind } : {}),
 				...folderFilter(folder)
 			},
-			select: { id: true, path: true, kind: true, pageCount: true, extraction: true, modifiedAt: true },
+			select: { id: true, path: true, kind: true, pageCount: true, extraction: true, extractionNote: true, modifiedAt: true },
 			orderBy: { modifiedAt: 'desc' },
 			take: 10
 		});
@@ -231,10 +240,12 @@ const statusTool = defineTool({
 			prisma.document.groupBy({ by: ['extraction'], where: { status: 'ACTIVE' }, _count: { _all: true } }),
 			prisma.document.count({ where: { status: 'REMOVED' } })
 		]);
-		const failures = await prisma.document.findMany({
-			where: { status: 'ACTIVE', extraction: { in: ['FAILED', 'NO_TEXT'] } },
-			select: { id: true, path: true, extraction: true, extractionNote: true, sizeBytes: true },
-			take: 50
+		// Every failed file by name and reason (they are few); the larger groups are listed with document_find.
+		const failed = await prisma.document.findMany({
+			where: { status: 'ACTIVE', extraction: 'FAILED' },
+			orderBy: { path: 'asc' },
+			select: { id: true, path: true, kind: true, extractionNote: true, sizeBytes: true, modifiedAt: true },
+			take: 200
 		});
 		return {
 			configured: isDropboxConfigured(),
@@ -243,7 +254,8 @@ const statusTool = defineTool({
 			documentsByKind: Object.fromEntries(byKind.map((r) => [r.kind, r._count._all])),
 			documentsByReadability: Object.fromEntries(byExtraction.map((r) => [r.extraction, r._count._all])),
 			removedFromDropbox: removed,
-			unreadable: failures
+			failed,
+			note: 'To list scanned (NO_TEXT) or unsupported files by name, use document_find with readability.'
 		};
 	}
 });
@@ -321,4 +333,115 @@ const placesTool = defineTool({
 	}
 });
 
-export const documentTools: readonly McpToolDefinition[] = [searchTool, getTool, browseTool, statusTool, changesTool, placesTool];
+const findTool = defineTool({
+	name: 'document_find',
+	description:
+		'Find stored Dropbox files by words in their name or folder path, whether or not their text could be read: spreadsheets, slides, images, scanned PDFs and failed files included. ' +
+		'Every word must appear in the path (quotes keep a phrase together). Filter by readability to list, by name, every scanned (NO_TEXT), unsupported or FAILED file. ' +
+		"Examples: 'is there a Goodnight agreement?' → { query: 'goodnight agreement' }; 'which files could not be read?' → { readability: 'FAILED' }; " +
+		"'which spreadsheets are in the C-115 folder?' → { query: 'xlsx', folder: 'Admin/Compliance & Reporting/C115' }.",
+	inputSchema: {
+		query: z.string().trim().max(200).optional().describe('Words to find in the file name or folder path, e.g. "goodnight agreement" or "xlsx".'),
+		folder: z.string().max(300).optional().describe('Limit to a folder and its subfolders.'),
+		kind: z.enum(KINDS).optional().describe('Limit to one file type (OTHER = spreadsheets, slides, images and the rest).'),
+		readability: z.enum(READABILITY).optional().describe('OK = text read; NO_TEXT = scanned PDF; UNSUPPORTED = type not read or too large; FAILED = reading failed.'),
+		includeAttachments: z.boolean().optional().describe('Also match email attachments (default false).'),
+		limit: z.number().int().min(1).max(500).optional().describe('Maximum files (default 100).'),
+		offset: z.number().int().min(0).optional().describe('Skip this many matches, to page through a long list.')
+	},
+	requiredScope: SCOPE,
+	handler: async ({ query, folder, kind, readability, includeAttachments = false, limit = 100, offset = 0 }) => {
+		const where = {
+			status: 'ACTIVE' as const,
+			...(includeAttachments ? {} : { parentId: null }),
+			...(kind ? { kind } : {}),
+			...(readability ? { extraction: readability } : {}),
+			...folderFilter(folder),
+			...pathWordsFilter(query)
+		};
+		const [files, total] = await Promise.all([
+			prisma.document.findMany({
+				where,
+				orderBy: [{ path: 'asc' }],
+				skip: offset,
+				take: limit,
+				select: {
+					id: true, path: true, folder: true, name: true, kind: true, extraction: true, extractionNote: true,
+					pageCount: true, sizeBytes: true, modifiedAt: true, parentId: true
+				}
+			}),
+			prisma.document.count({ where })
+		]);
+		return {
+			files: files.map(({ parentId, ...f }) => ({ ...f, isAttachment: parentId !== null })),
+			total,
+			nextOffset: offset + files.length < total ? offset + files.length : null
+		};
+	}
+});
+
+/** The live Dropbox listing, kept for a few minutes: listing ~20,000 files takes several requests. */
+const LISTING_TTL_MS = 5 * 60_000;
+let listingCache: { at: number; files: ListedFile[]; root: string } | null = null;
+
+async function dropboxListing() {
+	if (listingCache && Date.now() - listingCache.at < LISTING_TTL_MS) return listingCache;
+	const [root, listed] = await Promise.all([getRoot(), listAllFiles()]);
+	const scope = syncScope();
+	const files = listed.map((file) => {
+		const path = relativePath(root, file);
+		return { id: file.id, path, size: file.size, modifiedAt: file.serverModified, inScope: inScope(path, scope) };
+	});
+	listingCache = { at: Date.now(), files, root: root.pathDisplay };
+	return listingCache;
+}
+
+const sourceBrowseTool = defineTool({
+	name: 'document_source_browse',
+	description:
+		"Browse everything in LeaCo's Dropbox folder by name, including the folders the sync does not read: each subfolder with how many files are synced and not synced, and the files directly in the folder (name, size, modified date, and whether it is synced and readable). " +
+		'Names only: files that are not synced cannot be opened or searched. Use it to see what exists and to decide which folders to add to the sync. ' +
+		"Example: 'what other folders are in the Dropbox?' → {}; 'what is in Operations/Accounting?' → { folder: 'Operations/Accounting' }.",
+	inputSchema: {
+		folder: z.string().max(300).optional().describe('Folder path relative to the root. Omit for the top level.'),
+		limit: z.number().int().min(1).max(500).optional().describe('Maximum files listed (default 200).')
+	},
+	requiredScope: SCOPE,
+	handler: async ({ folder, limit = 200 }) => {
+		if (!isDropboxConfigured()) return notConfigured();
+		try {
+			const listing = await dropboxListing();
+			const view = folderView(listing.files, cleanFolder(folder));
+			const shown = view.files.slice(0, limit);
+			const stored = await prisma.document.findMany({
+				where: { sourceFileId: { in: shown.map((f) => f.id) }, status: 'ACTIVE' },
+				select: { id: true, sourceFileId: true, extraction: true }
+			});
+			const byFileId = new Map(stored.map((d) => [d.sourceFileId, d]));
+			return {
+				root: listing.root,
+				folder: view.folder || '(root)',
+				subfolders: view.subfolders,
+				files: shown.map((f) => {
+					const doc = byFileId.get(f.id);
+					return {
+						name: f.path.slice(f.path.lastIndexOf('/') + 1),
+						sizeBytes: f.size,
+						modifiedAt: f.modifiedAt || null,
+						synced: f.inScope,
+						documentId: doc?.id ?? null,
+						readability: doc?.extraction ?? null
+					};
+				}),
+				totalFiles: view.totalFiles,
+				truncated: view.totalFiles > shown.length,
+				listedAt: new Date(listing.at).toISOString()
+			};
+		} catch (error) {
+			if (error instanceof DropboxError) return { error: { code: error.code, message: error.message } };
+			throw error;
+		}
+	}
+});
+
+export const documentTools: readonly McpToolDefinition[] = [searchTool, getTool, browseTool, findTool, sourceBrowseTool, statusTool, changesTool, placesTool];
