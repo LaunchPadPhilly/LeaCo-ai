@@ -5,6 +5,7 @@ import { DropboxError, getRoot, isDropboxConfigured, listAllFiles } from '$lib/s
 import { previewChanges, syncScope } from './ingest.ts';
 import { cleanFolder, folderView, pathTerms, type ListedFile } from './find.ts';
 import { inScope, relativePath } from './plan.ts';
+import { versionInfo, type VersionInfo } from './versions.ts';
 
 /**
  * MCP tools over the ingested documents (ADR 0003). All read the database only, except
@@ -37,11 +38,30 @@ export const documentsInstructions = [
 	'- Quotes are copied verbatim from tool results (document_get text or a search snippet without its « » markers). Never paraphrase inside quotation marks or join separate passages; mark omissions with "…". Keep each quote to a sentence or two.',
 	'- For emails (kind MSG) cite the subject, sender and sent date as well. For email attachments, cite the attachment name and the email it came from.',
 	'- Page numbers are real PDF pages. For Word documents and emails, "page" is a section of the text; say "section N" instead.',
-	'- For spreadsheets (kind SPREADSHEET), each page starts with [Sheet: <name>] (and the rows it covers); cite the sheet name and row, not a page. Cell values are shown as stored: dates may appear as Excel serial numbers and formulas as their last calculated value.',
+	'- For spreadsheets (kind SPREADSHEET), each page starts with [Sheet: <name>] (and the rows it covers); cite the sheet name and row, not a page. Date cells are shown as YYYY-MM-DD; formulas show their last calculated value.',
+	'- Versions: results carry `versions` when a file has other versions in its folder (same name apart from dates and words like draft, redline, clean, executed), identical copies elsewhere, a version word in its name, or is a Dropbox conflicted copy. Before quoting terms, prefer the newest version (`newest: true`) and an executed copy over drafts and redlines; if you quote an older version, a draft or a redline, say so. Versions are matched by name only, so check that the files really are versions of one document.',
 	'- Map pins (document_places) are cited by file name and pin name, with the coordinates.',
 	'- Documents marked NO_TEXT (scanned PDFs) or FAILED could not be read; say so rather than guessing at their contents.',
 	'- If the documents do not contain the answer, say so plainly.'
 ].join('\n');
+
+/**
+ * Version notes for the given documents: other versions in the same folder and identical copies
+ * anywhere (versions.ts). Two queries however many ids.
+ */
+async function versionsFor(ids: string[]): Promise<Map<string, VersionInfo | null>> {
+	const unique = [...new Set(ids)];
+	if (!unique.length) return new Map();
+	const select = { id: true, name: true, folder: true, path: true, modifiedAt: true, contentHash: true } as const;
+	const targets = await prisma.document.findMany({ where: { id: { in: unique } }, select });
+	const folders = [...new Set(targets.map((t) => t.folder))];
+	const hashes = [...new Set(targets.map((t) => t.contentHash).filter((h): h is string => Boolean(h)))];
+	const candidates = await prisma.document.findMany({
+		where: { status: 'ACTIVE', parentId: null, OR: [{ folder: { in: folders } }, ...(hashes.length ? [{ contentHash: { in: hashes } }] : [])] },
+		select
+	});
+	return new Map(targets.map((t) => [t.id, versionInfo(t, candidates)]));
+}
 
 function notConfigured() {
 	return { error: { code: 'NOT_CONFIGURED', message: 'The Dropbox document source is not configured in this environment.' } };
@@ -111,6 +131,7 @@ const searchTool = defineTool({
 		});
 
 		const total = await prisma.document.count({ where: { status: 'ACTIVE' } });
+		const versions = await versionsFor([...hits.map((h) => h.id), ...nameMatches.map((m) => m.id)]);
 		return {
 			query,
 			hits: hits.map((h) => ({
@@ -121,9 +142,10 @@ const searchTool = defineTool({
 				page: h.pageNumber,
 				isAttachment: h.parentId !== null,
 				modifiedAt: h.modifiedAt?.toISOString() ?? null,
-				snippet: h.snippet
+				snippet: h.snippet,
+				versions: versions.get(h.id) ?? null
 			})),
-			nameMatches,
+			nameMatches: nameMatches.map((m) => ({ ...m, versions: versions.get(m.id) ?? null })),
 			note: total === 0 ? 'No documents have been ingested yet (run documents:ingest).' : undefined
 		};
 	}
@@ -173,8 +195,10 @@ const getTool = defineTool({
 		}
 
 		const { _count, ...rest } = doc;
+		const versions = (await versionsFor([doc.id])).get(doc.id) ?? null;
 		return {
 			...rest,
+			versions,
 			places: _count.places,
 			text: parts.join('\n\n'),
 			returnedPages: parts.length ? [pages[0].pageNumber, (nextFromPage ?? (pages.at(-1)?.pageNumber ?? fromPage) + 1) - 1] : [],
@@ -340,11 +364,11 @@ const findTool = defineTool({
 		'Find stored Dropbox files by words in their name or folder path, whether or not their text could be read: spreadsheets, slides, images, scanned PDFs and failed files included. ' +
 		'Every word must appear in the path (quotes keep a phrase together). Filter by readability to list, by name, every scanned (NO_TEXT), unsupported or FAILED file. ' +
 		"Examples: 'is there a Goodnight agreement?' → { query: 'goodnight agreement' }; 'which files could not be read?' → { readability: 'FAILED' }; " +
-		"'which spreadsheets are in the C-115 folder?' → { query: 'xlsx', folder: 'Admin/Compliance & Reporting/C115' }.",
+		"'which spreadsheets are in the C-115 folder?' → { kind: 'SPREADSHEET', folder: 'Admin/Compliance & Reporting/C115' }; 'which versions of the XRI agreement exist?' → { query: 'XRI WSA' } and read each file's versions.",
 	inputSchema: {
 		query: z.string().trim().max(200).optional().describe('Words to find in the file name or folder path, e.g. "goodnight agreement" or "xlsx".'),
 		folder: z.string().max(300).optional().describe('Limit to a folder and its subfolders.'),
-		kind: z.enum(KINDS).optional().describe('Limit to one file type (OTHER = spreadsheets, slides, images and the rest).'),
+		kind: z.enum(KINDS).optional().describe('Limit to one file type (SPREADSHEET = Excel and CSV; OTHER = slides, old .xls, images and the rest).'),
 		readability: z.enum(READABILITY).optional().describe('OK = text read; NO_TEXT = scanned PDF; UNSUPPORTED = type not read or too large; FAILED = reading failed.'),
 		includeAttachments: z.boolean().optional().describe('Also match email attachments (default false).'),
 		limit: z.number().int().min(1).max(500).optional().describe('Maximum files (default 100).'),
@@ -373,8 +397,9 @@ const findTool = defineTool({
 			}),
 			prisma.document.count({ where })
 		]);
+		const versions = await versionsFor(files.map((f) => f.id));
 		return {
-			files: files.map(({ parentId, ...f }) => ({ ...f, isAttachment: parentId !== null })),
+			files: files.map(({ parentId, ...f }) => ({ ...f, isAttachment: parentId !== null, versions: versions.get(f.id) ?? null })),
 			total,
 			nextOffset: offset + files.length < total ? offset + files.length : null
 		};
