@@ -270,7 +270,7 @@
 						<span class="prop-top">
 							<b>{p.name}</b>
 							{#if p.kind === 'land'}
-								<span class="badge">Land</span>
+								<span class="badge">{p.holding === 'owned' ? 'Owned land' : 'Planned land'}</span>
 							{:else if issues}
 								<span class="badge bad">{issues} issue{issues > 1 ? 's' : ''}</span>
 							{:else}

@@ -7,7 +7,20 @@
 	import { assetStyle, injectorPeriod } from '$lib/leaco/ops/status';
 	import { volumeText, pressureText } from '$lib/leaco/ops/assetText';
 	import type { FeatureInfo } from '$lib/leaco/ops/feature';
-	import { LAND_LAYER_IDS, PUBLIC_LAYER_IDS, parseLayerState, viewState, type LandLayerId, type LayerId, type LayerState } from '$lib/leaco/ops/layers';
+	import {
+		LAND_LAYER_IDS,
+		PUBLIC_LAYER_IDS,
+		areaLayer,
+		parseHoldingFilter,
+		parseLayerState,
+		viewState,
+		visibleLayers,
+		type HoldingFilter,
+		type LandLayerId,
+		type LayerId,
+		type LayerState
+	} from '$lib/leaco/ops/layers';
+	import { HOLDING, LINE, MAP_PATTERNS, POINT, SELECTED, TICKS, type LineStyle } from '$lib/leaco/ops/mapStyle';
 	import {
 		NM_WELL_COLORS,
 		NM_WELL_OTHER,
@@ -63,11 +76,18 @@
 	let layers = $state<LayerState>(viewState('ops'));
 	let layersReady = false;
 	let layersPanel: LayersPanel | undefined = $state();
+	/** The panel's "Show" filter (owned / planned / operated land), remembered alongside the layers. */
+	const HOLDING_KEY = `${storageKeyPrefix}ops-land-filter`;
+	let holding = $state<HoldingFilter>('all');
+	/** What the map draws: the chosen layers, less any property the Show filter hides. */
+	const on = $derived(visibleLayers(layers, holding, (k) => PROPERTIES[k].holding));
 	$effect(() => {
 		const json = JSON.stringify(layers);
+		const h = holding;
 		if (!layersReady) return;
 		try {
 			localStorage.setItem(LAYERS_KEY, json);
+			localStorage.setItem(HOLDING_KEY, h);
 		} catch {
 			/* storage unavailable: the choice just isn't remembered */
 		}
@@ -144,7 +164,7 @@
 	// ---------- public records (~0.7 MB): fetched the first time one of their layers is on
 	let records = $state.raw<PublicRecords | null>(null);
 	let recordsState = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
-	const wantRecords = $derived(PUBLIC_LAYER_IDS.some((id) => layers[id]));
+	const wantRecords = $derived(PUBLIC_LAYER_IDS.some((id) => on[id]));
 	$effect(() => {
 		if (!wantRecords || recordsState !== 'idle') return;
 		recordsState = 'loading';
@@ -181,7 +201,7 @@
 			pipes: records.pipes
 				.filter(isInService)
 				.sort((a, b) => Number(a.t.includes('Transmission')) - Number(b.t.includes('Transmission')))
-				.map((p) => ({ p, d: pipe(p.g), color: pipeColor(p.c), w: p.t.includes('Transmission') ? 2.6 : 1.5 })),
+				.map((p) => ({ p, d: pipe(p.g), color: pipeColor(p.c), s: p.t.includes('Transmission') ? LINE.pipeTransmission : LINE.pipe })),
 			pipesab: records.pipes.filter((p) => !isInService(p)).map((p) => ({ p, d: pipe(p.g) })),
 			eia: records.eia.map((p) => ({ p, d: pipe(p.g), color: pipeColor(p.c) })),
 			surv: records.surveys.map((s) => ({ s, d: lineD(P, s.g, true) }))
@@ -191,13 +211,13 @@
 	/** The public-record well nearest the pointer, within a few screen pixels, on a layer that's on. */
 	function recordPointAt(e: MouseEvent): RecordPoint | null {
 		if (!recordGeom || !svgEl) return null;
-		const on = POINT_LAYERS.filter((id) => layers[id]);
-		if (!on.length) return null;
+		const pointLayers = POINT_LAYERS.filter((id) => on[id]);
+		if (!pointLayers.length) return null;
 		const r = svgEl.getBoundingClientRect();
 		const [x, y] = rotatePoint((e.clientX - r.left - t.x) / t.k, (e.clientY - r.top - t.y) / t.k, -rot.a, rot.px, rot.py);
 		let best: RecordPoint | null = null;
 		let bestD = (6 / t.k) ** 2;
-		for (const id of on)
+		for (const id of pointLayers)
 			for (const pt of recordGeom.points[id]) {
 				const d = (pt.p[0] - x) ** 2 + (pt.p[1] - y) ** 2;
 				if (d < bestD) (bestD = d), (best = pt);
@@ -221,16 +241,17 @@
 	}
 
 	// ---------- LeaCo map-file layers (local only)
-	const LAND_STYLE: Record<LandLayerId, { c: string; fill?: string; w?: number; dash?: string; r?: number }> = {
-		supply: { c: '#dd6b20', fill: 'rgb(221 107 32 / 6%)', w: 1.5, dash: '6 4' },
-		oncor: { c: '#c53030', fill: 'rgb(197 48 48 / 15%)', w: 1.6 },
-		road: { c: '#9a8f7c', w: 1.4 },
-		power: { c: '#d69e2e', w: 1.1, dash: '4 3' },
-		flow: { c: '#2b6cb0', w: 1.4 },
-		oneok: { c: '#2f855a', w: 2.6 },
-		pond: { c: '#29a3b8', fill: 'rgb(41 163 184 / 50%)', r: 4 },
-		fw: { c: '#3d8fd1', r: 2.6 },
-		swd: { c: '#1f5f6b', fill: 'rgb(31 95 107 / 35%)', r: 3.4 }
+	/** Each land layer's line or area style (mapStyle.ts); point layers add a dot radius. */
+	const LAND_STYLE: Record<LandLayerId, LineStyle & { r?: number }> = {
+		supply: LINE.supply,
+		oncor: LINE.oncor,
+		road: LINE.road,
+		power: LINE.power,
+		flow: LINE.flow,
+		oneok: LINE.oneok,
+		pond: { color: POINT.pond.color, width: 1.4, fill: POINT.pond.fill, r: POINT.pond.r },
+		fw: { color: POINT.fw.color, width: 1.4, r: POINT.fw.r },
+		swd: { color: POINT.swd.color, width: 1.4, fill: POINT.swd.fill, r: POINT.swd.r }
 	};
 	const landGeom = $derived(
 		Object.fromEntries(
@@ -259,8 +280,12 @@
 		return u;
 	});
 	const layerCounts = $derived<Partial<Record<LayerId, number>>>({
-		injectors: data.assets.filter((a) => a.kind === 'injector').length,
-		wells: data.assets.filter((a) => a.kind === 'well').length,
+		...Object.fromEntries(
+			AREA_KEYS.flatMap((k) => [
+				[areaLayer(k, 'wells'), data.assets.filter((a) => a.area === k && a.kind === 'well').length],
+				[areaLayer(k, 'inj'), data.assets.filter((a) => a.area === k && a.kind === 'injector').length]
+			])
+		),
 		routes: data.routes.length,
 		swd: data.landFeatures.swd?.length,
 		fw: data.landFeatures.fw?.length,
@@ -401,6 +426,7 @@
 		try {
 			const saved = parseLayerState(localStorage.getItem(LAYERS_KEY));
 			if (saved) layers = saved;
+			holding = parseHoldingFilter(localStorage.getItem(HOLDING_KEY)) ?? 'all';
 			basemap = parseBasemap(localStorage.getItem(BASEMAP_KEY)) ?? DEFAULT_BASEMAP;
 		} catch {
 			/* storage unavailable: start from the Operations set */
@@ -572,17 +598,35 @@
 
 <svelte:window onkeydown={onWindowKey} />
 
+<!-- A line in a mapStyle.ts style: halo or road edge underneath, the line, then pylon ticks. -->
+{#snippet styledLine(d: string, s: LineStyle, extra = '')}
+	{#if s.halo}<path {d} fill="none" stroke={s.halo.color} stroke-width={s.halo.width} stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" pointer-events="none" />{/if}
+	<path
+		{d}
+		class={extra}
+		fill="none"
+		stroke={s.color}
+		stroke-width={s.width}
+		stroke-dasharray={s.dash}
+		stroke-opacity={s.opacity}
+		stroke-linecap={s.cap ?? 'butt'}
+		stroke-linejoin="round"
+		vector-effect="non-scaling-stroke"
+	/>
+	{#if s.ticks}<path {d} fill="none" stroke={s.color} stroke-width={TICKS.width} stroke-dasharray={TICKS.dash} vector-effect="non-scaling-stroke" pointer-events="none" />{/if}
+{/snippet}
+
 <!-- One LeaCo map-file layer: each placemark's polygons, lines and points, with its own hover and details. -->
 {#snippet landLayer(id: LandLayerId)}
 	{@const s = LAND_STYLE[id]}
 	{#each landGeom[id] as g, i (i)}
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 		<g class="hit" onpointermove={(e) => showTip(e, ...landTip(id, g.f))} onpointerleave={() => (tip = null)} onclick={(e) => openFeature(e, landInfo(id, g.f))}>
-			{#if g.poly}<path d={g.poly} fill={s.fill ?? 'none'} stroke={s.c} stroke-width={s.w ?? 1.4} stroke-dasharray={s.dash} fill-rule="evenodd" vector-effect="non-scaling-stroke" />{/if}
-			{#if g.lines}<path d={g.lines} fill="none" stroke={s.c} stroke-width={s.w ?? 1.4} stroke-dasharray={s.dash} stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />{/if}
+			{#if g.poly}<path d={g.poly} fill={s.fill ?? 'none'} stroke={s.color} stroke-width={s.width} stroke-dasharray={s.dash} fill-rule="evenodd" vector-effect="non-scaling-stroke" />{/if}
+			{#if g.lines}{@render styledLine(g.lines, s)}{/if}
 			{#if g.dots}
 				<path d={g.dots} fill="none" stroke="#fff" stroke-width={(s.r ?? 3) * 2 + 1.4} stroke-linecap="round" vector-effect="non-scaling-stroke" />
-				<path d={g.dots} fill="none" stroke={s.c} stroke-width={(s.r ?? 3) * 2} stroke-linecap="round" vector-effect="non-scaling-stroke" />
+				<path d={g.dots} fill="none" stroke={s.color} stroke-width={(s.r ?? 3) * 2} stroke-linecap="round" vector-effect="non-scaling-stroke" />
 			{/if}
 		</g>
 	{/each}
@@ -603,6 +647,17 @@
 		onclickcapture={onCanvasClickCapture}
 		onpointermove={onCanvasMove}
 	>
+		<!-- Hatching for the Oncor corridor and planned land. Scaled by 1/zoom so the lines keep the same spacing on screen. -->
+		<defs>
+			<pattern id={MAP_PATTERNS.power} patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="scale({1 / t.k}) rotate(45)">
+				<rect width="8" height="8" fill="rgb(183 121 31 / 8%)" />
+				<line x1="0" y1="0" x2="0" y2="8" stroke="#b7791f" stroke-width="2.2" stroke-opacity="0.5" />
+			</pattern>
+			<pattern id={MAP_PATTERNS.planned} patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="scale({1 / t.k}) rotate(45)">
+				<rect width="9" height="9" fill="rgb(255 255 255 / 45%)" />
+				<line x1="0" y1="0" x2="0" y2="9" stroke="#1b2127" stroke-width="1.4" stroke-opacity="0.32" />
+			</pattern>
+		</defs>
 		<g transform="translate({t.x},{t.y}) scale({t.k})">
 			<g transform="rotate({rot.a},{rot.px},{rot.py})">
 				<!-- Background map (USGS The National Map), washed back so LeaCo layers stay on top -->
@@ -615,19 +670,20 @@
 
 				<!-- Reference: Texas tint (U.S. Census TIGER). Only on the plain background: the data covers a
 				     clipped box, which shows as an odd rectangle over a real background map. -->
-				{#if layers.state && basemap === 'none'}<path d={geom.texas} fill="rgb(150 120 60 / 7%)" fill-rule="evenodd" />{/if}
+				{#if on.state && basemap === 'none'}<path d={geom.texas} fill="rgb(150 120 60 / 7%)" fill-rule="evenodd" />{/if}
 
-				<!-- Texas survey sections (Railroad Commission of Texas) -->
-				{#if layers.surv && recordGeom}
+				<!-- Texas survey sections (Railroad Commission of Texas): the faintest line on the map -->
+				{#if on.surv && recordGeom}
 					{#each recordGeom.surv as { s, d }, i (i)}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<path
 							{d}
 							class="hit"
 							fill="transparent"
-							stroke="#b8ad95"
-							stroke-width="0.8"
-							stroke-dasharray="3 2"
+							stroke={LINE.survey.color}
+							stroke-width={LINE.survey.width}
+							stroke-dasharray={LINE.survey.dash}
+							stroke-linecap={LINE.survey.cap}
 							vector-effect="non-scaling-stroke"
 							onpointermove={(e) => showTip(e, ...surveyTip(s))}
 							onpointerleave={() => (tip = null)}
@@ -637,27 +693,26 @@
 				{/if}
 
 				<!-- State line (U.S. Census TIGER) -->
-				{#if layers.state}
-					{#each geom.stateLine as d, i (i)}
-						<path {d} fill="none" stroke="#fff" stroke-width="6" stroke-opacity="0.7" vector-effect="non-scaling-stroke" />
-						<path {d} fill="none" stroke="#3b3f45" stroke-width="2.4" stroke-dasharray="12 4 2 4" vector-effect="non-scaling-stroke" />
-					{/each}
+				{#if on.state}
+					{#each geom.stateLine as d, i (i)}{@render styledLine(d, LINE.state)}{/each}
 				{/if}
 
 				<!-- XRI supply area (XRI Water Services Agreement, Annex IV) -->
-				{#if layers.supply}{@render landLayer('supply')}{/if}
+				{#if on.supply}{@render landLayer('supply')}{/if}
 
-				<!-- Operating areas: convex hulls of well locations, approximate -->
-				{#if layers.areas}
-					{#each geom.hulls as hull (hull.key)}
+				<!-- Operated leases: convex hulls of well locations, approximate -->
+				{#each geom.hulls as hull (hull.key)}
+					{#if on[areaLayer(hull.key, 'area')]}
+						{@const sel = selectedProperty === hull.key}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<path
 							d={hull.d}
 							class="hit"
-							fill={selectedProperty === hull.key ? 'rgb(14 111 142 / 8%)' : 'rgb(255 255 255 / 62%)'}
-							stroke={selectedProperty === hull.key ? 'var(--ops-accent)' : '#1b2127'}
-							stroke-width={selectedProperty === hull.key ? 2 : 1.3}
-							stroke-dasharray="5 3"
+							fill={HOLDING.operated.fill}
+							stroke={sel ? SELECTED.color : HOLDING.operated.color}
+							stroke-width={sel ? SELECTED.width : HOLDING.operated.width}
+							stroke-dasharray={HOLDING.operated.dash}
+							stroke-linejoin="round"
 							vector-effect="non-scaling-stroke"
 							onpointermove={(e) => showTip(e, PROPERTIES[hull.key].name, 'Operating area (approximate outline around the wells, not a lease line)')}
 							onpointerleave={() => (tip = null)}
@@ -666,19 +721,19 @@
 								onproperty(hull.key);
 							}}
 						/>
-					{/each}
-				{/if}
+					{/if}
+				{/each}
 
-				<!-- LeaCo land (LeaCo KMZ; BLM) -->
-				{#if layers.crawford}
+				<!-- LeaCo land: Crawford planned (BLM; ownership unconfirmed), Winkler owned (LeaCo KMZ, deed) -->
+				{#if on.crawford}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<path
 						d={geom.crawford}
 						class="hit"
-						fill="rgb(255 255 255 / 50%)"
-						stroke="#1b2127"
-						stroke-width="2"
-						stroke-dasharray="7 3"
+						fill={HOLDING.planned.fill}
+						stroke={selectedProperty === 'crawford' ? SELECTED.color : HOLDING.planned.color}
+						stroke-width={selectedProperty === 'crawford' ? SELECTED.width : HOLDING.planned.width}
+						stroke-dasharray={HOLDING.planned.dash}
 						fill-rule="evenodd"
 						vector-effect="non-scaling-stroke"
 						onpointermove={(e) => showTip(e, 'Crawford Ranch', 'LeaCo land, ~2,400 ac · ownership unconfirmed · BLM')}
@@ -689,14 +744,14 @@
 						}}
 					/>
 				{/if}
-				{#if layers.winkler}
+				{#if on.winkler}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<path
 						d={geom.winkler}
 						class="hit"
-						fill="rgb(255 255 255 / 45%)"
-						stroke="#1b2127"
-						stroke-width="2"
+						fill={HOLDING.owned.fill}
+						stroke={selectedProperty === 'winkler' ? SELECTED.color : HOLDING.owned.color}
+						stroke-width={selectedProperty === 'winkler' ? SELECTED.width : HOLDING.owned.width}
 						fill-rule="evenodd"
 						vector-effect="non-scaling-stroke"
 						onpointermove={(e) => showTip(e, 'Winkler Ranch', `${data.winklerBoundaryLabel ?? 'LeaCo land'} · LeaCo KMZ`)}
@@ -709,24 +764,26 @@
 				{/if}
 
 				<!-- Easements and Winkler planned lines (LeaCo map files) -->
-				{#if layers.oncor}{@render landLayer('oncor')}{/if}
-				{#if layers.road}{@render landLayer('road')}{/if}
-				{#if layers.power}{@render landLayer('power')}{/if}
-				{#if layers.flow}{@render landLayer('flow')}{/if}
+				{#if on.oncor}{@render landLayer('oncor')}{/if}
+				{#if on.road}{@render landLayer('road')}{/if}
+				{#if on.power}{@render landLayer('power')}{/if}
+				{#if on.flow}{@render landLayer('flow')}{/if}
 
-				<!-- Pipelines: Texas RRC permit data; New Mexico majors from U.S. EIA (approximate) -->
+				<!-- Pipelines: Texas RRC permit data; New Mexico majors from U.S. EIA (approximate).
+				     Solid with a halo in service, dotted abandoned, a thin long dash where the route is approximate. -->
 				{#if recordGeom}
-					{#if layers.pipesab}
+					{#if on.pipesab}
 						{#each recordGeom.pipesab as { p, d }, i (i)}
 							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 							<path
 								{d}
 								class="hit pipe"
 								fill="none"
-								stroke="#9a948a"
-								stroke-width="1.1"
-								stroke-dasharray="2 3"
-								stroke-opacity="0.8"
+								stroke={LINE.pipeAbandoned.color}
+								stroke-width={LINE.pipeAbandoned.width}
+								stroke-dasharray={LINE.pipeAbandoned.dash}
+								stroke-linecap={LINE.pipeAbandoned.cap}
+								stroke-opacity={LINE.pipeAbandoned.opacity}
 								vector-effect="non-scaling-stroke"
 								onpointermove={(e) => showTip(e, ...txPipeTip(p))}
 								onpointerleave={() => (tip = null)}
@@ -734,16 +791,19 @@
 							/>
 						{/each}
 					{/if}
-					{#if layers.pipes}
-						{#each recordGeom.pipes as { p, d, color, w }, i (i)}
+					{#if on.pipes}
+						{#each recordGeom.pipes as { d, s }, i (i)}
+							<path {d} fill="none" stroke={s.halo.color} stroke-width={s.halo.width} stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" pointer-events="none" />
+						{/each}
+						{#each recordGeom.pipes as { p, d, color, s }, i (i)}
 							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 							<path
 								{d}
 								class="hit pipe"
 								fill="none"
 								stroke={color}
-								stroke-width={w}
-								stroke-opacity="0.9"
+								stroke-width={s.width}
+								stroke-opacity={s.opacity}
 								stroke-linecap="round"
 								stroke-linejoin="round"
 								vector-effect="non-scaling-stroke"
@@ -753,7 +813,7 @@
 							/>
 						{/each}
 					{/if}
-					{#if layers.eia}
+					{#if on.eia}
 						{#each recordGeom.eia as { p, d, color }, i (i)}
 							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 							<path
@@ -761,9 +821,9 @@
 								class="hit pipe"
 								fill="none"
 								stroke={color}
-								stroke-width="2.4"
-								stroke-dasharray="8 4"
-								stroke-opacity="0.85"
+								stroke-width={LINE.eia.width}
+								stroke-dasharray={LINE.eia.dash}
+								stroke-opacity={LINE.eia.opacity}
 								stroke-linecap="round"
 								stroke-linejoin="round"
 								vector-effect="non-scaling-stroke"
@@ -774,12 +834,12 @@
 						{/each}
 					{/if}
 				{/if}
-				{#if layers.oneok}{@render landLayer('oneok')}{/if}
+				{#if on.oneok}{@render landLayer('oneok')}{/if}
 
 				<!-- Routes between areas, and stretches with no mapped road -->
-				{#if layers.routes}
+				{#if on.routes}
 					{#each geom.routes as { r, d }, i (i)}
-						<path {d} fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+						<path {d} fill="none" stroke={LINE.route.halo.color} stroke-width={LINE.route.halo.width} stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<path
 							{d}
@@ -800,9 +860,9 @@
 							{d}
 							class="hit"
 							fill="none"
-							stroke="#c53030"
-							stroke-width="3"
-							stroke-dasharray="5 4"
+							stroke={LINE.gap.color}
+							stroke-width={LINE.gap.width}
+							stroke-dasharray={LINE.gap.dash}
 							vector-effect="non-scaling-stroke"
 							onpointermove={(e) => showTip(e, `${g.area}: no mapped road`, `${g.miles} mi from the nearest public road`)}
 							onpointerleave={() => (tip = null)}
@@ -822,26 +882,26 @@
 				{/if}
 
 				<!-- Winkler planned ponds, fresh water wells and SWD pads (LeaCo map files) -->
-				{#if layers.pond}{@render landLayer('pond')}{/if}
-				{#if layers.fw}{@render landLayer('fw')}{/if}
-				{#if layers.swd}{@render landLayer('swd')}{/if}
+				{#if on.pond}{@render landLayer('pond')}{/if}
+				{#if on.fw}{@render landLayer('fw')}{/if}
+				{#if on.swd}{@render landLayer('swd')}{/if}
 
 				<!-- Public-record wells: one path per layer (thousands of dots); hover and click find the nearest dot (recordPointAt). -->
 				{#if recordGeom}
 					<g pointer-events="none" stroke-linecap="round" fill="none">
-						{#if layers.txp}
+						{#if on.txp}
 							<path d={recordGeom.txpD} stroke="#a8a294" stroke-width="4.2" vector-effect="non-scaling-stroke" />
 							<path d={recordGeom.txpD} stroke="#fff" stroke-width="2.4" vector-effect="non-scaling-stroke" />
 						{/if}
-						{#if layers.txw}<path d={recordGeom.txwD} stroke="#5f5a52" stroke-width="4.4" vector-effect="non-scaling-stroke" />{/if}
-						{#if layers.nmw}
+						{#if on.txw}<path d={recordGeom.txwD} stroke="#5f5a52" stroke-width="4.4" vector-effect="non-scaling-stroke" />{/if}
+						{#if on.nmw}
 							{#each recordGeom.nmwD as { color, d } (color)}<path {d} stroke={color} stroke-width="4.4" vector-effect="non-scaling-stroke" />{/each}
 						{/if}
 					</g>
 				{/if}
 
 				<!-- State labels -->
-				{#if layers.state}
+				{#if on.state}
 					{#each geom.stateLabelsNS as l, i (i)}
 						{#if !l.dense || dense}
 							<g transform={symT(l.p)} class="label">
@@ -861,7 +921,7 @@
 				{/if}
 
 				<!-- XRI delivery point (XRI Water Services Agreement, Annex I) -->
-				{#if layers.dp}
+				{#if on.dp}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<g
 						transform={symT(geom.dp)}
@@ -886,8 +946,8 @@
 				{/if}
 
 				<!-- Wells, then injectors on top -->
-				{#if layers.wells}
-					{#each geom.assets.filter((x) => x.a.kind === 'well') as { a, p } (a.key)}
+				{#if geom.assets.some((x) => on[areaLayer(x.a.area, 'wells')])}
+					{#each geom.assets.filter((x) => x.a.kind === 'well' && on[areaLayer(x.a.area, 'wells')]) as { a, p } (a.key)}
 						{@const style = assetStyle(a, period)}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<g transform={symT(p)} class="hit top" onpointermove={(e) => showTip(e, a.name, assetTip(a))} onpointerleave={() => (tip = null)} onclick={(e) => pickAsset(e, a.key)}>
@@ -896,8 +956,8 @@
 						</g>
 					{/each}
 				{/if}
-				{#if layers.injectors}
-					{#each geom.assets.filter((x) => x.a.kind === 'injector') as { a, p } (a.key)}
+				{#if geom.assets.some((x) => on[areaLayer(x.a.area, 'inj')])}
+					{#each geom.assets.filter((x) => x.a.kind === 'injector' && on[areaLayer(x.a.area, 'inj')]) as { a, p } (a.key)}
 						{@const style = assetStyle(a, period)}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<g transform={symT(p)} class="hit top" onpointermove={(e) => showTip(e, a.name, assetTip(a))} onpointerleave={() => (tip = null)} onclick={(e) => pickAsset(e, a.key)}>
@@ -908,13 +968,13 @@
 				{/if}
 
 				<!-- Route mileage tags (above symbols so they stay readable) -->
-				{#if layers.routes}
+				{#if on.routes}
 					{#each geom.routes as { r, tag }, i (i)}
 						{#if tag}
 							{@const text = `${r.miles} mi`}
 							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 							<g transform={symT(tag)} class="hit top" onclick={(e) => openFeature(e, routeInfo(r))}>
-								<rect x={-(text.length * 7 + 12) / 2} y="-10" width={text.length * 7 + 12} height="20" rx="10" fill="#5b3cc4" stroke="#fff" stroke-width="1.5" />
+								<rect x={-(text.length * 7 + 12) / 2} y="-10" width={text.length * 7 + 12} height="20" rx="10" fill={LINE.route.color} stroke="#fff" stroke-width="1.5" />
 								<text y="4.5" text-anchor="middle" class="tag">{text}</text>
 							</g>
 						{/if}
@@ -923,7 +983,7 @@
 						{#each geom.gaps as { g, tag }, i (i)}
 							{@const text = `${g.miles} mi unmapped`}
 							<g transform={symT(tag)} class="label">
-								<rect x={-(text.length * 6.4 + 12) / 2} y="-10" width={text.length * 6.4 + 12} height="20" rx="10" fill="#fff" stroke="#c53030" stroke-width="1.5" />
+								<rect x={-(text.length * 6.4 + 12) / 2} y="-10" width={text.length * 6.4 + 12} height="20" rx="10" fill="#fff" stroke={LINE.gap.color} stroke-width="1.5" />
 								<text y="4.5" text-anchor="middle" class="tag gap">{text}</text>
 							</g>
 						{/each}
@@ -931,13 +991,13 @@
 				{/if}
 
 				<!-- Area and ranch labels -->
-				{#if layers.areas || layers.wells || layers.injectors}
-					{#each geom.hulls as hull (hull.key)}
+				{#each geom.hulls as hull (hull.key)}
+					{#if on[areaLayer(hull.key, 'area')] || on[areaLayer(hull.key, 'wells')] || on[areaLayer(hull.key, 'inj')]}
 						<g transform={symT(hull.label)} class="label"><text y="-8" text-anchor="middle" class="area">{PROPERTIES[hull.key].name}</text></g>
-					{/each}
-				{/if}
-				{#if layers.winkler}<g transform={symT(P([-103.205, 31.9935]))} class="label"><text text-anchor="middle" class="area">Winkler Ranch</text></g>{/if}
-				{#if layers.crawford}<g transform={symT(P([-103.2785, 32.2615]))} class="label"><text y="4" text-anchor="middle" class="area">Crawford Ranch</text></g>{/if}
+					{/if}
+				{/each}
+				{#if on.winkler}<g transform={symT(P([-103.205, 31.9935]))} class="label"><text text-anchor="middle" class="area">Winkler Ranch</text></g>{/if}
+				{#if on.crawford}<g transform={symT(P([-103.2785, 32.2615]))} class="label"><text y="4" text-anchor="middle" class="area">Crawford Ranch</text></g>{/if}
 			</g>
 		</g>
 	</svg>
@@ -981,7 +1041,7 @@
 		</label>
 	</div>
 
-	<LayersPanel bind:this={layersPanel} bind:layers startOpen={layersOpen} {unavailable} counts={layerCounts} />
+	<LayersPanel bind:this={layersPanel} bind:layers bind:holding startOpen={layersOpen} {unavailable} counts={layerCounts} {selectedProperty} ongoto={(k) => onproperty(k)} />
 
 	<!-- View controls -->
 	<div class="controls" aria-label="Map view controls" role="group">

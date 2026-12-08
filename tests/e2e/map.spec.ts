@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-/** Full Map page (direction A phase 4): the reference LeaCo Map's filter panel, its layers, and the sidebar. */
-test('Map page has the reference filter groups and draws the public-record layers', async ({ page }, info) => {
+/** Full Map page: layers grouped by property (owned, planned, operated land), the Show filter, public records and the sidebar. */
+test('Map page groups layers by property and draws the public-record layers', async ({ page }, info) => {
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	page.on('console', (m) => {
@@ -13,15 +13,28 @@ test('Map page has the reference filter groups and draws the public-record layer
 
 	const panel = page.getByRole('region', { name: 'Map layers' });
 	if (!(await panel.isVisible())) await page.getByRole('button', { name: /^Layers/ }).click();
-	for (const group of ['Reference', 'LeaCo operations (selected period)', 'LeaCo land', 'Roads', 'Easements & third parties', 'Public records (~5 mi)']) {
-		await expect(panel.getByText(group, { exact: true })).toBeVisible();
-	}
+	const groups = ['Winkler Ranch', 'Crawford Ranch', 'Myers Langlie Mattix', 'East Eumont', 'Rhodes & Wills', 'Connections between properties', 'Reference', 'Public records (~5 mi)'];
+	for (const group of groups) await expect(panel.getByRole('button', { name: new RegExp(`^${group.replace(/[()~]/g, '\\$&')}`) })).toBeVisible();
 	await expect(panel.getByRole('button', { name: 'Land & rights' })).toBeVisible();
 	await expect(panel.getByText('Public roads (U.S. Census)')).toHaveCount(0); // decision A6
+
+	// Each property opens to its own layers.
+	await panel.getByRole('button', { name: /^Winkler Ranch/ }).click();
+	await expect(panel.getByLabel(/Planned roads/)).toBeVisible();
+	await panel.getByRole('button', { name: /^Myers Langlie Mattix/ }).click();
+	await expect(panel.locator('#ops-lg-body-mlmu').getByText('Producing wells')).toBeVisible();
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-40-map.png` });
+
+	// Show land: only owned land keeps its card; the others are counted as hidden.
+	await panel.getByRole('button', { name: 'Owned', exact: true }).click();
+	await expect(panel.getByRole('button', { name: /^Crawford Ranch/ })).toHaveCount(0);
+	await expect(panel.getByText(/properties are hidden/)).toBeVisible();
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-43-map-owned.png` });
+	await panel.getByRole('button', { name: 'All', exact: true }).click();
 
 	// Public records load on first use, then show their counts.
 	await panel.getByRole('button', { name: 'Everything' }).click();
+	await panel.getByRole('button', { name: /^Public records/ }).click();
 	await expect(panel.getByLabel(/TX survey sections/)).toBeChecked();
 	await expect(panel.locator('label', { hasText: 'NM wells, other operators' }).locator('.ct')).toHaveText(/^\d+$/);
 	await expect(panel.locator('label', { hasText: 'Texas pipelines, in service' }).locator('.ct')).toHaveText(/^\d+$/);

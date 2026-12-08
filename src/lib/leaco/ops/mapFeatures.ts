@@ -1,5 +1,6 @@
 import type { FeatureInfo } from './feature';
 import type { LandLayerId } from './layers';
+import { PIPE_COLORS } from './mapStyle';
 import type { LonLat, Polygon } from './types';
 
 /**
@@ -102,15 +103,15 @@ export const NM_WELL_OTHER = '#999999';
 
 export function pipeColor(commodity: string): string {
 	const c = commodity.toLowerCase();
-	if (c.includes('natural gas')) return '#e8590c';
-	if (c.includes('crude')) return '#6b4226';
-	if (c.includes('volatile') || c.includes('ngl')) return '#c2255c';
-	return '#6c757d';
+	if (c.includes('natural gas')) return PIPE_COLORS.gas;
+	if (c.includes('crude')) return PIPE_COLORS.crude;
+	if (c.includes('volatile') || c.includes('ngl')) return PIPE_COLORS.ngl;
+	return PIPE_COLORS.other;
 }
 export const PIPE_LEGEND: [string, string][] = [
-	['Gas', '#e8590c'],
-	['Crude', '#6b4226'],
-	['NGL', '#c2255c']
+	['Gas', PIPE_COLORS.gas],
+	['Crude', PIPE_COLORS.crude],
+	['NGL', PIPE_COLORS.ngl]
 ];
 
 export function nmWellTip(w: NmWell): [string, string] {
