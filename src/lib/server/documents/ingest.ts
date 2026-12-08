@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { prisma } from '$lib/server/prisma';
 import { Prisma } from '../../../../prisma/generated/prisma/client.ts';
 import { downloadToFile, getRoot, listAllFiles, type DropboxFile } from '$lib/server/dropbox/client';
-import { extract, kindOf, type DocumentKindName, type Extracted } from './extract.ts';
+import { kindOf, type DocumentKindName, type Extracted } from './extract.ts';
+import { extractIsolated } from './isolated.ts';
 import { folderOf, ingestOrder, inScope, parseSyncScope, planChanges, relativePath, toSections, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
 
 export { folderOf, ingestOrder, inScope, parseSyncScope, planChanges, relativePath, toSections, type ChangePlan, type ExistingDocument, type FilePlan, type SyncScope } from './plan.ts';
@@ -231,18 +232,6 @@ function formatBytes(bytes: number) {
 	return `${Math.round(bytes / 1024)}KB`;
 }
 
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-	let timer: NodeJS.Timeout | undefined;
-	const timeout = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error(`Reading the file took longer than ${Math.round(ms / 60_000)} minutes.`)), ms);
-	});
-	try {
-		return await Promise.race([promise, timeout]);
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
 function safeReason(error: unknown) {
 	const message = error instanceof Error ? error.message : String(error);
 	return message.replace(/\s+/g, ' ').slice(0, 200) || 'Unknown error.';
@@ -290,7 +279,7 @@ async function ingestFile(item: FilePlan, workDir: string, maxFileBytes: number)
 		try {
 			await downloadToFile(file.id, tmp);
 			const bytes = new Uint8Array(await readFile(tmp));
-			extracted = await withTimeout(extract(kind, file.name, bytes), EXTRACT_TIMEOUT_MS);
+			extracted = await extractIsolated(kind, file.name, bytes, EXTRACT_TIMEOUT_MS);
 		} catch (error) {
 			failure = safeReason(error);
 		} finally {
@@ -341,7 +330,7 @@ async function ingestAttachment(parentId: string, file: DropboxFile, parentPath:
 	let extracted: Extracted | null = null;
 	let failure: string | null = null;
 	try {
-		extracted = await withTimeout(extract(kind, attachment.name, attachment.bytes), EXTRACT_TIMEOUT_MS);
+		extracted = await extractIsolated(kind, attachment.name, attachment.bytes, EXTRACT_TIMEOUT_MS);
 	} catch (error) {
 		failure = safeReason(error);
 	}
