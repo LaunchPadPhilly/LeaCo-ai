@@ -555,7 +555,8 @@ model JobEvent {
 /// src/lib/server/settings.ts.
 model AppSetting {
   key         String   @id @db.VarChar(64)
-  value       String   @db.VarChar(200)
+  /// Text: a setting may hold a list (map.sources, Dropbox paths).
+  value       String   @db.Text
   updatedById String?
   updatedAt   DateTime @updatedAt
 }

@@ -12,7 +12,7 @@
 </svelte:head>
 
 {#if data.dashboard.state === 'ok' && data.dashboard.ops}
-	<MapScreen ops={data.dashboard.ops} live={data.dashboard.live} setAside={data.setAside} />
+	<MapScreen ops={data.dashboard.ops} live={data.dashboard.live} landVersion={data.dashboard.landVersion} setAside={data.setAside} />
 {:else}
 	<div class="ops empty">
 		<div class="card">

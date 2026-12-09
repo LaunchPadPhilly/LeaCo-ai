@@ -234,6 +234,8 @@ export async function loadOpsData(): Promise<OpsDataResult> {
 			routes: c.routes.map((r) => ({ from: r.a, to: r.b, miles: r.mi, via: r.via, lines: r.g })),
 			roadGaps: c.rgaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g })),
 			landFeatures: landFeatures(ranch, crawford?.supply ? polygons(crawford.supply) : []),
+			// Filled from the database by dashboardLoad.ts: the map files' land areas aren't in data/private/.
+			landAreas: [],
 			reconciliation,
 			source: `LeaCo Daily Reports ${dates[0]} to ${dates[n - 1]} (parsed copy from the starter kit)`
 		};

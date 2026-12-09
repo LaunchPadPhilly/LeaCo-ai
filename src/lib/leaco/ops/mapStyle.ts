@@ -76,13 +76,35 @@ export const POINT = {
 } as const;
 
 /** How LeaCo holds each piece of land. Drives the outline style and the panel's "Show" filter. */
-export type Holding = 'owned' | 'planned' | 'operated';
+export type Holding = 'owned' | 'sua' | 'planned' | 'operated';
 
-/** Land outlines: owned is solid with a tint, planned dashed and hatched, an operated lease a dashed outline around its wells. */
+/**
+ * Land outlines: owned is solid with a tint, a surface use agreement (others own the surface) an
+ * olive dashed edge, planned dashed and hatched, an operated lease a dashed accent outline.
+ */
 export const HOLDING: Record<Holding, LineStyle & { label: string; describe: string }> = {
 	owned: { label: 'Owned', describe: 'solid edge', color: '#1b2127', width: 2.2, fill: 'rgb(11 106 135 / 12%)' },
+	sua: { label: 'Surface use', describe: 'others own the surface', color: '#5f7d16', width: 2, dash: '4 3', fill: 'rgb(95 125 22 / 12%)' },
 	planned: { label: 'Planned', describe: 'dashed edge, hatched', color: '#1b2127', width: 2, dash: '7 3', fill: pattern(MAP_PATTERNS.planned) },
 	operated: { label: 'Operated lease', describe: 'area around the wells', color: '#0b6a87', width: 1.6, dash: '6 3', fill: 'rgb(11 106 135 / 6%)' }
+};
+
+/**
+ * Kinds of land in LeaCo's map files (landAreas.ts sorts each shape into one by its KML folder).
+ * The four holdings reuse their outline; the rest get their own. `other` is anything a folder
+ * name doesn't say: drawn plainly, off until switched on.
+ */
+export type LandKind = 'owned' | 'sua' | 'lease' | 'rights' | 'access' | 'planned' | 'possible' | 'other';
+
+export const LAND_KIND: Record<LandKind, LineStyle & { label: string; holding: Holding | null; r: number }> = {
+	owned: { ...HOLDING.owned, label: 'Owned land (fee surface)', holding: 'owned', r: 3 },
+	sua: { ...HOLDING.sua, label: 'Surface use agreement', holding: 'sua', r: 3 },
+	lease: { ...HOLDING.operated, label: 'Oil & gas lease', holding: 'operated', r: 3 },
+	rights: { label: 'Rights granted to others', color: '#0c8599', width: 1.6, dash: '2 3', fill: 'rgb(12 133 153 / 8%)', holding: null, r: 3 },
+	access: { label: 'Access road or right-of-way', color: '#6b5e4a', width: 2, dash: '6 3', fill: 'rgb(107 94 74 / 10%)', holding: null, r: 3 },
+	planned: { ...HOLDING.planned, label: 'Planned land project', holding: 'planned', r: 3 },
+	possible: { label: 'Possible acquisition (not owned)', color: '#59626b', width: 1.8, dash: '0.1 4', cap: 'round', fill: 'none', holding: 'planned', r: 3 },
+	other: { label: 'From LeaCo’s map files', color: '#495057', width: 1.2, fill: 'rgb(73 80 87 / 6%)', holding: null, r: 2.6 }
 };
 
 /** The selected property's outline. */
@@ -104,7 +126,7 @@ export function lineSwatch(s: LineStyle, width = 22): string {
 
 /** Swatch SVG for an area style. Pattern fills become a flat tint, since a swatch can't see the map's <defs>. */
 export function areaSwatch(s: LineStyle, rx = 0): string {
-	const fill = s.fill?.startsWith('url(') ? (s === HOLDING.planned ? 'rgb(27 33 39 / 10%)' : 'rgb(183 121 31 / 18%)') : (s.fill ?? 'none');
+	const fill = s.fill?.startsWith('url(') ? (s.fill === HOLDING.planned.fill ? 'rgb(27 33 39 / 10%)' : 'rgb(183 121 31 / 18%)') : (s.fill ?? 'none');
 	const dash = s.dash ? ` stroke-dasharray="${s.dash.split(' ').map((n) => Math.max(1.5, Number(n) * 0.6)).join(' ')}"` : '';
 	return `<svg width="22" height="14"><rect x="1.5" y="1.5" width="19" height="11" rx="${rx}" fill="${fill}" stroke="${s.color}" stroke-width="${Math.min(s.width, 1.8)}"${dash}/></svg>`;
 }

@@ -2,6 +2,8 @@
 	import { onMount, untrack } from 'svelte';
 	import { agoText, LIVE_STALE_MS, todayToShow, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
 	import { opsFromAmplified, referenceNotInAmplified } from '$lib/leaco/ops/fromAmplified';
+	import { withLand, type LandLayers } from '$lib/leaco/ops/landPlaces';
+	import { fetchLand } from './landRefresh';
 	import LivePanel from './LivePanel.svelte';
 	import ChartCard from './ChartCard.svelte';
 	import type { FeatureInfo } from '$lib/leaco/ops/feature';
@@ -22,8 +24,19 @@
 	let {
 		ops: serverOps,
 		live: initialLive,
+		landVersion: initialLandVersion,
 		setAside
-	}: { ops: OpsData; live: LiveState; setAside?: SetAside } = $props();
+	}: { ops: OpsData; live: LiveState; landVersion?: string; setAside?: SetAside } = $props();
+
+	// ---------- LeaCo's land from the Dropbox map files: checked each minute, downloaded only when it changed
+	let land = $state.raw<LandLayers | null>(null);
+	let landVersion: string | null = untrack(() => initialLandVersion ?? null);
+	async function refreshLand() {
+		const got = await fetchLand(landVersion);
+		if (!got) return;
+		landVersion = got.version;
+		if (got.land) land = got.land;
+	}
 	const amplifiedMode = $derived(serverOps.mode === 'amplified');
 
 	// ---------- live Amplified data: shown at once from the saved copy, refreshed in the background
@@ -59,6 +72,7 @@
 		// The server pulls from Amplified every 15 min on its own timer; an open tab just picks up
 		// that copy each minute, so tabs add no Amplified calls.
 		const resync = setInterval(() => {
+			void refreshLand();
 			if (!keyMissing) void refreshLive(false);
 		}, 60_000);
 		return () => {
@@ -70,7 +84,7 @@
 	// In Amplified mode the whole view is rebuilt from each live refresh, so every number stays
 	// current; in report mode it's the server's report data and the live panel sits on top.
 	// A refreshed snapshot is rebuilt here; the land layers (from the synced Dropbox KMZs) carry over from the server's copy.
-	const ops = $derived<OpsData>(serverOps.mode === 'amplified' && liveSnap ? opsFromAmplified(liveSnap, serverOps) : serverOps);
+	const ops = $derived<OpsData>(withLand(serverOps.mode === 'amplified' && liveSnap ? opsFromAmplified(liveSnap, serverOps) : serverOps, land));
 	const notOnMap = $derived(ops.assets.filter((a) => a.lat === null || a.lon === null));
 	const notInAmplified = $derived(amplifiedMode && liveSnap ? referenceNotInAmplified(liveSnap) : []);
 
@@ -270,7 +284,7 @@
 						<span class="prop-top">
 							<b>{p.name}</b>
 							{#if p.kind === 'land'}
-								<span class="badge">{p.holding === 'owned' ? 'Owned land' : 'Planned land'}</span>
+								<span class="badge">{p.holding === 'owned' ? 'Owned land' : p.holding === 'sua' ? 'Surface use agreement' : 'Planned land'}</span>
 							{:else if issues}
 								<span class="badge bad">{issues} issue{issues > 1 ? 's' : ''}</span>
 							{:else}

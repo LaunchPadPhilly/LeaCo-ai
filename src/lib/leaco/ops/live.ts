@@ -137,6 +137,8 @@ export type DashboardLoad = {
 	ops: import('./types').OpsData | null;
 	reason: string | null;
 	live: LiveState;
+	/** Fingerprint of the land drawn (server/leaco/landLayers.ts): an open page asks /dashboard/land whether it changed. */
+	landVersion?: string;
 };
 
 export const LIVE_STALE_MS = 15 * 60_000;

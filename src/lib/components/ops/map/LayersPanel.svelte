@@ -1,17 +1,21 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import {
-		LAYER_GROUPS,
+		LAYER_IDS,
 		VIEWS,
 		allLayers,
+		groupShown,
+		layerOn,
 		viewsOf,
 		viewState,
+		type AnyLayerId,
 		type HoldingFilter,
 		type LayerGroup,
-		type LayerId,
 		type LayerState,
 		type LayerView
 	} from '$lib/leaco/ops/layers';
+	import type { LandLayerKey } from '$lib/leaco/ops/landAreas';
+	import type { LonLat } from '$lib/leaco/ops/types';
 	import { HOLDING, LINE, areaSwatch, lineSwatch, type Holding } from '$lib/leaco/ops/mapStyle';
 	import { PROPERTIES } from '$lib/leaco/ops/properties';
 	import { INJECTOR_STATUS, WELL_STATUS } from '$lib/leaco/ops/status';
@@ -23,34 +27,45 @@
 	 * Turn map layers on and off (brief §3 "Layers panel"), grouped by property: one card per
 	 * piece of land with its own roads, wells, injectors and the rest, then what connects them,
 	 * then reference and public records. Quick sets, all on/off, and a "Show" filter for owned,
-	 * planned or operated land. The background map is chosen in Settings → Map, not here.
+	 * surface-use, planned or operated land. Land from LeaCo's map files (Admin → Map) arrives in
+	 * `groups`: on its property's card, or a card of its own. The background map is chosen in
+	 * Settings → Map, not here.
 	 */
 	let {
 		layers = $bindable(),
 		holding = $bindable('all'),
+		groups,
+		landIds = [],
 		counts,
 		unavailable = {},
 		startOpen = false,
 		selectedProperty = null,
-		ongoto
+		ongoto,
+		ongotobounds
 	}: {
 		layers: LayerState;
-		/** The Show filter: every property, or only owned, planned or operated land. */
+		/** The Show filter: every property, or only owned, surface-use, planned or operated land. */
 		holding?: HoldingFilter;
-		counts: Partial<Record<LayerId, number>>;
+		/** The cards, in order (layerGroupsWith in layers.ts). */
+		groups: LayerGroup[];
+		/** Every land layer from LeaCo's map files. */
+		landIds?: LandLayerKey[];
+		counts: Partial<Record<AnyLayerId, number>>;
 		/** Layers with no data to draw right now, and why (LeaCo map files when deployed; public records loading or failed). */
-		unavailable?: Partial<Record<LayerId, string>>;
+		unavailable?: Partial<Record<AnyLayerId, string>>;
 		/** Open on load (the Map page on desktop, like the reference map). */
 		startOpen?: boolean;
 		/** The property selected on the map: its card opens. */
 		selectedProperty?: PropertyKey | null;
 		/** "Go to" on a property's card. */
 		ongoto?: (key: PropertyKey) => void;
+		/** "Go to" on a card for land on no known property. */
+		ongotobounds?: (bounds: [LonLat, LonLat]) => void;
 	} = $props();
 
 	let open = $state(untrack(() => startOpen));
-	const activeViews = $derived(viewsOf(layers));
-	const onCount = $derived(Object.values(layers).filter(Boolean).length);
+	const activeViews = $derived(viewsOf(layers, landIds));
+	const onCount = $derived([...LAYER_IDS, ...landIds].filter((id) => layerOn(layers, id)).length);
 
 	/** Which cards are expanded. Starts with connections open; a property opens when it's selected on the map. */
 	let expanded = $state<Record<string, boolean>>({ connections: true });
@@ -60,28 +75,31 @@
 	});
 
 	const holdingOf = (g: LayerGroup): Holding | null => (g.property ? PROPERTIES[g.property].holding : null);
-	const shownGroups = $derived(LAYER_GROUPS.filter((g) => holding === 'all' || !g.property || holdingOf(g) === holding));
-	const hiddenCount = $derived(LAYER_GROUPS.length - shownGroups.length);
+	const propHolding = (k: PropertyKey) => PROPERTIES[k].holding;
+	const shownGroups = $derived(groups.filter((g) => groupShown(g, holding, propHolding)));
+	const hiddenCount = $derived(groups.length - shownGroups.length);
 
 	const FILTERS: { v: HoldingFilter; label: string }[] = [
 		{ v: 'all', label: 'All' },
 		{ v: 'owned', label: 'Owned' },
-		{ v: 'planned', label: 'Planned' },
-		{ v: 'operated', label: 'Operated' }
+		{ v: 'sua', label: 'Surface use' },
+		{ v: 'operated', label: 'Leases' },
+		{ v: 'planned', label: 'Planned' }
 	];
+	const BADGE: Record<Holding, string> = { owned: 'Owned', sua: 'Surface use', planned: 'Planned', operated: 'Operated' };
 
-	function toggle(id: LayerId, on: boolean) {
+	function toggle(id: AnyLayerId, on: boolean) {
 		layers = { ...layers, [id]: on };
 	}
 	function setGroup(g: LayerGroup, on: boolean) {
-		const next = { ...layers };
+		const next: LayerState = { ...layers };
 		for (const l of g.layers) next[l.id] = on;
 		layers = next;
 	}
 	function setView(v: LayerView) {
-		layers = viewState(v);
+		layers = viewState(v, landIds);
 	}
-	const onIn = (g: LayerGroup) => g.layers.filter((l) => layers[l.id]).length;
+	const onIn = (g: LayerGroup) => g.layers.filter((l) => layerOn(layers, l.id)).length;
 
 	export function close() {
 		open = false;
@@ -111,12 +129,12 @@
 				{/each}
 			</div>
 			<div class="acts">
-				<button type="button" onclick={() => (layers = allLayers(true))}>All on</button>
-				<button type="button" onclick={() => (layers = allLayers(false))}>All off</button>
+				<button type="button" onclick={() => (layers = allLayers(true, landIds))}>All on</button>
+				<button type="button" onclick={() => (layers = allLayers(false, landIds))}>All off</button>
 			</div>
 
 			<p class="hint">Show land</p>
-			<div class="seg four" role="group" aria-label="Which land to show">
+			<div class="seg five" role="group" aria-label="Which land to show">
 				{#each FILTERS as f (f.v)}
 					<button type="button" aria-pressed={holding === f.v} onclick={() => (holding = f.v)}>{f.label}</button>
 				{/each}
@@ -151,7 +169,7 @@
 							<b id="ops-lg-{g.key}">{g.title}</b>
 							{#if g.sub}<small>{g.sub}</small>{/if}
 						</button>
-						{#if h}<span class="badge {h}">{HOLDING[h].label === 'Operated lease' ? 'Operated' : HOLDING[h].label}</span>{/if}
+						{#if h}<span class="badge {h}">{BADGE[h]}</span>{/if}
 						<span class="chev" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
 					</div>
 					{#if isOpen}
@@ -159,10 +177,13 @@
 							{#if g.property && ongoto}
 								{@const key = g.property}
 								<button type="button" class="goto" onclick={() => ongoto(key)}>Go to {g.title}</button>
+							{:else if g.bounds && ongotobounds}
+								{@const b = g.bounds}
+								<button type="button" class="goto" onclick={() => ongotobounds(b)}>Go to {g.title}</button>
 							{/if}
 							{#each g.layers as l (l.id)}
 								<label class="layer" class:pending={unavailable[l.id]}>
-									<input type="checkbox" checked={layers[l.id]} onchange={(e) => toggle(l.id, e.currentTarget.checked)} />
+									<input type="checkbox" checked={layerOn(layers, l.id)} onchange={(e) => toggle(l.id, e.currentTarget.checked)} />
 									<span class="sw" aria-hidden="true">
 										{#if l.id.endsWith('_inj')}
 											<svg width="16" height="16" viewBox="-8 -8 16 16"><AssetGlyph kind="injector" style={INJECTOR_STATUS.take} /></svg>
@@ -319,8 +340,13 @@
 		padding: 3px;
 	}
 
-	.seg.four {
-		grid-template-columns: repeat(4, 1fr);
+	.seg.five {
+		grid-template-columns: 0.8fr 1fr 1.3fr 1fr 1.1fr;
+	}
+
+	.seg.five button {
+		padding: 0 2px;
+		line-height: 1.1;
 	}
 
 	.seg button {
@@ -436,6 +462,11 @@
 		color: var(--ops-accent);
 	}
 
+	.badge.sua {
+		background: var(--ops-good-soft);
+		color: var(--ops-good);
+	}
+
 	.badge.planned {
 		background: var(--ops-warn-soft);
 		color: var(--ops-warn);
@@ -490,10 +521,12 @@
 
 	.nm {
 		display: grid;
+		min-width: 0;
 		line-height: 1.25;
 	}
 
 	.nm small {
+		overflow-wrap: anywhere;
 		font-size: 10.5px;
 		color: var(--ops-muted);
 	}
