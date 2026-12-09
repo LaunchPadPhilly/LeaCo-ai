@@ -14,22 +14,27 @@
 		draft = structuredClone(data.rules);
 	});
 
-	const KIND_OF: Record<RuleKey, string> = {
+	/** The kind each rule opens; null for a rule that only holds issues back. */
+	const KIND_OF: Record<RuleKey, string | null> = {
 		well_shutdown: 'SHUTDOWN',
 		well_idle: 'IDLE',
 		device_offline: 'OFFLINE',
 		ticket: 'TICKET',
 		well_note_conflict: 'NOTE_CONFLICT',
+		well_dormant: null,
 		injector_stuck: 'STUCK',
 		injector_under_capacity: 'UNDER_CAPACITY',
 		injector_no_volume: 'NO_VOLUME',
 		injector_bad_gauge: 'BAD_GAUGE',
 		water_drop: 'WATER_DROP',
-		report_late: 'REPORT_LATE'
+		report_late: 'REPORT_LATE',
+		oil_spike: 'OIL_SPIKE',
+		tank_overfull: 'TANK_OVERFULL'
 	};
 	const groups = [
 		{ key: 'wells', title: 'Producing wells · from Amplified' },
-		{ key: 'injectors', title: 'Injectors and water · from the daily reports' }
+		{ key: 'injectors', title: 'Injectors and water · from the daily reports' },
+		{ key: 'production', title: 'Production and tanks · from Amplified' }
 	] as const;
 	const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(data.rules));
 	let busy = $state(false);
@@ -74,7 +79,8 @@
 					{#each RULE_KEYS.filter((k) => RULE_DEFS[k].group === g.key) as k (k)}
 						{@const def = RULE_DEFS[k]}
 						{@const p = parts(def.sentence)}
-						{@const open = data.openByKind[KIND_OF[k]] ?? 0}
+						{@const kind = KIND_OF[k]}
+						{@const open = kind ? (data.openByKind[kind] ?? 0) : 0}
 						<div class="rule" class:off={!draft[k].enabled}>
 							<label class="switch">
 								<input type="checkbox" name="{k}.enabled" bind:checked={draft[k].enabled} disabled={!data.canChange} aria-label="Rule on: {def.title}" />
@@ -106,7 +112,7 @@
 								{#if !draft[k].enabled && p.field === 'option'}<input type="hidden" name="{k}.option" value={draft[k].option ?? ''} />{/if}
 								<p class="help">{def.help}</p>
 							</div>
-							<span class="count">{draft[k].enabled ? `${open} open now` : 'Off'}</span>
+							<span class="count">{!draft[k].enabled ? 'Off' : kind ? `${open} open now` : 'On'}</span>
 						</div>
 					{/each}
 				</section>

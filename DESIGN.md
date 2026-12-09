@@ -127,9 +127,13 @@ Circles are producing wells, triangles are injectors. The status key (`StatusKey
   three-line note area so the bars line up along the bottom of a row; clicking a day's bar
   shows that day across the page (the period picker switches to that date, and "Recent issues"
   shows what had stopped by then, from Amplified's daily values); property cards; map.
-- **Issues:** a Locations list (property, then each Amplified lease under it, with counts; a
-  select on narrow screens), a kind filter (wells · injectors · tickets), and one card per
-  property with its issues under lease headings.
+- **Issues:** a kind filter (wells · injectors · production and tanks · tickets), then a grid
+  of property boxes (land included), one per property, so every property is in view without a
+  long scroll: boxes with issues first, holding compact rows under lease headings (symbol ·
+  name · what's wrong, two lines · how long · a chevron that opens the full detail, actions
+  and texts); a box with many issues scrolls inside itself on wide screens. Quiet properties
+  follow as small "All clear" boxes on the Open tab. "Show only" (`?loc=`) shows one property
+  full width. Single column on phones.
 - **Lists of problems** are rows: symbol · name and property · what's wrong and its source ·
   how long · actions (Directions, Details).
 - **Phones:** single column; wide tables become cards; filters and detail views open as

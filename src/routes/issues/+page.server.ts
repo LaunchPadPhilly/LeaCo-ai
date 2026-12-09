@@ -1,7 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 import { isAdmin, requireAdminApi } from '$lib/server/auth/guards';
-import { locations } from '$lib/leaco/issues/locations';
+import { issueLease, locations } from '$lib/leaco/issues/locations';
 import { PROPERTIES } from '$lib/leaco/ops/properties';
 import { readLiveSnapshot } from '$lib/server/leaco/amplifiedSync';
 import { ArchiveInput, archiveIssue, bringBack, listIssues, markContractorSent, refreshIssues } from '$lib/server/leaco/issues';
@@ -28,7 +28,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	// Amplified lease still says which property it's on.
 	const leaseProperty = new Map((snapshot?.leases ?? []).map((l) => [l.name, PROPERTIES[l.area].name]));
 	const issues = rows.map((r) => {
-		const lease = snapshot?.wells[r.assetKey]?.leaseName ?? null;
+		const lease = issueLease(r.assetKey, snapshot);
 		return { ...r, lease, property: r.property ?? (lease ? (leaseProperty.get(lease) ?? null) : null) };
 	});
 	const canChange = isAdmin(locals.user);
