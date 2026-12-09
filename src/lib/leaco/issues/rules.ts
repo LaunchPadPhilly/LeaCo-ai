@@ -8,12 +8,15 @@ export const RULE_KEYS = [
 	'device_offline',
 	'ticket',
 	'well_note_conflict',
+	'well_dormant',
 	'injector_stuck',
 	'injector_under_capacity',
 	'injector_no_volume',
 	'injector_bad_gauge',
 	'water_drop',
-	'report_late'
+	'report_late',
+	'oil_spike',
+	'tank_overfull'
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
 
@@ -24,11 +27,11 @@ export type Rules = Record<RuleKey, Rule>;
 
 export type RuleDef = {
 	key: RuleKey;
-	group: 'wells' | 'injectors';
+	group: 'wells' | 'injectors' | 'production';
 	title: string;
 	/** "Open an issue after {n} hours shut down", with {n} replaced by the threshold field. */
 	sentence: string;
-	unit: 'hours' | 'reports' | 'percent' | 'hour-of-day' | 'days' | 'psi' | null;
+	unit: 'hours' | 'reports' | 'percent' | 'hour-of-day' | 'days' | 'psi' | 'times' | null;
 	min: number;
 	max: number;
 	help: string;
@@ -92,6 +95,17 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		max: 0,
 		help: 'For example, running under a “shut in due to leaking surface casing” note. Either the note is out of date or the well should be off: both are worth checking.',
 		default: { enabled: true, threshold: null, option: null }
+	},
+	well_dormant: {
+		key: 'well_dormant',
+		group: 'wells',
+		title: 'A well or injector has been off for a long time',
+		sentence: 'Stop raising shut-down, idle and not-taking-water issues after {n} days without running',
+		unit: 'days',
+		min: 7,
+		max: 30,
+		help: 'A well that hasn’t run (or an injector that hasn’t taken water) for this long is most likely off on purpose. Its open issues close with that reason, and come back if it runs again and stops. Offline devices, tickets and notes still raise issues.',
+		default: { enabled: true, threshold: 30, option: null }
 	},
 	injector_stuck: {
 		key: 'injector_stuck',
@@ -158,8 +172,35 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		max: 23,
 		help: 'Off by default.',
 		default: { enabled: false, threshold: 9, option: null }
+	},
+	oil_spike: {
+		key: 'oil_spike',
+		group: 'production',
+		title: 'A lease’s daily oil jumps',
+		sentence: 'Open an issue when a day’s oil is more than {n} times the lease’s usual day',
+		unit: 'times',
+		min: 2,
+		max: 20,
+		help: 'Checks the last 3 complete days against the median of the 14 days before each, and only jumps of at least 20 bbl. A jump is usually a tank gauge or a ticket entry rather than real oil; Amplified may also correct the day later.',
+		default: { enabled: true, threshold: 3, option: null }
+	},
+	tank_overfull: {
+		key: 'tank_overfull',
+		group: 'production',
+		title: 'A tank reads overfull',
+		sentence: 'Open an issue when a tank reads above {n}% of its capacity',
+		unit: 'percent',
+		min: 50,
+		max: 150,
+		help: 'Above 100% is not physically possible: it means a bad gauge or a wrong tank setup in Amplified, and the lease’s oil figures are suspect until it is fixed. Set it lower to hear about tanks that need hauling.',
+		default: { enabled: true, threshold: 100, option: null }
 	}
 };
+
+/** Oil-spike rule: how many recent complete days are checked, the baseline length, and the smallest jump that counts. */
+export const OIL_SPIKE_DAYS = 3;
+export const OIL_SPIKE_BASELINE = 14;
+export const OIL_SPIKE_MIN_BBL = 20;
 
 export const TICKET_PRIORITIES: { value: TicketPriority; label: string }[] = [
 	{ value: 'p1_p2', label: 'P1 and P2' },

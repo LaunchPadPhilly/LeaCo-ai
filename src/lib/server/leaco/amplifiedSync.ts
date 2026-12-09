@@ -10,6 +10,7 @@ import {
 	type LiveRunStatus,
 	type LiveSnapshot,
 	type LiveState,
+	type LiveTank,
 	type LiveNote,
 	type LiveTicket,
 	type LiveWell,
@@ -56,6 +57,7 @@ const INJECTOR_TAGS = ['well_run_status', 'daily_runtime', 'injection_pressure',
 const SENSOR_TAGS = ['static_pressure', 'last_connection'];
 /** Daily average injection pressure is kept for the dashboard's 30 shown days. */
 const PRESSURE_DAYS = 30;
+const TANK_TAGS = ['volume', 'capacity', 'top_liquid_level', 'high_level', 'last_connection'];
 const LEASE_TAGS = ['daily_oil_production', 'daily_water_production', 'daily_water_injected'];
 /** 60 days so 30-day oil totals can be computed for each of the last 30 days. */
 const LEASE_DAYS = 60;
@@ -136,6 +138,21 @@ function latestNote(d: TagData | undefined): LiveNote | null {
 	const note = v as Record<string, unknown>;
 	const text = str(note.text);
 	return text ? { text, at: str(note.created), author: str(note.author) } : null;
+}
+
+function toTank(r: AssetResult, areaOf: Map<string, LiveLease['area']>): LiveTank {
+	const leaseName = r.metadata.lease_name ?? null;
+	return {
+		customerAssetId: r.metadata.customer_asset_id ?? '',
+		name: r.metadata.asset_name ?? r.metadata.customer_asset_id ?? 'Tank',
+		leaseName,
+		area: leaseName ? (areaOf.get(leaseName) ?? null) : null,
+		volume: num(good(r.data.volume)),
+		capacity: num(good(r.data.capacity)),
+		levelFt: num(good(r.data.top_liquid_level)),
+		highLevelFt: num(good(r.data.high_level)),
+		lastConnection: str(r.data.last_connection?.value)
+	};
 }
 
 function toLease(r: AssetResult, todayUtc: string): LiveLease {
@@ -349,6 +366,21 @@ async function runSync(): Promise<LiveState> {
 		const leases = leaseResults.map((r) => toLease(r, todayUtc));
 		for (const r of leaseResults) for (const e of r.errors) warnings.push(`${r.metadata.customer_asset_id}: ${e}`);
 
+		// Tank gauges, for the overfull-tank issue rule. Optional like the notes: on failure tanks
+		// stays undefined and that rule skips this run instead of resolving its issues.
+		let tanks: LiveTank[] | undefined;
+		if (assets.tanks.length) {
+			try {
+				const tankResults = await getData({
+					assets: assets.tanks.map((id) => ({ type: 'tank' as const, customer_asset_id: id, tags: TANK_TAGS }))
+				});
+				const areaOf = new Map(leases.map((l) => [l.name, l.area]));
+				tanks = tankResults.map((r) => toTank(r, areaOf));
+			} catch (err) {
+				warnings.push(`Tanks: ${err instanceof AmplifiedError ? err.message : 'request failed'}`);
+			}
+		} else tanks = [];
+
 		// Today so far: the partial day the complete-day series above leave out.
 		const syncedAt = new Date(now).toISOString();
 		const today = todaySoFar(
@@ -358,7 +390,7 @@ async function runSync(): Promise<LiveState> {
 			[...kinds].filter(([, injector]) => injector).map(([id]) => dayPoints(dailyById.get(id)?.data[INJECTOR_DAILY_TAG]?.values))
 		);
 
-		current = { syncedAt, wells, leases, today, notLinked, warnings, pressureDaysRead };
+		current = { syncedAt, wells, leases, today, tanks, notLinked, warnings, pressureDaysRead };
 		lastError = null;
 		await writeLocalCache(current);
 		return { status: 'ok', snapshot: current };

@@ -1,10 +1,10 @@
 import { isInjector } from '../ops/fromAmplified';
-import { parseAmplifiedTime, type LiveSnapshot, type LiveWell } from '../ops/live';
+import { parseAmplifiedTime, type LiveLeaseDay, type LiveSnapshot, type LiveTank, type LiveWell } from '../ops/live';
 import { presetPeriod, shortDay } from '../ops/period';
 import { PROPERTIES } from '../ops/properties';
 import { attention } from '../ops/summary';
 import type { OpsAsset, OpsData } from '../ops/types';
-import { parsePriority, priorityCounts, type Rules } from './rules';
+import { OIL_SPIKE_BASELINE, OIL_SPIKE_DAYS, OIL_SPIKE_MIN_BBL, parsePriority, priorityCounts, type Rules } from './rules';
 
 /**
  * What is wrong right now, one condition per asset and kind (direction A phase 2). The server
@@ -24,7 +24,9 @@ export type IssueKind =
 	| 'UNDER_CAPACITY'
 	| 'NO_VOLUME'
 	| 'BAD_GAUGE'
-	| 'NOTE_CONFLICT';
+	| 'NOTE_CONFLICT'
+	| 'OIL_SPIKE'
+	| 'TANK_OVERFULL';
 
 export type Condition = {
 	assetKey: string;
@@ -35,14 +37,25 @@ export type Condition = {
 	source: string;
 };
 
-export type ConditionRun = { conditions: Condition[]; observed: IssueKind[] };
+/**
+ * `dormant`: wells and injectors that haven't run for the dormant rule's days (well_dormant).
+ * Their shut-down, idle and not-taking-water issues are not raised, and open ones close as
+ * "off on purpose" rather than as fixed. Optional so older callers and tests can leave it out.
+ */
+export type ConditionRun = { conditions: Condition[]; observed: IssueKind[]; dormant?: { assetKey: string; days: number }[] };
+
+/** The kinds a dormant well no longer raises: they only say it is off, which is expected by now. */
+export const DORMANT_KINDS: ReadonlySet<IssueKind> = new Set<IssueKind>(['SHUTDOWN', 'IDLE', 'STUCK', 'UNDER_CAPACITY']);
 
 const HOUR = 3_600_000;
 
 export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, rules: Rules, now: number): ConditionRun {
 	const out = new Map<string, Condition>();
 	const observed = new Set<IssueKind>();
+	const dormantDays = rules.well_dormant.threshold ?? 30;
+	const dormant = live && rules.well_dormant.enabled ? dormantWells(live, dormantDays, now) : new Set<string>();
 	const add = (c: Condition) => {
+		if (DORMANT_KINDS.has(c.kind) && dormant.has(c.assetKey)) return;
 		const id = `${c.assetKey}|${c.kind}`;
 		if (!out.has(id)) out.set(id, c);
 	};
@@ -159,7 +172,98 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 		}
 	}
 
-	return { conditions: [...out.values()], observed: [...observed] };
+	// ---------- lease oil and tanks (Amplified)
+	if (live) {
+		if (live.leases.some((l) => l.days.length)) observed.add('OIL_SPIKE');
+		if (rules.oil_spike.enabled) {
+			for (const l of live.leases) {
+				const spike = oilSpike(l.days, rules.oil_spike.threshold ?? 3, now);
+				if (spike) add({ assetKey: `LEASE:${l.customerAssetId}`, kind: 'OIL_SPIKE', assetName: `${l.name} lease`, property: PROPERTIES[l.area].name, detail: spike, source: 'Amplified lease oil' });
+			}
+		}
+		// Only when this snapshot read the tanks (older snapshots, or a failed request, didn't).
+		if (live.tanks) {
+			observed.add('TANK_OVERFULL');
+			if (rules.tank_overfull.enabled) {
+				for (const t of live.tanks) {
+					const over = tankOverfull(t, rules.tank_overfull.threshold ?? 100);
+					if (over) add({ assetKey: `TANK:${t.customerAssetId}`, kind: 'TANK_OVERFULL', assetName: t.name, property: t.area ? PROPERTIES[t.area].name : null, detail: over, source: 'Amplified tank gauge' });
+				}
+			}
+		}
+	}
+
+	return { conditions: [...out.values()], observed: [...observed], dormant: [...dormant].map((assetKey) => ({ assetKey, days: dormantDays })) };
+}
+
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const utcMidnight = (now: number) => {
+	const d = new Date(now);
+	return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+};
+
+/**
+ * Wells and injectors that haven't run for `days` complete UTC days: no runtime above zero
+ * (producers, and not running right now) or no water taken (injectors) on any day of the
+ * window, with at least one reading in it. Only when the snapshot's daily series reach back to
+ * the window's first day, so a short history never makes a well look dormant.
+ */
+export function dormantWells(live: Pick<LiveSnapshot, 'wells'>, days: number, now: number): Set<string> {
+	const today = utcMidnight(now);
+	const start = isoDay(today - days * DAY);
+	const end = isoDay(today);
+	const wells = Object.values(live.wells);
+	const out = new Set<string>();
+	if (!wells.some((w) => (w.daily ?? []).some((d) => d.day <= start))) return out;
+	for (const w of wells) {
+		const window = (w.daily ?? []).filter((d) => d.day >= start && d.day < end);
+		if (!window.some((d) => d.value !== null)) continue;
+		if (window.some((d) => (d.value ?? 0) > 0)) continue;
+		if (!isInjector(w) && (w.status === 'Running' || (w.runtimeYesterday ?? 0) > 0)) continue;
+		out.add(w.key);
+	}
+	return out;
+}
+
+const median = (xs: number[]) => {
+	const s = [...xs].sort((a, b) => a - b);
+	const m = Math.floor(s.length / 2);
+	return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/**
+ * A lease's oil on one of the last OIL_SPIKE_DAYS complete days far above its usual day (the
+ * median of the OIL_SPIKE_BASELINE days with data before it; at least 7 needed). The biggest
+ * jump is named. Rhodes, Dec 2026: 688 bbl on a lease that makes 10–15 bbl a day, while its oil
+ * tank read 199% full: a gauge problem, not oil.
+ */
+export function oilSpike(days: LiveLeaseDay[], times: number, now: number): string | null {
+	const oil = days.filter((d): d is LiveLeaseDay & { oil: number } => d.oil !== null);
+	const from = isoDay(utcMidnight(now) - OIL_SPIKE_DAYS * DAY);
+	let worst: { day: string; oil: number; usual: number; ratio: number } | null = null;
+	oil.forEach((d, i) => {
+		if (d.day < from) return;
+		const before = oil.slice(Math.max(0, i - OIL_SPIKE_BASELINE), i).map((b) => b.oil);
+		if (before.length < 7) return;
+		const usual = median(before);
+		if (d.oil <= usual * times || d.oil - usual < OIL_SPIKE_MIN_BBL) return;
+		const ratio = usual > 0 ? d.oil / usual : Infinity;
+		if (!worst || ratio > worst.ratio) worst = { day: d.day, oil: d.oil, usual, ratio };
+	});
+	if (!worst) return null;
+	const w: { day: string; oil: number; usual: number; ratio: number } = worst;
+	const how = Number.isFinite(w.ratio) ? `${w.ratio >= 10 ? fmt(w.ratio) : w.ratio.toFixed(1)}× its usual ${fmtBbl(w.usual)} bbl/day` : 'against a usual day of 0 bbl';
+	return `${fmtBbl(w.oil)} bbl of oil on ${shortDay(w.day)}, ${how} (median of the ${OIL_SPIKE_BASELINE} days before). Usually a tank gauge or ticket entry rather than real oil; check the tank before trusting the day`;
+}
+
+/** A tank reading above `pct`% of its capacity. Above 100% can't be real: a gauge or setup error. */
+export function tankOverfull(t: Pick<LiveTank, 'volume' | 'capacity' | 'levelFt' | 'highLevelFt'>, pct: number): string | null {
+	if (t.volume === null || t.capacity === null || t.capacity <= 0) return null;
+	const full = (t.volume / t.capacity) * 100;
+	if (full <= pct) return null;
+	const level = t.levelFt !== null ? `; level ${t.levelFt.toFixed(1)} ft${t.highLevelFt !== null ? ` (high level ${t.highLevelFt.toFixed(1)} ft)` : ''}` : '';
+	const why = full > 100 ? '. More than the tank holds, so most likely a bad gauge or a wrong tank setup in Amplified; the lease’s oil figures are suspect until it is fixed' : '. Due for a haul';
+	return `reads ${fmt(t.volume)} bbl in a ${fmt(t.capacity)} bbl tank (${Math.round(full)}% full)${level}${why}`;
 }
 
 const DAY = 24 * HOUR;

@@ -38,19 +38,19 @@ test('Overview links to the Issues page from Recent issues', async ({ page }) =>
 	await expect(page).toHaveURL(/\/issues$/);
 });
 
-test('Issues group by property and lease, and filter by location', async ({ page }, info) => {
+test('Issues show one box per property, and one property on its own', async ({ page }, info) => {
 	await page.goto('/issues');
 	await page.waitForLoadState('networkidle');
-	const rail = page.getByRole('navigation', { name: 'Locations' });
-	const picker = page.getByRole('combobox', { name: 'Location' });
-	if (await rail.isVisible()) {
-		await expect(rail.getByRole('link', { name: /^All locations/ })).toHaveAttribute('aria-current', 'true');
-		await rail.getByRole('link', { name: /^East Eumont/ }).first().click();
-	} else {
-		await picker.selectOption('East Eumont|');
-	}
-	await expect(page).toHaveURL(/loc=East\+Eumont/);
-	// Only East Eumont's card (or the empty note) shows.
+	// Every property is in view: a box of its issues, or a small "All clear" box.
+	const boxes = page.locator('.board section.group');
+	await expect(boxes.filter({ hasText: 'East Eumont' })).toHaveCount(1);
+	await expect(boxes.filter({ hasText: 'Winkler Ranch' })).toHaveCount(1);
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-21-issues-boxes.png`, fullPage: true });
+	const solo = page.getByRole('link', { name: 'Show only East Eumont' });
+	if (await solo.count()) await solo.click();
+	else await page.goto('/issues?loc=East+Eumont');
+	await expect(page).toHaveURL(/loc=East+Eumont/);
+	// Only East Eumont's box (or the empty note) shows.
 	const headings = await page.locator('section.group h2').allTextContents();
 	expect(headings.every((h) => h === 'East Eumont')).toBe(true);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-22-issues-by-location.png`, fullPage: true });

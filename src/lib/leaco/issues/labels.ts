@@ -12,11 +12,19 @@ export const KIND_LABEL: Record<IssueKind, string> = {
 	UNDER_CAPACITY: 'Below its best',
 	NO_VOLUME: 'No volume reading',
 	BAD_GAUGE: 'Bad gauge',
-	NOTE_CONFLICT: 'Running against note'
+	NOTE_CONFLICT: 'Running against note',
+	OIL_SPIKE: 'Oil spike',
+	TANK_OVERFULL: 'Tank overfull'
 };
 
 /** Kinds about injectors, for the Issues page's "Injectors" filter. */
 export const INJECTOR_KINDS: ReadonlySet<IssueKind> = new Set(['STUCK', 'UNDER_CAPACITY', 'NO_VOLUME', 'BAD_GAUGE']);
+
+/** Kinds about a lease's production or its tanks, for the Issues page's "Production and tanks" filter. */
+export const PRODUCTION_KINDS: ReadonlySet<IssueKind> = new Set(['OIL_SPIKE', 'TANK_OVERFULL', 'WATER_DROP']);
+
+/** Issues keyed to a well (and so linked to its well page). Lease, tank and field-wide issues aren't. */
+export const isWellKey = (assetKey: string): boolean => assetKey !== 'ALL' && assetKey !== 'REPORTS' && !assetKey.startsWith('LEASE:') && !assetKey.startsWith('TANK:');
 
 /** Symbol shape for each kind (DESIGN.md → Status). */
 export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'warn' | 'offline'; shape: 'circle' | 'square' }> = {
@@ -30,7 +38,9 @@ export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'war
 	UNDER_CAPACITY: { mark: '▼', tone: 'warn', shape: 'square' },
 	NO_VOLUME: { mark: '?', tone: 'offline', shape: 'square' },
 	BAD_GAUGE: { mark: '?', tone: 'offline', shape: 'square' },
-	NOTE_CONFLICT: { mark: '!', tone: 'danger', shape: 'circle' }
+	NOTE_CONFLICT: { mark: '!', tone: 'danger', shape: 'circle' },
+	OIL_SPIKE: { mark: '▲', tone: 'warn', shape: 'square' },
+	TANK_OVERFULL: { mark: '?', tone: 'offline', shape: 'square' }
 };
 
 export const STATUS_LABEL = {

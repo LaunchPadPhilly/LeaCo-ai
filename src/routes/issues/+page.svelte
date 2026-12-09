@@ -3,9 +3,9 @@
 	import { deserialize, enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { appConfig } from '$lib/appConfig';
-	import { dayText, INJECTOR_KINDS, KIND_GLYPH, KIND_LABEL, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { groupByLocation, leaseOf, NO_LEASE, OTHER, propertyOf } from '$lib/leaco/issues/locations';
+	import { dayText, INJECTOR_KINDS, isWellKey, KIND_GLYPH, KIND_LABEL, PRODUCTION_KINDS, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
+	import { invalidateAll } from '$app/navigation';
+	import { groupByLocation, OTHER, propertyOf } from '$lib/leaco/issues/locations';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -26,29 +26,42 @@
 	);
 
 	/* Filters, kept in the URL so a filtered list can be shared: kind of issue, then location. */
-	type KindFilter = 'all' | 'wells' | 'injectors' | 'tickets';
+	type KindFilter = 'all' | 'wells' | 'injectors' | 'production' | 'tickets';
 	const KINDS: { key: KindFilter; label: string }[] = [
 		{ key: 'all', label: 'All kinds' },
 		{ key: 'wells', label: 'Wells' },
 		{ key: 'injectors', label: 'Injectors' },
+		{ key: 'production', label: 'Production and tanks' },
 		{ key: 'tickets', label: 'Tickets' }
 	];
 	const kindSel = $derived<KindFilter>(KINDS.find((k) => k.key === page.url.searchParams.get('kind'))?.key ?? 'all');
 	const locSel = $derived(page.url.searchParams.get('loc'));
-	const leaseSel = $derived(page.url.searchParams.get('lease'));
-	const ofKind = (r: (typeof data.issues)[number]) =>
-		kindSel === 'all' ||
-		(kindSel === 'tickets' ? r.kind === 'TICKET' : kindSel === 'injectors' ? INJECTOR_KINDS.has(r.kind) : r.kind !== 'TICKET' && !INJECTOR_KINDS.has(r.kind) && r.assetKey !== 'ALL' && r.assetKey !== 'REPORTS');
+	const ofKind = (r: (typeof data.issues)[number]) => {
+		if (kindSel === 'all') return true;
+		if (kindSel === 'tickets') return r.kind === 'TICKET';
+		if (kindSel === 'injectors') return INJECTOR_KINDS.has(r.kind);
+		if (kindSel === 'production') return PRODUCTION_KINDS.has(r.kind);
+		return r.kind !== 'TICKET' && !INJECTOR_KINDS.has(r.kind) && !PRODUCTION_KINDS.has(r.kind) && isWellKey(r.assetKey);
+	};
 	const kindRows = $derived(tabRows.filter(ofKind));
-	const rows = $derived(kindRows.filter((r) => (!locSel || propertyOf(r) === locSel) && (!leaseSel || leaseOf(r) === leaseSel)));
+	const rows = $derived(kindRows.filter((r) => !locSel || propertyOf(r) === locSel));
+	/*
+	 * One box per property (land included), holding its issues under lease headings. Boxes with
+	 * issues come first, in the usual property order; on the Open tab the quiet ones follow as
+	 * small "All clear" boxes, so every property is visible without scrolling a long list.
+	 */
 	const groups = $derived(groupByLocation(rows, data.locations));
-	/** Properties and leases are always listed, except the catch-alls when nothing is in them. */
-	const shownLocations = $derived(
-		data.locations
-			.filter((l) => l.property !== OTHER || countAt(l.property) > 0)
-			.map((l) => ({ ...l, leases: l.leases.filter((lease) => (lease !== NO_LEASE && lease !== OTHER) || countAt(l.property, lease) > 0) }))
+	const quiet = $derived(
+		tab === 'open' && !locSel ? data.locations.filter((l) => l.property !== OTHER && !groups.some((g) => g.property === l.property)) : []
 	);
-	const countAt = (property: string, lease?: string) => kindRows.filter((r) => propertyOf(r) === property && (lease === undefined || leaseOf(r) === lease)).length;
+
+	/* Rows are compact; one opens to show its full detail, actions and texts. */
+	let expanded = $state<string[]>([]);
+	const ago = (iso: string) => {
+		const t = sinceText(iso);
+		return t === 'just now' ? t : `${t} ago`;
+	};
+	const toggleRow = (id: string) => (expanded = expanded.includes(id) ? expanded.filter((e) => e !== id) : [...expanded, id]);
 
 	/** This page's URL with some query values changed (null removes one). */
 	function withParams(patch: Record<string, string | null>): string {
@@ -73,7 +86,6 @@
 		void tab;
 		void kindSel;
 		void locSel;
-		void leaseSel;
 		selected = [];
 		archiving = null;
 		texting = null;
@@ -193,50 +205,57 @@
 
 {#snippet row(r: (typeof data.issues)[number])}
 	{@const g = KIND_GLYPH[r.kind]}
-	<li class:sel={selected.includes(r.id)} class:nopick={!(data.canChange && tab !== 'resolved')}>
-		{#if data.canChange && tab !== 'resolved'}
+	{@const picks = data.canChange && tab !== 'resolved'}
+	{@const isOpen = expanded.includes(r.id)}
+	<li class:sel={selected.includes(r.id)} class:nopick={!picks} class:open={isOpen}>
+		{#if picks}
 			<input type="checkbox" class="pick" aria-label="Select {r.assetName}" checked={selected.includes(r.id)} onchange={(e) => toggle(r.id, e.currentTarget.checked)} />
 		{/if}
 		<span class="glyph {g.tone} {g.shape}" aria-hidden="true">{g.mark}</span>
-		<span class="who">
-			{#if r.assetKey === 'ALL' || r.assetKey === 'REPORTS'}<b>{r.assetName}</b>{:else}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{/if}
-			{#if unreadOf(r.id)}<span class="newreply">New reply</span>{/if}
+		<span class="main">
+			<span class="who">
+				{#if isWellKey(r.assetKey)}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{:else}<b class="name">{r.assetName}</b>{/if}
+				{#if unreadOf(r.id)}<span class="newreply">New reply</span>{/if}
+			</span>
+			<span class="what"><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · <span class="detail" class:clamp={!isOpen}>{r.detail}</span></span>
 		</span>
-		<span class="what">
-			<span><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · {r.detail.length > 140 ? `${r.detail.slice(0, 138).trimEnd()}…` : r.detail}</span>
+		<span class="when small" title={tab === 'resolved' ? 'Resolved' : 'First seen'}>{ago(tab === 'resolved' && r.resolvedAt ? r.resolvedAt : r.firstSeenAt)}</span>
+		<button type="button" class="more" aria-expanded={isOpen} aria-label="{isOpen ? 'Hide' : 'Show'} details{picks ? ' and actions' : ''} for {r.assetName}" onclick={() => toggleRow(r.id)}>
+			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d={isOpen ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
+		</button>
+		{#if isOpen || threadsOf(r.id).length}
+		<div class="extra">
+		{#if isOpen}
 			<span class="small">
 				{#if tab === 'archived' && r.archiveReason}{REASON_LABEL[r.archiveReason]}{r.returnOn ? ` · back ${dayText(r.returnOn)}` : ''} · {/if}
 				{#if r.note}“{r.note}” · {/if}
-				{r.source}
+				{r.source} · {#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
 			</span>
-		</span>
-		<span class="when small">
-			{#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
-		</span>
-		{#if data.canChange && tab !== 'resolved'}
-			<span class="acts">
-				{#if tab === 'open' || tab === 'sent'}
-					<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Send again' : 'Send to contractor'}</button>
-				{/if}
-				{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
-				{#if tab !== 'open'}
-					<form method="POST" action="?/back" use:enhance={submitted}>
-						<input type="hidden" name="id" value={r.id} />
-						<button type="submit" class="btn" disabled={busy}>Bring back</button>
-					</form>
-				{/if}
-			</span>
+			{#if picks}
+				<span class="acts">
+					{#if tab === 'open' || tab === 'sent'}
+						<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Send again' : 'Send to contractor'}</button>
+					{/if}
+					{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
+					{#if tab !== 'open'}
+						<form method="POST" action="?/back" use:enhance={submitted}>
+							<input type="hidden" name="id" value={r.id} />
+							<button type="submit" class="btn" disabled={busy}>Bring back</button>
+						</form>
+					{/if}
+				</span>
+			{/if}
 		{/if}
 		{#if threadsOf(r.id).length}
 			{@const report = reportOf(r.id)}
-			{@const isOpen = openThreads.includes(r.id)}
+			{@const threadOpen = openThreads.includes(r.id)}
 			<div class="thread">
-				<button type="button" class="threadtoggle" aria-expanded={isOpen} onclick={() => toggleThread(r.id)}>
-					<span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+				<button type="button" class="threadtoggle" aria-expanded={threadOpen} onclick={() => toggleThread(r.id)}>
+					<span aria-hidden="true">{threadOpen ? '▾' : '▸'}</span>
 					Texts with {threadsOf(r.id).map((t) => t.contractor).join(', ')}
-					{#if report && !isOpen}<span class="small">· Repair report: “{report.body.length > 90 ? `${report.body.slice(0, 88).trimEnd()}…` : report.body}”</span>{/if}
+					{#if report && !threadOpen}<span class="small">· Repair report: “{report.body.length > 90 ? `${report.body.slice(0, 88).trimEnd()}…` : report.body}”</span>{/if}
 				</button>
-				{#if isOpen}
+				{#if threadOpen}
 					{#each threadsOf(r.id) as t (t.workOrderId)}
 						<div class="job">
 							<p class="small">To <b>{t.contractor}</b>{t.company ? `, ${t.company}` : ''} · {t.phone} · texted {sinceText(t.sentAt)} ago</p>
@@ -269,6 +288,8 @@
 					{/each}
 				{/if}
 			</div>
+		{/if}
+		</div>
 		{/if}
 	</li>
 {/snippet}
@@ -325,42 +346,6 @@
 			{/each}
 		</nav>
 
-		<div class="where">
-		<nav class="rail" aria-labelledby="loc-title">
-			<h2 id="loc-title" class="ops-eyebrow">Locations</h2>
-			<a class="loc" href={withParams({ loc: null, lease: null })} aria-current={!locSel ? 'true' : undefined} data-sveltekit-noscroll>All locations <span class="ops-num">{kindRows.length}</span></a>
-			{#each shownLocations as l (l.property)}
-				{@const n = countAt(l.property)}
-				<a class="loc prop" class:quiet={!n} href={withParams({ loc: l.property, lease: null })} aria-current={locSel === l.property && !leaseSel ? 'true' : undefined} data-sveltekit-noscroll>
-					{l.property}{#if l.land}<span class="small"> · land</span>{/if} <span class="ops-num" class:hot={n > 0 && tab === 'open'}>{n}</span>
-				</a>
-				{#each l.leases as lease (lease)}
-					{@const m = countAt(l.property, lease)}
-					<a class="loc lease" class:quiet={!m} href={withParams({ loc: l.property, lease })} aria-current={locSel === l.property && leaseSel === lease ? 'true' : undefined} data-sveltekit-noscroll>
-						{lease} <span class="ops-num">{m}</span>
-					</a>
-				{/each}
-			{/each}
-		</nav>
-		<label class="pickloc">
-			<span>Location</span>
-			<select
-				value={locSel ? `${locSel}|${leaseSel ?? ''}` : ''}
-				onchange={(e) => {
-					const [loc, lease] = e.currentTarget.value.split('|');
-					goto(withParams({ loc: loc || null, lease: lease || null }), { noScroll: true, keepFocus: true });
-				}}
-			>
-				<option value="">All locations ({kindRows.length})</option>
-				{#each shownLocations as l (l.property)}
-					<option value="{l.property}|">{l.property} ({countAt(l.property)})</option>
-					{#each l.leases as lease (lease)}
-						<option value="{l.property}|{lease}">&nbsp;&nbsp;{lease} ({countAt(l.property, lease)})</option>
-					{/each}
-				{/each}
-			</select>
-		</label>
-
 		<div class="layout" class:with-panel={archiving !== null || texting !== null}>
 			<section class="list" aria-label="{TABS.find((t) => t.key === tab)?.label} issues">
 				{#if data.canChange && selected.length && tab !== 'resolved'}
@@ -383,6 +368,10 @@
 					</div>
 				{/if}
 
+				{#if locSel}
+					<p class="only">Showing <b>{locSel}</b> only · <a href={withParams({ loc: null, lease: null })} data-sveltekit-noscroll>All locations</a></p>
+				{/if}
+
 				{#if rows.length === 0}
 					<div class="empty">
 						{#if tab === 'open' && (locSel || kindSel !== 'all')}
@@ -394,26 +383,54 @@
 							<p>None.</p>
 						{/if}
 					</div>
-				{:else}
-					{#if data.canChange && tab !== 'resolved'}
-						<label class="selectall"><input type="checkbox" checked={allOn} onchange={(e) => (selected = e.currentTarget.checked ? rows.map((r) => r.id) : [])} /> Select all {rows.length}</label>
-					{/if}
-					{#each groups as g (g.property)}
-						<section class="group" aria-labelledby="g-{g.property}">
-							<div class="ghead">
-								<h2 id="g-{g.property}">{g.property}</h2>
-								<span class="small">{g.count} {TABS.find((t) => t.key === tab)?.label.toLowerCase()}</span>
-							</div>
-							{#each g.leases as l (l.lease)}
-								<h3 class="lhead">{l.lease} <span class="small">{l.rows.length}</span></h3>
-								<ul>
-									{#each l.rows as r (r.id)}
-										{@render row(r)}
+				{:else if data.canChange && tab !== 'resolved'}
+					<label class="selectall"><input type="checkbox" checked={allOn} onchange={(e) => (selected = e.currentTarget.checked ? rows.map((r) => r.id) : [])} /> Select all {rows.length}</label>
+				{/if}
+
+				{#if groups.length || quiet.length}
+					<div class="board" class:single={!!locSel}>
+						{#each groups as g (g.property)}
+							{@const ids = g.leases.flatMap((l) => l.rows.map((r) => r.id))}
+							{@const land = data.locations.find((l) => l.property === g.property)?.land}
+							<section class="group" aria-labelledby="g-{g.property}">
+								<div class="ghead">
+									{#if data.canChange && tab !== 'resolved'}
+										<input
+											type="checkbox"
+											class="pick"
+											aria-label="Select all in {g.property}"
+											checked={ids.every((id) => selected.includes(id))}
+											onchange={(e) => (selected = e.currentTarget.checked ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.includes(id)))}
+										/>
+									{/if}
+									<h2 id="g-{g.property}">{g.property}{#if land}<span class="small inline"> · land</span>{/if}</h2>
+									<span class="ops-num count" class:hot={tab === 'open'}>{g.count}</span>
+									{#if !locSel && g.property !== OTHER}
+										<a class="solo" href={withParams({ loc: g.property, lease: null })} data-sveltekit-noscroll aria-label="Show only {g.property}">Show only</a>
+									{/if}
+								</div>
+								<div class="gbody">
+									{#each g.leases as l (l.lease)}
+										{#if g.leases.length > 1 || l.lease !== g.property}
+											<h3 class="lhead">{l.lease} <span class="small inline">{l.rows.length}</span></h3>
+										{/if}
+										<ul>
+											{#each l.rows as r (r.id)}
+												{@render row(r)}
+											{/each}
+										</ul>
 									{/each}
-								</ul>
-							{/each}
-						</section>
-					{/each}
+								</div>
+							</section>
+						{/each}
+						{#each quiet as q (q.property)}
+							<section class="group clear" aria-label="{q.property}: no open issues">
+								<span class="tick small-tick" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10" /></svg></span>
+								<b>{q.property}</b>{#if q.land}<span class="small inline"> · land</span>{/if}
+								<span class="small inline">All clear</span>
+							</section>
+						{/each}
+					</div>
 				{/if}
 			</section>
 
@@ -522,7 +539,6 @@
 				</aside>
 			{/if}
 		</div>
-		</div>
 	</main>
 </div>
 
@@ -622,93 +638,6 @@
 		min-width: 0;
 	}
 
-	/* Location filter: a list beside the issues on wide screens, a select on narrow ones. */
-	.where {
-		display: grid;
-		grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
-		gap: 20px;
-		align-items: start;
-	}
-
-	.rail {
-		display: grid;
-		gap: 2px;
-		padding: 12px;
-		background: var(--ops-panel);
-		border: 1px solid var(--ops-line);
-		border-radius: var(--ops-radius);
-		position: sticky;
-		top: 16px;
-	}
-
-	.rail h2 {
-		margin: 4px 8px 8px;
-	}
-
-	.loc {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-		min-height: 38px;
-		padding: 0 10px;
-		border-radius: 6px;
-		color: var(--ops-ink);
-		font-weight: 600;
-		text-decoration: none;
-	}
-
-	.loc.prop {
-		margin-top: 6px;
-	}
-
-	.loc.lease {
-		min-height: 34px;
-		margin-left: 12px;
-		padding-left: 14px;
-		border-left: 2px solid var(--ops-divider);
-		border-radius: 0 6px 6px 0;
-		font-size: 14px;
-		font-weight: 500;
-	}
-
-	.loc.quiet,
-	.loc.quiet .ops-num {
-		color: var(--ops-muted);
-	}
-
-	.loc:hover {
-		background: var(--ops-bg);
-	}
-
-	.loc[aria-current='true'] {
-		background: var(--ops-accent-soft);
-		color: var(--ops-accent-hover);
-	}
-
-	.loc .ops-num {
-		color: var(--ops-muted);
-		font-weight: 600;
-	}
-
-	.loc .hot {
-		color: var(--ops-danger);
-	}
-
-	.pickloc {
-		display: none;
-		gap: 4px;
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--ops-muted);
-	}
-
-	.pickloc select {
-		min-height: 44px;
-		font-size: 15px;
-		font-weight: 400;
-	}
-
 	.kinds {
 		display: flex;
 		flex-wrap: wrap;
@@ -736,35 +665,111 @@
 		font-weight: 600;
 	}
 
+	/* One box per property: a grid of them, so every property is in view without a long scroll. */
+	.board {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+		gap: 16px;
+		align-items: start;
+	}
+
+	.board.single {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
 	.group {
 		background: var(--ops-panel);
 		border: 1px solid var(--ops-line);
 		border-radius: var(--ops-radius);
 		overflow: hidden;
+		min-width: 0;
 	}
 
 	.ghead {
 		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 12px;
-		padding: 14px 16px 10px;
+		align-items: center;
+		gap: 10px;
+		padding: 14px 16px 12px;
 	}
 
 	.ghead h2 {
-		font-size: 19px;
+		flex: 1;
+		min-width: 0;
+		font-size: 18px;
 		font-weight: 650;
 		letter-spacing: -0.01em;
+	}
+
+	.ghead .count {
+		min-width: 28px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--ops-bg);
+		text-align: center;
+		font-weight: 700;
+		color: var(--ops-ink-2);
+	}
+
+	.ghead .count.hot {
+		color: var(--ops-danger);
+	}
+
+	.solo {
+		display: inline-flex;
+		align-items: center;
+		min-height: 40px;
+		padding: 0 4px;
+		font-size: 13px;
+		white-space: nowrap;
+	}
+
+	/* A box with many issues scrolls inside itself rather than pushing the others down. */
+	@media (min-width: 761px) {
+		.board:not(.single) .gbody {
+			max-height: 460px;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
 	}
 
 	.lhead {
 		display: flex;
 		justify-content: space-between;
-		padding: 7px 16px;
+		padding: 6px 16px;
 		background: var(--ops-bg);
 		border-top: 1px solid var(--ops-divider);
 		font-size: 13px;
 		font-weight: 600;
+		color: var(--ops-ink-2);
+		position: sticky;
+		top: 0;
+		z-index: 1;
+	}
+
+	.small.inline {
+		display: inline;
+	}
+
+	.group.clear {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px 8px;
+		padding: 12px 16px;
+		font-size: 15px;
+	}
+
+	.group.clear .small.inline:last-child {
+		margin-left: auto;
+	}
+
+	.small-tick {
+		width: 22px !important;
+		height: 22px !important;
+	}
+
+	.only {
+		font-size: 14px;
 		color: var(--ops-ink-2);
 	}
 
@@ -795,15 +800,62 @@
 
 	li {
 		display: grid;
-		grid-template-columns: auto 26px minmax(0, 1fr) minmax(0, 2fr) auto auto;
-		gap: 12px;
+		grid-template-columns: auto 24px minmax(0, 1fr) auto 40px;
+		gap: 4px 10px;
 		align-items: center;
-		padding: 12px 16px;
+		padding: 8px 8px 8px 16px;
 		border-top: 1px solid var(--ops-divider);
 	}
 
 	li.nopick {
-		grid-template-columns: 26px minmax(0, 1fr) minmax(0, 2fr) auto auto;
+		grid-template-columns: 24px minmax(0, 1fr) auto 40px;
+	}
+
+	.main {
+		display: grid;
+		gap: 1px;
+		min-width: 0;
+	}
+
+	.detail.clamp {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.more {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		border: 0;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--ops-muted);
+		cursor: pointer;
+	}
+
+	.more:hover,
+	.more[aria-expanded='true'] {
+		background: var(--ops-bg);
+		color: var(--ops-ink);
+	}
+
+	.extra {
+		grid-column: 1 / -1;
+		display: grid;
+		gap: 8px;
+		padding: 2px 8px 6px 0;
+	}
+
+	li:not(.nopick) .extra {
+		padding-left: 28px;
+	}
+
+	.extra .acts {
+		justify-content: flex-start;
 	}
 
 	li.sel {
@@ -847,12 +899,19 @@
 		background: var(--ops-offline);
 	}
 
-	.who,
-	.what {
-		display: grid;
-		gap: 1px;
+	.who {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 2px 8px;
 		min-width: 0;
-		font-size: 14.5px;
+		font-size: 15px;
+	}
+
+	.what {
+		min-width: 0;
+		font-size: 14px;
+		color: var(--ops-ink-2);
 	}
 
 	.name {
@@ -1309,37 +1368,7 @@
 	}
 
 	/* Mid widths: "first seen" and the buttons go under the issue, so the name and description keep room. */
-	@media (min-width: 761px) and (max-width: 1280px) {
-		li {
-			grid-template-columns: auto 26px minmax(150px, 1fr) minmax(0, 2fr);
-		}
-
-		li.nopick {
-			grid-template-columns: 26px minmax(150px, 1fr) minmax(0, 2fr);
-		}
-
-		.when {
-			grid-column: -3;
-		}
-
-		.acts {
-			grid-column: -2;
-		}
-	}
-
 	@media (max-width: 1000px) {
-		.where {
-			grid-template-columns: minmax(0, 1fr);
-		}
-
-		.rail {
-			display: none;
-		}
-
-		.pickloc {
-			display: grid;
-		}
-
 		.panel {
 			left: 0;
 			top: auto;
@@ -1353,22 +1382,24 @@
 
 	@media (max-width: 760px) {
 		li {
-			grid-template-columns: auto 24px minmax(0, 1fr);
-			padding: 12px 14px;
+			grid-template-columns: auto 24px minmax(0, 1fr) 44px;
+			padding: 8px 6px 8px 14px;
 		}
 
 		li.nopick {
-			grid-template-columns: 24px minmax(0, 1fr);
+			grid-template-columns: 24px minmax(0, 1fr) 44px;
 		}
 
-		.what,
-		.when,
-		.acts {
+		.when {
+			grid-column: -3;
+			grid-row: 2;
+		}
+
+		.more {
 			grid-column: -2;
-		}
-
-		.acts {
-			justify-content: flex-start;
+			grid-row: 1;
+			width: 44px;
+			height: 44px;
 		}
 
 		li.msg {
