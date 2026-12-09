@@ -61,8 +61,10 @@ make every run slow.
 | Type | Library | Result |
 |---|---|---|
 | PDF | `unpdf` (pdf.js) | Text per page. A PDF with no text layer is `NO_TEXT`; where OCR is on (`OCR_BUCKET`), it is then read by AWS Textract (below). |
-| DOCX | `mammoth` | Plain text. |
-| MSG | `@kenjiuno/msgreader` | Subject, sender, recipients and sent date (stored in `meta`), body text; PDF, DOCX, KMZ and MSG attachments become their own documents. Embedded emails are listed but not read. |
+| DOCX (.docx, .doc) | `mammoth`; `word-extractor` for Word 97-2003 | Plain text (for .doc: body, text boxes, headers, footnotes; NMOCD forms such as the C-103 keep text in boxes). |
+| MSG (.msg, .eml) | `@kenjiuno/msgreader`; `postal-mime` for .eml | Subject, sender, recipients and sent date (stored in `meta`), body text; readable attachments become their own documents. Embedded emails are listed but not read. |
+| SPREADSHEET (.xlsx, .xlsm, .csv, .xls, .xlsb) | own XML reader; SheetJS (CDN tarball 0.20.3: the npm `xlsx` 0.18 has known advisories) for .xls/.xlsb | One page per sheet, or per run of a long sheet's rows, headed `[Sheet: <name>]`; dates as ISO. |
+| PRESENTATION (.pptx) | `fflate` | One page per slide in presentation order, headed `[Slide N]`, speaker notes after `Notes:`. Old .ppt is not read. |
 | KMZ / KML | `fflate` + `fast-xml-parser` | Each placemark's name, description, KML folder and coordinates, also written as searchable text. |
 
 ### 5. Search: Postgres full-text, not embeddings
@@ -107,6 +109,12 @@ page) and a verbatim quote under every claim taken from a document.
   files over `OCR_MAX_PAGES` (default 200) are skipped for cost, and OCR text is marked in
   `extractionNote` so answers say it may contain recognition errors. Textract was chosen over
   an in-container engine because the sync task already runs near its memory limit.
+- **Excluded folders (2026-12-08):** an entry starting with `!` in `DOCUMENTS_INCLUDE_FOLDERS`
+  excludes a folder outright: never listed by the browse tool, never read (map files included),
+  and anything already stored from it is deleted at the start of the next run, not kept as
+  `REMOVED`. Used for personal and financial folders (employee data, W-9s, timesheets, credit
+  applications, certificates of insurance) and receipts. The list stays in the secret: it names
+  the client's folders.
 - **Not covered:** structured numbers from the Daily Reports
   (injection per well), embedded emails inside emails, and file types other than the four
   above (listed as `UNSUPPORTED`).
