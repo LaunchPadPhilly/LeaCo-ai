@@ -46,7 +46,7 @@ describe('layers', () => {
 	it('approximate or unconfirmed layers say so (rule 2)', () => {
 		expect(LAYERS.mlmu_area.confidence).toMatch(/approximate/i);
 		expect(LAYERS.routes.confidence).toMatch(/not confirmed with LeaCo/);
-		expect(LAYERS.crawford.confidence).toMatch(/unconfirmed/i);
+		expect(LAYERS.crawford.confidence).toMatch(/others/i);
 	});
 	it('recognises every quick set a selection matches, and nothing for a custom one', () => {
 		expect(viewsOf(viewState('land'))).toEqual(['land']);

@@ -1,3 +1,4 @@
+import { isWinklerBoundaryName, landAreasFromPlaces, type AreaRow } from './landAreas';
 import { landLayerOf, type LandFeature } from './mapFeatures';
 import type { LandLayerId } from './layers';
 import type { LonLat, OpsData, Polygon } from './types';
@@ -8,12 +9,12 @@ import type { LonLat, OpsData, Polygon } from './types';
  * production get them: the files themselves are never committed. Pure, so it is unit-testable.
  */
 
-export type LandLayers = Pick<OpsData, 'winklerBoundary' | 'winklerBoundaryLabel' | 'landFeatures'>;
+export type LandLayers = Pick<OpsData, 'winklerBoundary' | 'winklerBoundaryLabel' | 'landFeatures' | 'landAreas'>;
 
-export const NO_LAND: LandLayers = { winklerBoundary: [], winklerBoundaryLabel: null, landFeatures: {} };
+export const NO_LAND: LandLayers = { winklerBoundary: [], winklerBoundaryLabel: null, landFeatures: {}, landAreas: [] };
 
 /** One stored placemark part, with the Dropbox file it came from. */
-export type PlaceRow = {
+export type PlaceRow = AreaRow & {
 	name: string | null;
 	description: string | null;
 	geometryType: string;
@@ -31,7 +32,7 @@ const vertices = (v: unknown): LonLat[] => (Array.isArray(v) ? v.filter(isLonLat
 
 /** The same `src` the local starter kit gives LeaCo's ONEOK file, read from the Dropbox path. */
 const sourceOf = (path: string) => (/(^|\/)one\s*ok/i.test(path) ? 'oneok' : undefined);
-const isBoundary = (name: string) => name.startsWith('Winkler Ranch');
+const isBoundary = isWinklerBoundaryName;
 
 /**
  * Sorts placemarks into the map's land layers with the same name rules as the local files
@@ -39,7 +40,7 @@ const isBoundary = (name: string) => name.startsWith('Winkler Ranch');
  * feature. When the same feature appears in more than one KMZ, the most recently modified file
  * wins, so an updated copy in Dropbox replaces the old one rather than drawing twice.
  */
-export function landFromPlaces(rows: PlaceRow[]): LandLayers {
+export function landFromPlaces(rows: PlaceRow[], sources: string[] = []): LandLayers {
 	const time = (r: PlaceRow) => (r.modifiedAt ? new Date(r.modifiedAt).getTime() : 0);
 	const newestFirst = [...rows].sort((a, b) => time(b) - time(a) || a.path.localeCompare(b.path));
 
@@ -81,5 +82,15 @@ export function landFromPlaces(rows: PlaceRow[]): LandLayers {
 	for (const { id, feature } of byName) {
 		if (feature.points.length || feature.lines.length || feature.polygons.length) (landFeatures[id] ??= []).push(feature);
 	}
-	return { winklerBoundary: boundary, winklerBoundaryLabel: boundaryLabel, landFeatures };
+	return { winklerBoundary: boundary, winklerBoundaryLabel: boundaryLabel, landFeatures, landAreas: landAreasFromPlaces(rows, sources) };
+}
+
+/**
+ * A page's data with fresher land from the server (/dashboard/land). In Amplified mode all the land
+ * comes from the synced KMZs, so all of it is replaced; in report mode the Winkler layers come from
+ * the local files and only the map-file land areas are replaced.
+ */
+export function withLand(ops: OpsData, land: LandLayers | null): OpsData {
+	if (!land) return ops;
+	return ops.mode === 'amplified' ? { ...ops, ...land } : { ...ops, landAreas: land.landAreas };
 }

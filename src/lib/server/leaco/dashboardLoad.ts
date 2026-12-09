@@ -1,7 +1,7 @@
 import { opsFromAmplified } from '$lib/leaco/ops/fromAmplified';
 import type { DashboardLoad } from '$lib/leaco/ops/live';
 import { getLiveState, readLiveSnapshot } from './amplifiedSync';
-import { loadLandLayers } from './landLayers';
+import { loadLand } from './landLayers';
 import { loadOpsData } from './opsData';
 
 export type { DashboardLoad };
@@ -18,11 +18,15 @@ export type { DashboardLoad };
  */
 export async function loadDashboard(): Promise<DashboardLoad> {
 	const result = await loadOpsData();
-	if (result.status === 'ok') return { state: 'ok', ops: result.data, reason: null, live: await readLiveSnapshot() };
+	if (result.status === 'ok') {
+		// The report files hold the Winkler layers; the map files' land areas come from the database.
+		const [live, { land, version }] = await Promise.all([readLiveSnapshot(), loadLand()]);
+		return { state: 'ok', ops: { ...result.data, landAreas: land.landAreas }, reason: null, live, landVersion: version };
+	}
 	if (result.status === 'invalid') return { state: 'invalid', ops: null, reason: result.reason, live: await readLiveSnapshot() };
 
-	const [live, land] = await Promise.all([getLiveState(), loadLandLayers()]);
+	const [live, { land, version }] = await Promise.all([getLiveState(), loadLand()]);
 	const snapshot = live.status === 'ok' ? live.snapshot : live.status === 'error' ? live.snapshot : null;
-	if (snapshot) return { state: 'ok', ops: opsFromAmplified(snapshot, land), reason: null, live };
+	if (snapshot) return { state: 'ok', ops: opsFromAmplified(snapshot, land), reason: null, live, landVersion: version };
 	return { state: 'missing', ops: null, reason: live.status === 'none' || live.status === 'error' ? live.reason : null, live };
 }

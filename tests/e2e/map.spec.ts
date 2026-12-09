@@ -30,6 +30,10 @@ test('Map page groups layers by property and draws the public-record layers', as
 	await expect(panel.getByRole('button', { name: /^Crawford Ranch/ })).toHaveCount(0);
 	await expect(panel.getByText(/properties are hidden/)).toBeVisible();
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-43-map-owned.png` });
+	// Surface use: Crawford Ranch (others own the surface) stays; the operated leases go.
+	await panel.getByRole('button', { name: 'Surface use', exact: true }).click();
+	await expect(panel.getByRole('button', { name: /^Crawford Ranch/ })).toBeVisible();
+	await expect(panel.getByRole('button', { name: /^Myers Langlie Mattix/ })).toHaveCount(0);
 	await panel.getByRole('button', { name: 'All', exact: true }).click();
 
 	// Public records load on first use, then show their counts.

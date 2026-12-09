@@ -9,7 +9,7 @@
 </script>
 
 {#if dashboard.state === 'ok' && dashboard.ops}
-	<Dashboard ops={dashboard.ops} live={dashboard.live} {setAside} />
+	<Dashboard ops={dashboard.ops} live={dashboard.live} landVersion={dashboard.landVersion} {setAside} />
 {:else}
 	<div class="ops ops-empty">
 		<div class="empty-card">

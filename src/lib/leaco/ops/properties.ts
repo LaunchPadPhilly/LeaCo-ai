@@ -10,7 +10,7 @@ export type Property = {
 	name: string;
 	near: string;
 	kind: 'operating' | 'land';
-	/** How LeaCo holds it: owned (deed), planned (not yet held, or ownership unconfirmed) or an operated lease. */
+	/** How LeaCo holds it: owned (deed), a surface use agreement (others own the surface), planned (not yet held) or an operated lease. */
 	holding: Holding;
 	/** Caveat shown on the card (operator of record, confidence). */
 	warn: string | null;
@@ -76,10 +76,11 @@ export const PROPERTIES: Record<PropertyKey, Property> = {
 		name: 'Crawford Ranch',
 		near: 'Lea Co., NM',
 		kind: 'land',
-		holding: 'planned',
-		warn: 'Ownership and current use unconfirmed.',
+		holding: 'sua',
+		warn: 'Held under a surface use agreement (LeaCo’s master map file); others own the surface.',
 		facts: [
 			['Size', '~2,400 ac; private surface per BLM'],
+			['How LeaCo holds it', 'Surface use agreement, per LeaCo’s master map file'],
 			['Plan', 'XRI disposal wells; $0.13 per bbl disposed'],
 			['Permits', 'Pending with NM OCD (Dec 2025)']
 		],
@@ -87,7 +88,7 @@ export const PROPERTIES: Record<PropertyKey, Property> = {
 			[-103.3, 32.235],
 			[-103.258, 32.286]
 		],
-		source: 'BLM NM surface ownership; XRI Water Services Agreement'
+		source: 'BLM NM surface ownership; LeaCo master map file; XRI Water Services Agreement'
 	}
 };
 

@@ -1,5 +1,6 @@
-import { HOLDING, LINE, POINT, PIPE_COLORS, areaSwatch, dotSwatch, lineSwatch, type Holding } from './mapStyle';
-import type { AreaKey, PropertyKey } from './types';
+import { MORE_LAYERS, OTHER_LAND, areaBounds, isLandLayer, kindOfLayer, landLayerDefault, type LandArea, type LandLayerKey } from './landAreas';
+import { HOLDING, LAND_KIND, LINE, POINT, PIPE_COLORS, areaSwatch, dotSwatch, lineSwatch, type Holding } from './mapStyle';
+import type { AreaKey, LonLat, PropertyKey } from './types';
 
 /**
  * Map layers: name, source and confidence in one table, so no layer can be drawn without
@@ -45,7 +46,14 @@ export const LAYER_IDS = [
 	'surv'
 ] as const;
 export type LayerId = (typeof LAYER_IDS)[number];
-export type LayerState = Record<LayerId, boolean>;
+/**
+ * Which layers are on. The fixed layers always have a value; a land layer from LeaCo's map
+ * files (`land:<group>:<kind>`, landAreas.ts) only once someone has switched it, and until
+ * then takes its default (`landLayerDefault`).
+ */
+export type LayerState = Record<LayerId, boolean> & Partial<Record<LandLayerKey, boolean>>;
+/** A fixed layer or a land layer from LeaCo's map files. */
+export type AnyLayerId = LayerId | LandLayerKey;
 
 /** The layer id for one operated lease's area, wells or injectors. */
 export const areaLayer = (k: AreaKey, kind: AreaLayerKind) => `${k}_${kind}` as AreaLayerId;
@@ -62,7 +70,7 @@ export const PUBLIC_LAYER_IDS = ['nmw', 'txw', 'txp', 'pipes', 'pipesab', 'eia',
 export type PublicLayerId = (typeof PUBLIC_LAYER_IDS)[number];
 
 export type LayerDef = {
-	id: LayerId;
+	id: AnyLayerId;
 	name: string;
 	/** Who the data comes from. */
 	source: string;
@@ -83,6 +91,8 @@ export type LayerGroup = {
 	layers: LayerDef[];
 	/** Things this property has that no map file covers yet: listed, greyed, never invented. */
 	missing?: string[];
+	/** Land from LeaCo's map files on no known property: where "Go to" goes. */
+	bounds?: [LonLat, LonLat];
 };
 
 const AREA_SOURCE = 'LeaCo Daily Reports / Amplified; locations NM OCD';
@@ -121,7 +131,7 @@ export const LAYER_GROUPS: LayerGroup[] = [
 		title: 'Crawford Ranch',
 		property: 'crawford',
 		sub: 'Lea Co., NM · ~2,400 ac',
-		layers: [{ id: 'crawford', name: 'Boundary', source: 'BLM NM surface ownership', confidence: 'Ownership unconfirmed', swatch: areaSwatch(HOLDING.planned) }],
+		layers: [{ id: 'crawford', name: 'Boundary', source: 'BLM NM surface ownership', confidence: 'Surface owned by others', swatch: areaSwatch(HOLDING.sua) }],
 		missing: ['Planned XRI disposal wells · not mapped yet']
 	},
 	areaGroup('mlmu', 'Myers Langlie Mattix', 'near Jal, NM'),
@@ -179,8 +189,91 @@ export const LAYER_PROPERTY: Partial<Record<LayerId, PropertyKey>> = Object.from
 	LAYER_GROUPS.flatMap((g) => (g.property ? g.layers.map((l) => [l.id, g.property]) : []))
 );
 
+const KIND_ORDER = Object.keys(LAND_KIND);
+/** A map file's name as people read it: no folder, no extension, underscores as spaces. */
+const fileName = (path: string) => (path.split('/').pop() ?? path).replace(/\.km[lz]$/i, '').replace(/_+/g, ' ');
+
+/** One panel row per land layer: the kind's swatch, the files it comes from. */
+function landLayerDef(id: LandLayerKey, areas: LandArea[]): LayerDef {
+	const kind = kindOfLayer(id);
+	const s = LAND_KIND[kind];
+	const files = [...new Set(areas.map((a) => fileName(a.file)))];
+	const onlyPoints = areas.every((a) => !a.polygons.length && !a.lines.length);
+	const onlyLines = areas.every((a) => !a.polygons.length && a.lines.length);
+	return {
+		id,
+		name: areas[0].category,
+		source: `LeaCo map files · ${files.length > 2 ? `${files.length} files` : files.join(', ')}`,
+		confidence: kind === 'other' ? 'Folder not recognised; shown as it is in the file' : undefined,
+		swatch: onlyPoints ? dotSwatch(s.color, 3.5) : onlyLines ? lineSwatch(s) : areaSwatch(s)
+	};
+}
+
+/**
+ * The panel's groups with LeaCo's map-file land added: a property's land joins its card, land
+ * on no known property gets a card of its own (named from its folder, e.g. "Chevron") after
+ * the properties, and anything unrecognised goes in a last card, off by default.
+ */
+export function layerGroupsWith(areas: LandArea[]): LayerGroup[] {
+	const byLayer = new Map<LandLayerKey, LandArea[]>();
+	for (const a of areas) byLayer.set(a.layer, [...(byLayer.get(a.layer) ?? []), a]);
+	const layersOf = (group: string) =>
+		[...byLayer.entries()]
+			.filter(([, list]) => list[0].group === group)
+			.sort(([a, la], [b, lb]) => KIND_ORDER.indexOf(kindOfLayer(a)) - KIND_ORDER.indexOf(kindOfLayer(b)) || la[0].category.localeCompare(lb[0].category))
+			.map(([id, list]) => landLayerDef(id, list));
+
+	const fixed = LAYER_GROUPS.map((g) => (g.property ? { ...g, layers: [...g.layers, ...layersOf(g.property)] } : g));
+	const extraKeys = [...new Set(areas.map((a) => a.group))].filter((k) => !fixed.some((g) => g.property === k));
+	const extra = extraKeys.map((key): LayerGroup => {
+		const list = areas.filter((a) => a.group === key);
+		return {
+			key,
+			title: list[0].groupTitle,
+			sub: key === MORE_LAYERS.key ? 'Other folders in the map files, off until switched on' : 'LeaCo map files',
+			layers: layersOf(key),
+			bounds: areaBounds(list) ?? undefined
+		};
+	});
+	const order = (g: LayerGroup) => (g.key === MORE_LAYERS.key ? 2 : g.key === OTHER_LAND.key ? 1 : 0);
+	const named = extra.filter((g) => order(g) === 0).sort((a, b) => a.title.localeCompare(b.title));
+	const firstShared = fixed.findIndex((g) => !g.property);
+	return [
+		...fixed.slice(0, firstShared),
+		...named,
+		...extra.filter((g) => order(g) === 1),
+		...fixed.slice(firstShared),
+		...extra.filter((g) => order(g) === 2)
+	];
+}
+
+/** Every land layer the areas are drawn on. */
+export const landLayerIds = (areas: LandArea[]) => [...new Set(areas.map((a) => a.layer))];
+
+/** Whether a layer is on: a land layer nobody has switched takes its default. */
+export function layerOn(state: LayerState, id: AnyLayerId): boolean {
+	if (isLandLayer(id)) return state[id] ?? landLayerDefault(id);
+	return state[id as LayerId];
+}
+
 /** The panel's "Show" filter: every property, or only those LeaCo holds a given way. */
 export type HoldingFilter = 'all' | Holding;
+
+/** How a layer's land is held, for the Show filter: its property's holding, or a land layer's kind. Null: not land. */
+export function layerHolding(id: AnyLayerId, holdingOf: (k: PropertyKey) => Holding): Holding | null {
+	if (isLandLayer(id)) return LAND_KIND[kindOfLayer(id)].holding;
+	const p = LAYER_PROPERTY[id as LayerId];
+	return p ? holdingOf(p) : null;
+}
+
+/** Whether the Show filter keeps a group's card: shared groups always; a property's or a land group's when any of its land is held that way. */
+export function groupShown(g: LayerGroup, filter: HoldingFilter, holdingOf: (k: PropertyKey) => Holding): boolean {
+	if (filter === 'all') return true;
+	if (g.property && holdingOf(g.property) === filter) return true;
+	const land = g.layers.filter((l) => isLandLayer(l.id));
+	if (!g.property && !land.length) return true;
+	return land.some((l) => layerHolding(l.id, holdingOf) === filter);
+}
 
 export type LayerView = 'ops' | 'land' | 'all';
 
@@ -197,20 +290,25 @@ export const VIEWS: Record<LayerView, { label: string; on: LayerId[] }> = {
 	all: { label: 'Everything', on: [...LAYER_IDS] }
 };
 
-export function viewState(view: LayerView): LayerState {
+/** A quick set. Land layers from the map files take their defaults, except in Everything, which turns them all on. */
+export function viewState(view: LayerView, land: LandLayerKey[] = []): LayerState {
 	const on = new Set(VIEWS[view].on);
-	return Object.fromEntries(LAYER_IDS.map((id) => [id, on.has(id)])) as LayerState;
+	const state = Object.fromEntries(LAYER_IDS.map((id) => [id, on.has(id)])) as LayerState;
+	if (view === 'all') for (const id of land) state[id] = true;
+	return state;
 }
 
-export function allLayers(on: boolean): LayerState {
-	return Object.fromEntries(LAYER_IDS.map((id) => [id, on])) as LayerState;
+export function allLayers(on: boolean, land: LandLayerKey[] = []): LayerState {
+	const state = Object.fromEntries(LAYER_IDS.map((id) => [id, on])) as LayerState;
+	for (const id of land) state[id] = on;
+	return state;
 }
 
 /** Every quick set the state matches exactly. */
-export function viewsOf(state: LayerState): LayerView[] {
+export function viewsOf(state: LayerState, land: LandLayerKey[] = []): LayerView[] {
 	return (['ops', 'land', 'all'] as const).filter((v) => {
-		const want = viewState(v);
-		return LAYER_IDS.every((id) => want[id] === state[id]);
+		const want = viewState(v, land);
+		return [...LAYER_IDS, ...land].every((id) => layerOn(want, id) === layerOn(state, id));
 	});
 }
 
@@ -227,23 +325,29 @@ export function parseLayerState(raw: string | null): LayerState | null {
 		for (const [old, kind] of Object.entries(LEGACY))
 			if (typeof obj[old] === 'boolean') for (const k of AREAS) base[areaLayer(k, kind)] = obj[old] as boolean;
 		for (const id of LAYER_IDS) if (typeof obj[id] === 'boolean') base[id] = obj[id] as boolean;
+		for (const [id, v] of Object.entries(obj)) if (isLandLayer(id) && typeof v === 'boolean') base[id] = v;
 		return base;
 	} catch {
 		return null;
 	}
 }
 
-/** The selection with every property the Show filter hides switched off: what the map actually draws. */
-export function visibleLayers(state: LayerState, filter: HoldingFilter, holdingOf: (k: PropertyKey) => Holding): LayerState {
-	if (filter === 'all') return state;
+/**
+ * What the map actually draws: the selection, land layers resolved to their defaults, and
+ * everything the Show filter hides switched off (a fixed layer by its property's holding, a
+ * land layer by its own kind).
+ */
+export function visibleLayers(state: LayerState, filter: HoldingFilter, holdingOf: (k: PropertyKey) => Holding, land: LandLayerKey[] = []): LayerState {
 	const out = { ...state };
-	for (const id of LAYER_IDS) {
-		const p = LAYER_PROPERTY[id];
-		if (p && holdingOf(p) !== filter) out[id] = false;
+	for (const id of land) out[id] = layerOn(state, id);
+	if (filter === 'all') return out;
+	for (const id of [...LAYER_IDS, ...land]) {
+		const h = layerHolding(id, holdingOf);
+		if (h && h !== filter) out[id] = false;
 	}
 	return out;
 }
 
 export function parseHoldingFilter(raw: string | null): HoldingFilter | null {
-	return raw === 'all' || raw === 'owned' || raw === 'planned' || raw === 'operated' ? raw : null;
+	return raw === 'all' || raw === 'owned' || raw === 'sua' || raw === 'planned' || raw === 'operated' ? raw : null;
 }

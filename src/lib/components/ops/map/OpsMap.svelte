@@ -11,16 +11,19 @@
 		LAND_LAYER_IDS,
 		PUBLIC_LAYER_IDS,
 		areaLayer,
+		landLayerIds,
+		layerGroupsWith,
 		parseHoldingFilter,
 		parseLayerState,
 		viewState,
 		visibleLayers,
+		type AnyLayerId,
 		type HoldingFilter,
 		type LandLayerId,
-		type LayerId,
 		type LayerState
 	} from '$lib/leaco/ops/layers';
-	import { HOLDING, LINE, MAP_PATTERNS, POINT, SELECTED, TICKS, type LineStyle } from '$lib/leaco/ops/mapStyle';
+	import type { LandArea } from '$lib/leaco/ops/landAreas';
+	import { HOLDING, LAND_KIND, LINE, MAP_PATTERNS, POINT, SELECTED, TICKS, type LineStyle } from '$lib/leaco/ops/mapStyle';
 	import {
 		NM_WELL_COLORS,
 		NM_WELL_OTHER,
@@ -79,8 +82,11 @@
 	/** The panel's "Show" filter (owned / planned / operated land), remembered alongside the layers. */
 	const HOLDING_KEY = `${storageKeyPrefix}ops-land-filter`;
 	let holding = $state<HoldingFilter>('all');
-	/** What the map draws: the chosen layers, less any property the Show filter hides. */
-	const on = $derived(visibleLayers(layers, holding, (k) => PROPERTIES[k].holding));
+	/** Land from LeaCo's map files (Admin → Map): its layers and the panel's groups follow the data. */
+	const landIds = $derived(landLayerIds(data.landAreas));
+	const groups = $derived(layerGroupsWith(data.landAreas));
+	/** What the map draws: the chosen layers (map-file land at its default until switched), less any land the Show filter hides. */
+	const on = $derived(visibleLayers(layers, holding, (k) => PROPERTIES[k].holding, landIds));
 	$effect(() => {
 		const json = JSON.stringify(layers);
 		const h = holding;
@@ -267,10 +273,38 @@
 		) as Record<LandLayerId, { f: LandFeature; poly: string; lines: string; dots: string }[]>
 	);
 
+	// ---------- land areas from LeaCo's map files (owned, surface use, leases, rights, access, planned, possible)
+	const landAreaGeom = $derived(
+		data.landAreas.map((a) => ({
+			a,
+			s: LAND_KIND[a.kind],
+			poly: polygonsD(P, a.polygons),
+			lines: a.lines.map((l) => lineD(P, l)).join(''),
+			dots: a.points.map((p) => dotD(P(p))).join('')
+		}))
+	);
+	/** Operated leases whose real outline is in the map files: the approximate hull around the wells steps aside. */
+	const leaseDrawn = $derived(new Set(data.landAreas.flatMap((a) => (a.kind === 'lease' && a.property ? [a.property] : []))));
+	const fileName = (path: string) => path.split('/').pop() ?? path;
+	function areaInfo(a: LandArea): FeatureInfo {
+		return {
+			title: a.name,
+			source: `${a.category} · LeaCo map files`,
+			rows: [
+				['What it is', LAND_KIND[a.kind].label],
+				['Property', a.groupTitle],
+				['Map file', fileName(a.file)],
+				...(a.folder ? ([['Folder in the file', a.folder]] as [string, string][]) : [])
+			],
+			note: a.note ? { head: 'From the map file', text: a.note } : undefined
+		};
+	}
+
 	// ---------- what the layers panel shows next to each layer
 	const NOT_HERE = 'LeaCo map data, not loaded here';
 	const unavailable = $derived.by(() => {
-		const u: Partial<Record<LayerId, string>> = {};
+		const u: Partial<Record<AnyLayerId, string>> = {};
+		for (const k of leaseDrawn) if (AREA_KEYS.includes(k as AreaKey)) u[areaLayer(k as AreaKey, 'area')] = 'Shown by the lease outline from LeaCo’s map files';
 		if (!data.winklerBoundary.length) u.winkler = NOT_HERE;
 		for (const id of LAND_LAYER_IDS) if (!data.landFeatures[id]?.length) u[id] = NOT_HERE;
 		for (const id of PUBLIC_LAYER_IDS) {
@@ -279,7 +313,8 @@
 		}
 		return u;
 	});
-	const layerCounts = $derived<Partial<Record<LayerId, number>>>({
+	const layerCounts = $derived<Partial<Record<AnyLayerId, number>>>({
+		...Object.fromEntries(landIds.map((id) => [id, data.landAreas.filter((a) => a.layer === id).length])),
 		...Object.fromEntries(
 			AREA_KEYS.flatMap((k) => [
 				[areaLayer(k, 'wells'), data.assets.filter((a) => a.area === k && a.kind === 'well').length],
@@ -434,23 +469,18 @@
 		layersReady = true;
 		if (!svgEl) return;
 		const svg = svgEl;
-		// The map sits in a scrolling page, so it only takes gestures that are clearly meant
-		// for it: Ctrl/⌘ + wheel (also trackpad pinch), two-finger touch, and left-button
-		// drag. A plain wheel or one-finger swipe scrolls the page and shows a hint.
+		// The wheel (and trackpad pinch) zooms the map wherever the pointer is over it. On
+		// touch screens the map sits in a scrolling page, so it takes only two-finger
+		// gestures there: a one-finger swipe scrolls the page and shows a hint.
 		// Right-button drags are left alone: they rotate instead.
 		zoomer = zoom<SVGSVGElement, unknown>()
 			.scaleExtent([0.05, 5000])
 			.filter((e: Event) => {
-				if (e.type === 'wheel') {
-					const we = e as WheelEvent;
-					if (we.ctrlKey || we.metaKey) return true;
-					flashHint('wheel');
-					return false;
-				}
+				if (e.type === 'wheel') return true;
 				if (e.type.startsWith('touch')) {
 					const te = e as TouchEvent;
 					if (te.touches.length >= 2) return true;
-					if (e.type === 'touchstart') flashHint('touch');
+					if (e.type === 'touchstart') flashHint();
 					return false;
 				}
 				const me = e as MouseEvent;
@@ -533,12 +563,12 @@
 	}
 
 	// ---------- gesture hints
-	let hint = $state<'wheel' | 'touch' | null>(null);
+	let hint = $state(false);
 	let hintTimer: ReturnType<typeof setTimeout> | undefined;
-	function flashHint(kind: 'wheel' | 'touch') {
-		hint = kind;
+	function flashHint() {
+		hint = true;
 		clearTimeout(hintTimer);
-		hintTimer = setTimeout(() => (hint = null), 1400);
+		hintTimer = setTimeout(() => (hint = false), 1400);
 	}
 
 	// ---------- keyboard: map shortcuts work while the map has focus, so the arrow keys
@@ -641,7 +671,7 @@
 		role="application"
 		tabindex="0"
 		onkeydown={onKey}
-		aria-label="Map of LeaCo wells, injectors and land. While the map has focus: arrow keys pan, plus and minus zoom, 0 shows all areas, Q and E rotate, N resets north. Ctrl and scroll, or two fingers, zoom."
+		aria-label="Map of LeaCo wells, injectors and land. While the map has focus: arrow keys pan, plus and minus zoom, 0 shows all areas, Q and E rotate, N resets north. Scroll, or two fingers, zoom."
 		class:pointing={overRecord}
 		onclick={() => onasset(null)}
 		onclickcapture={onCanvasClickCapture}
@@ -700,9 +730,29 @@
 				<!-- XRI supply area (XRI Water Services Agreement, Annex IV) -->
 				{#if on.supply}{@render landLayer('supply')}{/if}
 
-				<!-- Operated leases: convex hulls of well locations, approximate -->
+				<!-- LeaCo's land from its map files, by kind (landAreas.ts); under the property outlines -->
+				{#each landAreaGeom as g, i (i)}
+					{#if on[g.a.layer]}
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<g
+							class="hit"
+							onpointermove={(e) => showTip(e, g.a.name, `${g.a.category} · ${g.a.groupTitle} · LeaCo map files`)}
+							onpointerleave={() => (tip = null)}
+							onclick={(e) => openFeature(e, areaInfo(g.a))}
+						>
+							{#if g.poly}<path d={g.poly} fill={g.s.fill ?? 'none'} stroke={g.s.color} stroke-width={g.s.width} stroke-dasharray={g.s.dash} stroke-linecap={g.s.cap ?? 'butt'} stroke-linejoin="round" fill-rule="evenodd" vector-effect="non-scaling-stroke" />{/if}
+							{#if g.lines}{@render styledLine(g.lines, { ...g.s, fill: undefined })}{/if}
+							{#if g.dots}
+								<path d={g.dots} fill="none" stroke="#fff" stroke-width={g.s.r * 2 + 1.4} stroke-linecap="round" vector-effect="non-scaling-stroke" />
+								<path d={g.dots} fill="none" stroke={g.s.color} stroke-width={g.s.r * 2} stroke-linecap="round" vector-effect="non-scaling-stroke" />
+							{/if}
+						</g>
+					{/if}
+				{/each}
+
+				<!-- Operated leases: convex hulls of well locations, approximate; skipped where the map files give the real lease outline -->
 				{#each geom.hulls as hull (hull.key)}
-					{#if on[areaLayer(hull.key, 'area')]}
+					{#if on[areaLayer(hull.key, 'area')] && !leaseDrawn.has(hull.key)}
 						{@const sel = selectedProperty === hull.key}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<path
@@ -724,19 +774,19 @@
 					{/if}
 				{/each}
 
-				<!-- LeaCo land: Crawford planned (BLM; ownership unconfirmed), Winkler owned (LeaCo KMZ, deed) -->
+				<!-- LeaCo land: Crawford under a surface use agreement (BLM outline), Winkler owned (LeaCo KMZ, deed) -->
 				{#if on.crawford}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<path
 						d={geom.crawford}
 						class="hit"
-						fill={HOLDING.planned.fill}
-						stroke={selectedProperty === 'crawford' ? SELECTED.color : HOLDING.planned.color}
-						stroke-width={selectedProperty === 'crawford' ? SELECTED.width : HOLDING.planned.width}
-						stroke-dasharray={HOLDING.planned.dash}
+						fill={HOLDING.sua.fill}
+						stroke={selectedProperty === 'crawford' ? SELECTED.color : HOLDING.sua.color}
+						stroke-width={selectedProperty === 'crawford' ? SELECTED.width : HOLDING.sua.width}
+						stroke-dasharray={HOLDING.sua.dash}
 						fill-rule="evenodd"
 						vector-effect="non-scaling-stroke"
-						onpointermove={(e) => showTip(e, 'Crawford Ranch', 'LeaCo land, ~2,400 ac · ownership unconfirmed · BLM')}
+						onpointermove={(e) => showTip(e, 'Crawford Ranch', '~2,400 ac · surface use agreement, others own the surface · BLM outline')}
 						onpointerleave={() => (tip = null)}
 						onclick={(e) => {
 							e.stopPropagation();
@@ -1041,7 +1091,19 @@
 		</label>
 	</div>
 
-	<LayersPanel bind:this={layersPanel} bind:layers bind:holding startOpen={layersOpen} {unavailable} counts={layerCounts} {selectedProperty} ongoto={(k) => onproperty(k)} />
+	<LayersPanel
+		bind:this={layersPanel}
+		bind:layers
+		bind:holding
+		{groups}
+		{landIds}
+		startOpen={layersOpen}
+		{unavailable}
+		counts={layerCounts}
+		{selectedProperty}
+		ongoto={(k) => onproperty(k)}
+		ongotobounds={(b) => fitBounds(b, 180)}
+	/>
 
 	<!-- View controls -->
 	<div class="controls" aria-label="Map view controls" role="group">
@@ -1066,7 +1128,7 @@
 	</div>
 
 	{#if hint}
-		<div class="hint" role="status">{hint === 'wheel' ? 'Hold Ctrl (⌘ on Mac) and scroll to zoom the map' : 'Use two fingers to move the map'}</div>
+		<div class="hint" role="status">Use two fingers to move the map</div>
 	{/if}
 
 	{#if tip}

@@ -5,6 +5,7 @@
  * never a stand-in for zero (brief §4 rule 1).
  */
 
+import type { LandArea } from './landAreas';
 import type { LandLayerId } from './layers';
 import type { LandFeature } from './mapFeatures';
 
@@ -122,6 +123,12 @@ export type OpsData = {
 	 * is shown in the layers panel as not loaded.
 	 */
 	landFeatures: Partial<Record<LandLayerId, LandFeature[]>>;
+	/**
+	 * LeaCo's land by kind (owned, surface use, leases, rights, access, planned, possible), from the
+	 * KMZ files named as the map's sources in Admin → Map (landAreas.ts). Read from the database in
+	 * both modes; empty when no source is set or nothing has synced.
+	 */
+	landAreas: LandArea[];
 	/** Daily-report reconciliation result per date (rule 4), where the parsed report exists. */
 	reconciliation: Record<string, 'exact' | 'rounding' | 'mismatch' | 'no-data'>;
 	source: string;
