@@ -109,12 +109,32 @@ export type LiveToday = {
 	injectorsTaking: [number, number] | null;
 };
 
+/**
+ * A tank's latest gauge reading. Volume and capacity in bbl, levels in feet. Read for the
+ * overfull-tank issue rule: a tank above its capacity is usually a gauge or tank-setup error,
+ * and its lease's production figures are then suspect too.
+ */
+export type LiveTank = {
+	customerAssetId: string;
+	name: string;
+	leaseName: string | null;
+	/** The property of the lease the tank is on, when that lease is in the snapshot. */
+	area: AreaKey | null;
+	volume: number | null;
+	capacity: number | null;
+	levelFt: number | null;
+	highLevelFt: number | null;
+	lastConnection: string | null;
+};
+
 export type LiveSnapshot = {
 	syncedAt: string;
 	wells: Record<string, LiveWell>;
 	leases: LiveLease[];
 	/** Optional because snapshots saved before this field existed lack it. */
 	today?: LiveToday | null;
+	/** Every tank's latest reading. Undefined in older snapshots, or when the tank request failed. */
+	tanks?: LiveTank[];
 	/** State-record wells with no usable Amplified link, and why. */
 	notLinked: Record<string, string>;
 	/** Requests that failed for part of the data; the rest is still shown. */
@@ -137,6 +157,8 @@ export type DashboardLoad = {
 	ops: import('./types').OpsData | null;
 	reason: string | null;
 	live: LiveState;
+	/** Fingerprint of the land drawn (server/leaco/landLayers.ts): an open page asks /dashboard/land whether it changed. */
+	landVersion?: string;
 };
 
 export const LIVE_STALE_MS = 15 * 60_000;

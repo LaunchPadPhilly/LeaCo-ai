@@ -400,6 +400,10 @@ enum LeacoIssueKind {
   BAD_GAUGE
   /// Well ran while its latest pumper note says it should be shut in.
   NOTE_CONFLICT
+  /// A lease's daily oil far above its usual day: usually a tank gauge or ticket entry.
+  OIL_SPIKE
+  /// A tank reads above the rule's share of its capacity (above 100%: a gauge or setup error).
+  TANK_OVERFULL
 }
 
 enum LeacoIssueStatus {
@@ -555,7 +559,8 @@ model JobEvent {
 /// src/lib/server/settings.ts.
 model AppSetting {
   key         String   @id @db.VarChar(64)
-  value       String   @db.VarChar(200)
+  /// Text: a setting may hold a list (map.sources, Dropbox paths).
+  value       String   @db.Text
   updatedById String?
   updatedAt   DateTime @updatedAt
 }

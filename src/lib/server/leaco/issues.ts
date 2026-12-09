@@ -96,9 +96,11 @@ async function reconcile(dashboard: DashboardLoad): Promise<void> {
 			})
 		),
 		...(plan.resolve.length ? [prisma.leacoIssue.updateMany({ where: { id: { in: plan.resolve } }, data: { status: 'RESOLVED', resolvedAt: at } })] : []),
+		...(plan.retire.length ? [prisma.leacoIssue.updateMany({ where: { id: { in: plan.retire.map((r) => r.id) } }, data: { status: 'RESOLVED', resolvedAt: at } })] : []),
 		...(plan.drop.length ? [prisma.leacoIssue.deleteMany({ where: { id: { in: plan.drop }, status: 'OPEN' } })] : []),
 		...plan.reopen.map(({ id }) => prisma.auditEvent.create({ data: { action: 'issue_returned', resource: 'LeacoIssue', resourceId: id, metadata: { reason: 'return date reached' } } })),
-		...plan.resolve.map((id) => prisma.auditEvent.create({ data: { action: 'issue_resolved', resource: 'LeacoIssue', resourceId: id, metadata: { reason: 'condition cleared' } } }))
+		...plan.resolve.map((id) => prisma.auditEvent.create({ data: { action: 'issue_resolved', resource: 'LeacoIssue', resourceId: id, metadata: { reason: 'condition cleared' } } })),
+		...plan.retire.map(({ id, days }) => prisma.auditEvent.create({ data: { action: 'issue_resolved', resource: 'LeacoIssue', resourceId: id, metadata: { reason: `not run for ${days} days; treated as off on purpose` } } }))
 	]);
 }
 

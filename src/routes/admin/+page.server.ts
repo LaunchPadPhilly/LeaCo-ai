@@ -5,7 +5,10 @@ import { createAgentToken } from '$lib/server/mcp/agentTokens';
 import { allScopes, isMcpScope, scopeToWireFormat } from '$lib/server/mcp/scopes';
 import { sendInviteEmail } from '$lib/server/email';
 import { deriveAccountStatus } from '$lib/server/userStatus';
-import { setTextingTrial, textingTrial } from '$lib/server/settings';
+import { MAP_SOURCES_MAX, mapSources, setMapSources, setTextingTrial, textingTrial } from '$lib/server/settings';
+import { forgetLand, loadLand } from '$lib/server/leaco/landLayers';
+import { inSources } from '$lib/leaco/ops/landAreas';
+import { z } from 'zod';
 import { textingConfigured } from '$lib/server/sms/twilio';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -154,6 +157,7 @@ export const load: PageServerLoad = async ({ url }) => {
 			scopes: user.mcpScopes.map((grant) => grant.scope)
 		})),
 		texting: { trial, configured: textingConfigured() },
+		map: await mapScreen(),
 		activity: {
 			range,
 			totals: {
@@ -171,7 +175,46 @@ export const load: PageServerLoad = async ({ url }) => {
 	};
 };
 
+/**
+ * Admin → Map: which KMZ files the map's land comes from, every KMZ the Dropbox sync has stored
+ * (to pick from), and how many shapes each chosen file puts on the map.
+ */
+async function mapScreen() {
+	const [files, sources, { land }] = await Promise.all([
+		prisma.document.findMany({
+			where: { kind: 'KMZ', status: 'ACTIVE' },
+			select: { path: true, _count: { select: { places: true } } },
+			orderBy: { path: 'asc' }
+		}),
+		mapSources(),
+		loadLand()
+	]);
+	const drawn = new Map<string, number>();
+	for (const a of land.landAreas) drawn.set(a.file, (drawn.get(a.file) ?? 0) + 1);
+	return {
+		sources,
+		files: files.map((f) => ({ path: f.path, places: f._count.places, used: inSources(f.path, sources), drawn: drawn.get(f.path) ?? 0 }))
+	};
+}
+
+/** One Dropbox path per line: a KMZ, or a folder holding them. */
+const mapSourcesInput = z
+	.string()
+	.max(20_000)
+	.transform((text) => [...new Set(text.split(/\r?\n/).map((l) => l.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean))])
+	.pipe(z.array(z.string().max(300)).max(MAP_SOURCES_MAX));
+
 export const actions: Actions = {
+	// --- Map screen ---
+	setMapSources: async ({ request, locals }) => {
+		const actingUserId = requireAdminApi(locals.user).id;
+		const parsed = mapSourcesInput.safeParse((await request.formData()).get('sources') ?? '');
+		if (!parsed.success) return fail(400, { screen: 'map', message: `List up to ${MAP_SOURCES_MAX} paths, one per line, each under 300 characters.` });
+		await setMapSources(parsed.data, actingUserId);
+		forgetLand();
+		return { screen: 'map', success: true };
+	},
+
 	// --- Texting screen ---
 	setTextingTrial: async ({ request, locals }) => {
 		const actingUserId = requireAdminApi(locals.user).id;

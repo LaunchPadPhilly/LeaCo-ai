@@ -51,9 +51,11 @@ test('home page shows the dashboard under the app header, without console errors
 
 	// Clicking a day's bar on a chart shows that day across the page.
 	const waterBars = page.getByRole('group', { name: 'Water injected, one bar per day' }).getByRole('button');
-	const earlier = waterBars.nth(Math.max(0, (await waterBars.count()) - 4));
-	await earlier.click();
-	await expect(earlier).toHaveAttribute('aria-pressed', 'true');
+	const pick = waterBars.nth(Math.max(0, (await waterBars.count()) - 4));
+	// Find the bar again by its label afterwards: the chart redraws around the picked day.
+	const label = (await pick.getAttribute('aria-label')) ?? '';
+	await pick.click();
+	await expect(waterBars.and(page.getByLabel(label, { exact: true }))).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByRole('button', { name: 'Latest day' })).toHaveAttribute('aria-pressed', 'false');
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-03-picked-day.png` });
 
@@ -85,27 +87,19 @@ test('needs and numbers on top, map below; period control; wheel scrolls the pag
 	await expect(page.getByLabel('From', { exact: true })).toBeVisible();
 
 	if (info.project.name === 'desktop') {
-		// A plain wheel over the map scrolls the page and leaves the map alone…
+		// A plain wheel over the map zooms it and leaves the page where it is.
 		const mapEl = page.getByRole('application');
 		await mapEl.scrollIntoViewIfNeeded();
 		const transform = () => page.locator('svg.canvas > g').first().getAttribute('transform');
 		const before = await transform();
 		const y0 = await page.evaluate(() => window.scrollY);
 		const mb = (await mapEl.boundingBox())!;
-		await page.mouse.move(mb.x + mb.width / 2, mb.y + 100);
-		await page.mouse.wheel(0, -400);
-		await page.waitForTimeout(400);
-		expect(await transform()).toBe(before);
-		expect(await page.evaluate(() => window.scrollY)).toBeLessThan(y0);
-		// …and Ctrl + wheel zooms it.
-		await mapEl.scrollIntoViewIfNeeded();
-		const mb2 = (await mapEl.boundingBox())!;
-		await page.mouse.move(mb2.x + mb2.width / 2, mb2.y + mb2.height / 2);
-		await page.keyboard.down('Control');
+		await page.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2);
 		await page.mouse.wheel(0, -300);
-		await page.keyboard.up('Control');
-		await page.waitForTimeout(300);
+		await page.waitForTimeout(400);
 		expect(await transform()).not.toBe(before);
+		expect(await page.evaluate(() => window.scrollY)).toBe(y0);
+		await expect(page.getByText(/Hold Ctrl/)).toHaveCount(0);
 	}
 	expect(errors).toEqual([]);
 });
@@ -139,15 +133,21 @@ test('layers panel turns routes, wells and other layers on and off', async ({ pa
 		await page.mouse.wheel(0, 600);
 		await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 	}
+	// Layers sit in collapsible cards (one per property, then shared ones); open the ones used here.
+	await panel.getByRole('button', { name: /^Reference/ }).click();
 	const stateLine = panel.getByRole('checkbox', { name: /State line/ });
 	await stateLine.uncheck();
 	await expect(stateLine).not.toBeChecked();
 	await stateLine.check();
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-04-layers.png` });
 
-	await panel.getByRole('checkbox', { name: /Routes between LeaCo areas/ }).uncheck();
+	await panel.getByRole('checkbox', { name: /Driving routes/ }).uncheck();
 	await expect(routes).toHaveCount(0);
-	await panel.getByRole('checkbox', { name: /Producing wells/ }).uncheck();
+	// Each operated lease has its own wells layer.
+	for (const [key, title] of [['mlmu', 'Myers Langlie Mattix'], ['eeu', 'East Eumont'], ['rw', 'Rhodes & Wills']]) {
+		await panel.getByRole('button', { name: new RegExp(`^${title}`) }).click();
+		await panel.locator(`#ops-lg-body-${key}`).getByRole('checkbox', { name: /Producing wells/ }).uncheck();
+	}
 	await expect(wells).toHaveCount(0);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-05-routes-wells-off.png` });
 

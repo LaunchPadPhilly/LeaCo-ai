@@ -16,7 +16,8 @@
 		{ key: 'agents', label: 'Agents' },
 		{ key: 'clients', label: 'Connected apps' },
 		{ key: 'activity', label: 'Activity log' },
-		{ key: 'texting', label: 'Texting' }
+		{ key: 'texting', label: 'Texting' },
+		{ key: 'map', label: 'Map' }
 	] as const;
 	type Screen = (typeof SCREENS)[number]['key'];
 	const DEFAULT: Screen = 'users';
@@ -43,8 +44,23 @@
 		agents: data.agents.filter((a) => !a.revokedAt).length,
 		clients: data.clients.filter((c) => !c.disabledAt).length,
 		activity: null,
-		texting: null
+		texting: null,
+		map: null
 	});
+
+	// ---------- Map screen: which Dropbox KMZ files the map's land comes from
+	let mapText = $state('');
+	$effect(() => {
+		mapText = data.map.sources.join('\n');
+	});
+	let mapFilter = $state('');
+	const mapUsed = $derived(data.map.files.filter((f) => f.used));
+	const mapPick = $derived(
+		data.map.files.filter((f) => !f.used && (!mapFilter.trim() || f.path.toLowerCase().includes(mapFilter.trim().toLowerCase()))).slice(0, 60)
+	);
+	function addMapSource(path: string) {
+		mapText = mapText.trim() ? `${mapText.trim()}\n${path}` : path;
+	}
 
 	/** What each scope lets a person (or agent) read in AI clients. */
 	const SCOPE_HELP: Record<string, string> = {
@@ -463,11 +479,108 @@
 					</form>
 				</div>
 			</section>
+		{:else if activeScreen === 'map'}
+			<section class="card texting mapsrc" aria-labelledby="map-title">
+				<h2 id="map-title">Map land files</h2>
+				<p class="muted">
+					The map’s land (owned land, surface use agreements, oil &amp; gas leases, rights granted, access roads and rights-of-way, planned projects and possible
+					acquisitions) comes from the Dropbox map files (KMZ) listed here. Each shape is sorted by the folder it sits in inside the file, so a folder named
+					“LeaCo Surface Use Agreements” or “EEU Fee Surface” says what the land is, and the name under it says which property. A folder the map doesn’t recognise
+					becomes a layer of its own, off until someone switches it on. Changes in Dropbox reach the map after the next document sync; open pages pick them up within a
+					few minutes.
+				</p>
+				{#if form?.screen === 'map' && 'message' in form && form.message}<div class="banner bad" role="alert">{form.message}</div>{/if}
+				{#if form?.screen === 'map' && 'success' in form && form.success}<div class="banner ok" role="status">Saved. The map reads these files from now on.</div>{/if}
+				<form method="POST" action="?/setMapSources" use:enhance={() => async ({ update }) => update({ reset: false })} class="mapform">
+					<label for="map-sources"><b>Files and folders</b> <span class="muted">One Dropbox path per line. A folder includes every map file inside it.</span></label>
+					<textarea id="map-sources" name="sources" rows="5" bind:value={mapText} spellcheck="false"></textarea>
+					<div><button type="submit" class="btn primary">Save</button></div>
+				</form>
+
+				<h3>Files the map reads ({mapUsed.length})</h3>
+				{#if mapUsed.length}
+					<ul class="files">
+						{#each mapUsed as f (f.path)}
+							<li><span class="path">{f.path}</span><span class="muted">{f.drawn} {f.drawn === 1 ? 'shape' : 'shapes'} on the map · {f.places} pins in the file</span></li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="muted">None yet, so the map shows no land from the map files.</p>
+				{/if}
+
+				<details>
+					<summary>All map files in Dropbox ({data.map.files.length})</summary>
+					<input type="search" bind:value={mapFilter} placeholder="Filter by name or folder" aria-label="Filter map files" />
+					<ul class="files">
+						{#each mapPick as f (f.path)}
+							<li>
+								<span class="path">{f.path}</span>
+								<button type="button" class="btn" onclick={() => addMapSource(f.path)} aria-label="Add {f.path}">Add</button>
+							</li>
+						{/each}
+					</ul>
+					{#if mapPick.length === 60}<p class="muted">Showing the first 60; filter to find others.</p>{/if}
+				</details>
+			</section>
 		{/if}
 	</main>
 </div>
 
 <style>
+	.mapsrc .mapform {
+		display: grid;
+		gap: 8px;
+	}
+
+	.mapsrc textarea {
+		width: 100%;
+		font: 13px/1.5 var(--font-mono, ui-monospace, monospace);
+		padding: 8px 10px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: var(--surface);
+		color: inherit;
+	}
+
+	.mapsrc h3 {
+		font-size: 14px;
+		margin-top: 6px;
+	}
+
+	.mapsrc .files {
+		display: grid;
+		gap: 4px;
+		list-style: none;
+		padding: 0;
+		margin: 8px 0 0;
+	}
+
+	.mapsrc .files li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 6px 0;
+		border-top: 1px solid var(--border);
+		font-size: 13px;
+	}
+
+	.mapsrc .files li > span:last-child {
+		white-space: nowrap;
+	}
+
+	.mapsrc .path {
+		overflow-wrap: anywhere;
+	}
+
+	.mapsrc input[type='search'] {
+		width: 100%;
+		margin-top: 8px;
+		padding: 6px 10px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+
 	.texting {
 		display: grid;
 		gap: 14px;

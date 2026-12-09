@@ -340,7 +340,13 @@ effect at the next run.
 
 The deployed dashboard's LeaCo land layers (Winkler Ranch boundary and planned features,
 Oncor, ONEOK) are read from the KMZ placemarks this sync stores, so a new or edited KMZ in
-Dropbox reaches the map within one run plus five minutes. **Once, after the deploy that
+Dropbox reaches the map within one run plus five minutes. The rest of LeaCo's land
+(owned fee surface, surface use agreements, leases, rights, access, planned and possible
+acquisitions) comes only from the files an admin lists in **Admin → Map**; until that list is
+set, the map shows none of it. To add land, put it in one of those files (or a KMZ in a listed
+folder), inside a folder whose name says what it is ("LeaCo Surface Use Agreements",
+"EEU Fee Surface", "Possible acquisitions"); Admin → Map shows how many shapes each file puts
+on the map. **Once, after the deploy that
 stores every part of a multi-part placemark** (pads and ponds as point plus outline, the
 765 kV route's 20 lines), start one manual run with `--force` (section E) so the KMZs
 already stored are read again; their content hash has not changed, so a normal run skips

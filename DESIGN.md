@@ -70,16 +70,27 @@ colors are fixed: they do not follow the theme, because they sit on the publishe
 
 Land is grouped by property in the Layers panel, and each group holds its own layers. How
 the land is held is shown on its outline, and the panel's **Show land** filter
-(All, Owned, Planned, Operated) uses the same three kinds:
+(All, Owned, Surface use, Leases, Planned) uses the same kinds:
 
 | Holding | Outline | Fill | Today |
 |---|---|---|---|
-| Owned | Solid accent | Accent tint | Winkler Ranch |
-| Planned | Dashed | Hatched | Crawford Ranch (ownership unconfirmed) |
-| Operated lease | Dashed accent | None | MLMU, East Eumont, Rhodes & Wills |
+| Owned | Solid dark | Accent tint | Winkler Ranch; East Eumont and Freshwater fee surface |
+| Surface use (others own the surface) | Dashed olive `#5F7D16` | Olive tint | Crawford Ranch; Chevron sections |
+| Planned | Dashed dark | Hatched | Planned land projects |
+| Operated lease | Dashed accent | Light accent tint | MLMU, East Eumont, Rhodes & Wills |
 
 A property's holding is `holding` in `src/lib/leaco/ops/properties.ts`. The selected
 property gets a heavier accent outline.
+
+**Land from LeaCo's map files.** The KMZ files an admin names in Admin → Map add LeaCo's
+own land, sorted by the KML folder each shape sits in (`src/lib/leaco/ops/landAreas.ts`):
+owned fee surface, surface use agreements, oil & gas leases, rights granted to others (teal
+dashed), access roads and rights-of-way (brown dashed), planned projects (hatched) and possible
+acquisitions (grey dotted, not owned). Their styles are `LAND_KIND` in `mapStyle.ts`. A shape
+on a known property joins that property's card; land on no known property gets a card named
+from its folder (for example "Chevron"). A folder whose name says nothing known still shows,
+under its own name in a last card, plain grey and off until switched on. Where a lease's real
+outline exists, it replaces the approximate area drawn around the wells.
 
 ## Type
 
@@ -127,9 +138,13 @@ Circles are producing wells, triangles are injectors. The status key (`StatusKey
   three-line note area so the bars line up along the bottom of a row; clicking a day's bar
   shows that day across the page (the period picker switches to that date, and "Recent issues"
   shows what had stopped by then, from Amplified's daily values); property cards; map.
-- **Issues:** a Locations list (property, then each Amplified lease under it, with counts; a
-  select on narrow screens), a kind filter (wells · injectors · tickets), and one card per
-  property with its issues under lease headings.
+- **Issues:** a kind filter (wells · injectors · production and tanks · tickets), then a grid
+  of property boxes (land included), one per property, so every property is in view without a
+  long scroll: boxes with issues first, holding compact rows under lease headings (symbol ·
+  name · what's wrong, two lines · how long · a chevron that opens the full detail, actions
+  and texts); a box with many issues scrolls inside itself on wide screens. Quiet properties
+  follow as small "All clear" boxes on the Open tab. "Show only" (`?loc=`) shows one property
+  full width. Single column on phones.
 - **Lists of problems** are rows: symbol · name and property · what's wrong and its source ·
   how long · actions (Directions, Details).
 - **Phones:** single column; wide tables become cards; filters and detail views open as

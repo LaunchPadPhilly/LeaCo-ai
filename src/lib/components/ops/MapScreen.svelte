@@ -1,8 +1,11 @@
 <script lang="ts">
 	import './ops.css';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import type { FeatureInfo } from '$lib/leaco/ops/feature';
-	import type { DashboardLoad, LiveSnapshot } from '$lib/leaco/ops/live';
+	import type { DashboardLoad, LiveSnapshot, LiveState } from '$lib/leaco/ops/live';
+	import { opsFromAmplified } from '$lib/leaco/ops/fromAmplified';
+	import { withLand, type LandLayers } from '$lib/leaco/ops/landPlaces';
+	import { fetchLand } from './landRefresh';
 	import { agoText } from '$lib/leaco/ops/live';
 	import { needsContractor, needsSummary, withoutSetAside, type SetAside } from '$lib/leaco/ops/needs';
 	import { periodLabel, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
@@ -19,11 +22,41 @@
 	 * panel (Layers), and a sidebar with the time period, properties and what needs a
 	 * contractor. On phones the sidebar is a bottom sheet.
 	 */
-	let { ops, live, setAside }: { ops: OpsData; live: DashboardLoad['live']; setAside?: SetAside } = $props();
+	let {
+		ops: serverOps,
+		live: initialLive,
+		landVersion: initialLandVersion,
+		setAside
+	}: { ops: OpsData; live: DashboardLoad['live']; landVersion?: string; setAside?: SetAside } = $props();
+
+	// The server pulls Amplified every 15 min and re-reads the Dropbox map files every 5; an open
+	// page checks both each minute, so wells and land update without a reload. Land is downloaded
+	// only when it changed; the map keeps its view.
+	let live = $state<LiveState>(untrack(() => initialLive));
+	let land = $state.raw<LandLayers | null>(null);
+	let landVersion: string | null = untrack(() => initialLandVersion ?? null);
+	onMount(() => {
+		const tick = setInterval(async () => {
+			const got = await fetchLand(landVersion);
+			if (got) {
+				landVersion = got.version;
+				if (got.land) land = got.land;
+			}
+			if (serverOps.mode !== 'amplified') return;
+			try {
+				const res = await fetch('/dashboard/amplified');
+				if (res.ok) live = (await res.json()) as LiveState;
+			} catch {
+				/* keep the copy we have; try again next minute */
+			}
+		}, 60_000);
+		return () => clearInterval(tick);
+	});
 
 	const snap = $derived<LiveSnapshot | null>(live.status === 'ok' ? live.snapshot : live.status === 'error' ? live.snapshot : null);
+	const ops = $derived<OpsData>(withLand(serverOps.mode === 'amplified' && snap ? opsFromAmplified(snap, serverOps) : serverOps, land));
 	const dates = $derived(ops.dates);
-	let period = $state<Period>(presetPeriod('day', untrack(() => ops.dates.length)));
+	let period = $state<Period>(presetPeriod('day', untrack(() => serverOps.dates.length)));
 	const pText = $derived(periodLabel(dates, period));
 	const now = Date.now();
 	const needs = $derived(withoutSetAside(needsContractor(ops, period, snap, now, (i) => shortDay(dates[i])), setAside));
@@ -80,7 +113,7 @@
 					<li>
 						<button type="button" class:on={selectedProperty === key} aria-pressed={selectedProperty === key} onclick={() => pickProperty(selectedProperty === key ? null : key)}>
 							<b>{PROPERTIES[key].name}</b>
-							<span>{PROPERTIES[key].kind === 'operating' ? `${ops.assets.filter((a) => a.area === key).length} wells and injectors` : PROPERTIES[key].holding === 'owned' ? 'Owned land' : 'Planned land · ownership unconfirmed'}</span>
+							<span>{PROPERTIES[key].kind === 'operating' ? `${ops.assets.filter((a) => a.area === key).length} wells and injectors` : PROPERTIES[key].holding === 'owned' ? 'Owned land' : PROPERTIES[key].holding === 'sua' ? 'Surface use agreement' : 'Planned land'}</span>
 						</button>
 					</li>
 				{/each}

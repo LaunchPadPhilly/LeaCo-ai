@@ -166,6 +166,7 @@ export function opsFromAmplified(s: LiveSnapshot, land: LandLayers = NO_LAND): O
 		roadGaps: layers.roadGaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g as LonLat[] })),
 		// LeaCo's own map files are never committed; these come from the Dropbox KMZs the sync stores.
 		landFeatures: land.landFeatures,
+		landAreas: land.landAreas,
 		// Reconciliation checks a daily report's rows against its total; there are no reports here.
 		reconciliation: {},
 		source: 'Amplified Customer API (live) and NM OCD state well records (locations)'

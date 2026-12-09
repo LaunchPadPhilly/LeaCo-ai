@@ -34,6 +34,14 @@ export function locations(live: LiveSnapshot | null, issues: Locatable[]): Locat
 
 export const propertyOf = (i: Locatable): string => i.property ?? OTHER;
 
+/** The Amplified lease an issue's asset is on: a well's lease, a lease issue's own name, a tank's lease. */
+export function issueLease(assetKey: string, live: Pick<LiveSnapshot, 'wells' | 'leases' | 'tanks'> | null): string | null {
+	if (!live) return null;
+	if (assetKey.startsWith('LEASE:')) return live.leases.find((l) => l.customerAssetId === assetKey.slice(6))?.name ?? null;
+	if (assetKey.startsWith('TANK:')) return live.tanks?.find((t) => t.customerAssetId === assetKey.slice(5))?.leaseName ?? null;
+	return live.wells[assetKey]?.leaseName ?? null;
+}
+
 /** Issues that aren't about one asset have no lease line of their own. */
 export const leaseOf = (i: Locatable): string => i.lease ?? (i.assetKey === 'ALL' || i.assetKey === 'REPORTS' ? OTHER : NO_LEASE);
 
