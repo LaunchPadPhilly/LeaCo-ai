@@ -3,7 +3,12 @@ import { GROUPS, type DocGroup } from '$lib/leaco/documents/library';
 import { PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
 import reference from '$lib/leaco/reference/wells.json' with { type: 'json' };
 import { requireScopePage } from '$lib/server/auth/guards';
+import { NO_PROPERTY, propertySubject } from '$lib/leaco/documents/topics';
+import { wellNotices } from '$lib/leaco/wells/tests';
 import { loadLibrary, newestFirst, type LibraryDoc } from '$lib/server/leaco/documentLibrary';
+import { describe, storedDescriptions } from '$lib/server/leaco/topicSummaries';
+import { loadNotices } from '$lib/server/leaco/violationNotices';
+import { testsForWells } from '$lib/server/leaco/wellTests';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -69,6 +74,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 				)
 			: null;
 
+	// The board shows what the files say, not the files: each well's violations (from the parsed
+	// state notices) or last tests (read from the test files), otherwise Claude's description of
+	// that well's (or the property's) files in the group (`topicSummaries.ts`).
+	const described = board ? await describeBoard(board, group!) : null;
+
 	let list = null;
 	if (!board && (group || well || q || asList)) {
 		const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -103,8 +113,40 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		groups,
 		list,
 		filters: { group, area, well, q, list: asList },
-		board,
+		board: described,
 		properties: PROPERTY_KEYS.map((key) => ({ key, name: PROPERTIES[key].name })),
 		wellNames: Object.fromEntries([...shownWells].map((k) => [k, wellName.get(k) ?? k])) as Record<string, string>
 	};
 };
+
+type Board = NonNullable<ReturnType<typeof documentBoard>>;
+
+async function describeBoard(board: Board, group: DocGroup) {
+	const now = Date.now();
+	const wellKeys = board.flatMap((b) => b.wells.map((w) => w.key));
+	const [stored, notices, tests] = await Promise.all([
+		storedDescriptions({ group }).catch(() => new Map<string, { summary: string; points: string[] }>()),
+		group === 'violations' ? loadNotices().catch(() => null) : Promise.resolve(null),
+		group === 'tests' ? testsForWells(wellKeys).catch(() => null) : Promise.resolve(null)
+	]);
+	return board.map((b) => ({
+		key: b.key,
+		name: b.name,
+		land: b.land,
+		count: b.count,
+		wells: b.wells.map((w) => {
+			const listed = notices ? wellNotices(notices.found, notices.answered, w.key, now) : [];
+			const t = tests?.get(w.key);
+			return {
+				key: w.key,
+				name: w.name,
+				count: w.count,
+				notices: listed.length ? listed.map(({ inspection, inspected, answered, violations }) => ({ inspection, inspected, answered, violations })) : null,
+				tests: group === 'tests' ? { latest: (t?.tests.latest ?? []).map(({ type, date, result, why }) => ({ type, date, result, why })), unread: t?.unread ?? 0 } : null,
+				description: listed.length || group === 'tests' ? null : describe(stored, w.key, group, w.readable)
+			};
+		}),
+		general: { count: b.general.count, description: b.general.count ? describe(stored, b.key ? propertySubject(b.key) : NO_PROPERTY, group, b.general.readable) : null }
+	}));
+}
+

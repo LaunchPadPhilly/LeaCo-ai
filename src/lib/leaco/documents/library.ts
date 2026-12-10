@@ -145,3 +145,10 @@ const PROPERTY_WORDS: [string, RegExp][] = [
 export function propertiesInPath(path: string): string[] {
 	return PROPERTY_WORDS.filter(([, re]) => re.test(path)).map(([key]) => key);
 }
+
+/** Does this text name the well (by name and number, or API number)? For picking a long file's pages about one well. */
+export function mentionsWell(text: string, key: string, matchers: Matcher[]): boolean {
+	const m = matchers.find((x) => x.key === key);
+	if (!m) return false;
+	return Boolean((m.name && m.name.test(normalizeName(text))) || (m.api && m.api.test(text)));
+}
