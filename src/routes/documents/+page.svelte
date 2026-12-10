@@ -10,8 +10,8 @@
 	const groupTitle = (key: string | null) => GROUPS.find((g) => g.key === key)?.title ?? 'Other files';
 
 	/** A link to this page with some filters changed (null removes one); the page number resets. */
-	function href(change: Partial<{ g: string | null; loc: string | null; well: string | null; q: string | null; page: number | null }>) {
-		const next: Record<string, string | number | null> = { g: f.group, loc: f.area, well: f.well, q: f.q || null, page: null, ...change };
+	function href(change: Partial<{ g: string | null; loc: string | null; well: string | null; q: string | null; list: number | null; page: number | null }>) {
+		const next: Record<string, string | number | null> = { g: f.group, loc: f.area, well: f.well, q: f.q || null, list: f.list ? 1 : null, page: null, ...change };
 		const p = new URLSearchParams();
 		for (const [k, v] of Object.entries(next)) if (v !== null && v !== '') p.set(k, String(v));
 		return p.size ? `?${p}` : '/documents';
@@ -27,10 +27,25 @@
 		FAILED: 'Couldn’t be read'
 	};
 
+	const areaName = (key: string | null) => (key === 'none' ? 'Not tied to a property' : (data.properties.find((p) => p.key === key)?.name ?? null));
 	const heading = $derived(
-		[f.group ? groupTitle(f.group) : null, f.well ? (data.wellNames[f.well] ?? f.well) : null, f.q ? `“${f.q}”` : null].filter(Boolean).join(' · ')
+		[f.group ? groupTitle(f.group) : null, f.list ? areaName(f.area) : null, f.well ? (data.wellNames[f.well] ?? f.well) : null, f.q ? `“${f.q}”` : null]
+			.filter(Boolean)
+			.join(' · ')
 	);
+	const boardTotal = $derived(data.groups.find((g) => g.key === f.group)?.count ?? 0);
 </script>
+
+{#snippet files(list: { id: string; name: string; kind: string; modifiedAt: string | null; extraction: string }[])}
+	<ul class="flist">
+		{#each list as d (d.id)}
+			<li>
+				<a href="/documents/{d.id}">{d.name}</a>
+				<span class="ops-num lbl">{dateText(d.modifiedAt)}</span>
+			</li>
+		{/each}
+	</ul>
+{/snippet}
 
 <svelte:head>
 	<title>Documents · {appConfig.displayName}</title>
@@ -59,13 +74,59 @@
 			<p class="banner" role="status">{data.problem}</p>
 		{:else}
 			<nav class="chips" aria-label="Property">
-				<a class="chip" href={href({ loc: null })} aria-current={f.area === null ? 'true' : undefined}>All properties</a>
+				<a class="chip" href={href({ loc: null, list: null })} aria-current={f.area === null ? 'true' : undefined}>All properties</a>
 				{#each data.properties as p (p.key)}
-					<a class="chip" href={href({ loc: p.key })} aria-current={f.area === p.key ? 'true' : undefined}>{p.name}</a>
+					<a class="chip" href={href({ loc: p.key, list: null })} aria-current={f.area === p.key ? 'true' : undefined}>{p.name}</a>
 				{/each}
 			</nav>
 
-			{#if !data.list}
+			{#if data.board}
+				<div class="bhead">
+					<div>
+						<a class="back" href={href({ g: null, loc: null })}>All documents</a>
+						<h2>{groupTitle(f.group)}</h2>
+					</div>
+					<span class="lbl">{boardTotal === 1 ? '1 file' : `${boardTotal} files`} · by property and well, newest first</span>
+				</div>
+				<div class="board" class:single={f.area !== null}>
+					{#each data.board.filter((b) => b.count) as b (b.key ?? 'none')}
+						<section class="group" aria-labelledby="b-{b.key ?? 'none'}">
+							<div class="ghead">
+								<h3 id="b-{b.key ?? 'none'}">{b.name}{#if b.land}<span class="lbl"> · land</span>{/if}</h3>
+								<span class="ops-num gcount">{b.count}</span>
+								{#if f.area === null && b.key}
+									<a class="solo" href={href({ loc: b.key })} aria-label="Show only {b.name}">Show only</a>
+								{/if}
+							</div>
+							<div class="gbody">
+								{#each b.wells as w (w.key)}
+									<div class="sub">
+										<h4><a href="/wells/{encodeURIComponent(w.key)}">{w.name}</a> <span class="ops-num lbl">{w.count}</span></h4>
+										{@render files(w.files)}
+										{#if w.count > w.files.length}<a class="all" href={href({ well: w.key, loc: null })}>See all {w.count}</a>{/if}
+									</div>
+								{/each}
+								{#if b.general.count}
+									<div class="sub">
+										{#if b.key}<h4>{b.wells.length ? 'About the property, no one well' : 'About the property'} <span class="ops-num lbl">{b.general.count}</span></h4>{/if}
+										{@render files(b.general.files)}
+										{#if b.general.count > b.general.files.length}<a class="all" href={href({ loc: b.key ?? 'none', list: 1 })}>See all {b.general.count}</a>{/if}
+									</div>
+								{/if}
+								{#if b.count > 1 && b.wells.length}
+									<a class="all boxall" href={href({ loc: b.key ?? 'none', list: 1 })}>All {b.count} files for {b.name}, newest first</a>
+								{/if}
+							</div>
+						</section>
+					{/each}
+					{#each data.board.filter((b) => !b.count) as b (b.key ?? 'none')}
+						<section class="group clear" aria-label="{b.name}: no files">
+							<b>{b.name}</b>{#if b.land}<span class="lbl"> · land</span>{/if}
+							<span class="lbl end">No files</span>
+						</section>
+					{/each}
+				</div>
+			{:else if !data.list}
 				<ul class="grid">
 					{#each data.groups as g (g.key)}
 						<li>
@@ -87,7 +148,7 @@
 				<section class="card list" aria-labelledby="list-h">
 					<div class="lhead">
 						<div>
-							<a class="back" href={href({ g: null, well: null, q: null })}>All documents</a>
+							<a class="back" href={f.group && (f.list || f.well) ? href({ well: null, q: null, list: null, loc: f.list ? null : f.area }) : href({ g: null, well: null, q: null, list: null })}>{f.group && (f.list || f.well) ? groupTitle(f.group) : 'All documents'}</a>
 							<h2 id="list-h">{heading}</h2>
 						</div>
 						<span class="lbl">{data.list.total === 1 ? '1 file' : `${data.list.total} files`}, newest first</span>
@@ -292,6 +353,150 @@
 	.lbl {
 		font-size: 13px;
 		color: var(--ops-muted);
+	}
+
+	.bhead {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-end;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.bhead h2 {
+		margin-top: 4px;
+		font-size: 22px;
+		font-weight: 700;
+	}
+
+	.board {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+		gap: 16px;
+		align-items: start;
+	}
+
+	.board.single {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.group {
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		overflow: hidden;
+		min-width: 0;
+	}
+
+	.ghead {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 14px 16px 12px;
+	}
+
+	.ghead h3 {
+		flex: 1;
+		min-width: 0;
+		font-size: 18px;
+		font-weight: 650;
+		letter-spacing: -0.01em;
+	}
+
+	.gcount {
+		min-width: 28px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--ops-bg);
+		text-align: center;
+		font-weight: 700;
+		color: var(--ops-ink-2);
+	}
+
+	.solo {
+		display: inline-flex;
+		align-items: center;
+		min-height: 40px;
+		padding: 0 4px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-accent);
+	}
+
+	.sub {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 10px 16px 12px;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.sub h4 {
+		font-size: 14px;
+		font-weight: 600;
+	}
+
+	.sub h4 a {
+		color: var(--ops-ink);
+	}
+
+	.flist {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.flist li {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		font-size: 14px;
+	}
+
+	.flist li a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: var(--ops-accent);
+	}
+
+	.flist li .lbl {
+		flex: none;
+	}
+
+	.all {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-accent);
+	}
+
+	.boxall {
+		display: block;
+		padding: 10px 16px 14px;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.group.clear {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 12px 16px;
+		font-size: 15px;
+	}
+
+	.group.clear .end {
+		margin-left: auto;
+	}
+
+	@media (min-width: 721px) {
+		.board:not(.single) .gbody {
+			max-height: 520px;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
 	}
 
 	.foot {

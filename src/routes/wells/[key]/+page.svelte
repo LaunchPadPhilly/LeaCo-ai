@@ -11,6 +11,7 @@
 	import { shortDay } from '$lib/leaco/ops/period';
 	import { durationText, lastVsBefore, runtimeBand } from '$lib/leaco/wells/detail';
 	import { checkInText, openFor, readingTimeText, STATE } from '$lib/leaco/wells/list';
+import { TEST_LABEL } from '$lib/leaco/wells/tests';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -70,6 +71,7 @@
 
 	const jump = $derived(
 		[
+			['compliance', 'Tests and notices'],
 			['runtime', isInjector ? 'Water' : 'Runtime'],
 			['runstop', 'Run and stop history'],
 			...(isInjector && data.reportDays ? [['daybyday', 'Day by day']] : []),
@@ -115,6 +117,7 @@
 		return () => m.removeEventListener('change', sync);
 	});
 	let folded = $state<Record<string, boolean>>({
+		compliance: false,
 		runtime: false,
 		runstop: false,
 		daybyday: false,
@@ -129,6 +132,27 @@
 		ids: true
 	});
 	const openCount = $derived(openIssues.length);
+
+	// ---------- tests and state notices
+	const RESULT: Record<string, { word: string; tone: string }> = {
+		passed: { word: 'Passed', tone: 'good' },
+		failed: { word: 'Failed', tone: 'danger' },
+		unknown: { word: 'Result not on file', tone: 'none' }
+	};
+	const comp = $derived(data.compliance);
+	const latestOf = (type: string) => comp.tests.latest.find((t) => t.type === type) ?? null;
+	const testTypes = $derived(['bradenhead', 'mit', ...(latestOf('other') ? ['other'] : [])] as ('bradenhead' | 'mit' | 'other')[]);
+	const earlier = $derived(comp.tests.history.filter((t) => !comp.tests.latest.some((l) => l.type === t.type && l.date === t.date && l.result === t.result)));
+	let allTests = $state(false);
+	const openNotices = $derived(comp.notices?.filter((n) => !n.answered) ?? []);
+	const complianceSub = $derived.by(() => {
+		const parts: string[] = [];
+		const newest = [...comp.tests.latest].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
+		if (newest?.date) parts.push(`Last tested ${shortDate(newest.date)}`);
+		if (comp.notices) parts.push(openNotices.length ? `${openNotices.length} notice${openNotices.length === 1 ? '' : 's'} not answered` : comp.notices.length ? 'Notices answered' : 'No state notices');
+		return parts.join(' · ') || 'No tests on file';
+	});
+	const complianceTone = $derived(comp.tests.latest.some((t) => t.result === 'failed') || openNotices.length ? 'tone-danger' : '');
 	const readingsSub = $derived(
 		isInjector
 			? `Injection ${num(data.live?.injectionPressure, ' psi')} · as of ${checkInText(data.live?.injectionPressureAt ?? null, data.now)}`
@@ -269,6 +293,80 @@
 
 		<div class="cols">
 			<div class="main">
+				<section id="compliance" class="card" class:folded={folded.compliance} aria-labelledby="compliance-h">
+					<div class="chead">
+						{@render title('compliance', 'Tests and state notices', complianceSub, complianceTone)}
+						<span class="lbl">Read from LeaCo’s test forms and the state’s letters</span>
+					</div>
+					<div class="tests">
+						{#each testTypes as type (type)}
+							{@const t = latestOf(type)}
+							<div class="test">
+								<span class="lbl strong">Last {type === 'mit' ? 'MIT' : TEST_LABEL[type].toLowerCase()}</span>
+								{#if t}
+									<b class="ops-num">{t.date ? shortDate(t.date) : 'Date not given'}</b>
+									<span class="result tone-{RESULT[t.result].tone}">{RESULT[t.result].word}</span>
+									<p>{t.why}</p>
+									{#if t.readings}<p class="lbl">{t.readings}</p>{/if}
+									{#if t.file}<a class="lbl src" href="/documents/{t.file.id}">{t.file.name}</a>{/if}
+								{:else}
+									<b class="dim">None on file</b>
+								{/if}
+							</div>
+						{/each}
+					</div>
+					{#if !comp.reading && comp.files}
+						<p class="lbl">{comp.files} test file{comp.files === 1 ? '' : 's'} name this well, but test files aren’t read on this site yet.</p>
+					{:else if comp.unread}
+						<p class="lbl">Still reading {comp.unread} of this well’s {comp.files} test files; the rest show up within the hour.</p>
+					{:else if !comp.files}
+						<p class="lbl">No pressure-test files in LeaCo’s Dropbox name this well or its API number.</p>
+					{/if}
+					{#if earlier.length}
+						<div>
+							<span class="lbl strong">Earlier tests</span>
+							<ul class="tlist">
+								{#each allTests ? earlier : earlier.slice(0, 3) as t, i (i)}
+									<li>
+										<span class="ops-num dim">{t.date ? shortDate(t.date) : 'No date'}</span>
+										<span><b>{t.type === 'mit' ? 'MIT' : TEST_LABEL[t.type]}</b> · <span class="tone-{RESULT[t.result].tone}">{RESULT[t.result].word}</span> · {t.why}</span>
+									</li>
+								{/each}
+							</ul>
+							{#if earlier.length > 3}
+								<button type="button" class="morenotes" aria-expanded={allTests} onclick={() => (allTests = !allTests)}>{allTests ? 'Show fewer' : `Show all ${earlier.length}`}</button>
+							{/if}
+						</div>
+					{/if}
+					<div>
+						<span class="lbl strong">State notices of violation</span>
+						{#if comp.notices === null}
+							<p class="lbl">The state’s notices couldn’t be read just now.</p>
+						{:else if comp.notices.length === 0}
+							<p class="lbl">None on file for this {isInjector ? 'injector' : 'well'}.</p>
+						{:else}
+							<ul class="nlist">
+								{#each comp.notices as n (n.inspection)}
+									<li>
+										<span class="ops-num dim">{n.inspected ? shortDate(n.inspected) : 'No date'}</span>
+										<span class="pill {n.answered ? 'resolved' : 'open'}">{n.answered ? 'Answered' : 'Not answered'}</span>
+										<span>
+											{#each n.violations as v, j (j)}
+												<span class="viol">
+													<b>{v.title}</b>{#if v.remark} ({v.remark.toLowerCase()}){/if}{#if v.due} · <span class:tone-danger={v.overdue}>{v.overdue ? 'was due' : 'due'} {shortDate(v.due)}{v.overdue ? ', overdue' : ''}</span>{/if}
+												</span>
+											{:else}
+												<span class="viol">Violation not itemised in the letter</span>
+											{/each}
+											<span class="lbl">Inspection {n.inspection}{#if n.file} · {n.file}{/if}</span>
+										</span>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				</section>
+
 				<section id="runtime" class="card" class:folded={folded.runtime} aria-labelledby="runtime-h">
 					<div class="chead">
 						<div>
@@ -1260,6 +1358,67 @@
 		margin-top: 4px;
 	}
 
+	.tests {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+		gap: 10px;
+	}
+
+	.test {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 10px 14px;
+		border-radius: 8px;
+		background: var(--ops-bg);
+		font-size: 14px;
+	}
+
+	.test b.ops-num {
+		font-size: 18px;
+	}
+
+	.test .result {
+		font-weight: 600;
+	}
+
+	.test p {
+		margin: 4px 0 0;
+	}
+
+	.test .src {
+		margin-top: 4px;
+		color: var(--ops-accent);
+		overflow-wrap: anywhere;
+	}
+
+	.tlist,
+	.nlist {
+		list-style: none;
+		margin: 6px 0 0;
+		padding: 0;
+		display: grid;
+		gap: 8px;
+		font-size: 14px;
+	}
+
+	.tlist li {
+		display: grid;
+		grid-template-columns: 96px 1fr;
+		gap: 10px;
+	}
+
+	.nlist li {
+		display: grid;
+		grid-template-columns: 96px auto 1fr;
+		gap: 10px;
+		align-items: baseline;
+	}
+
+	.viol {
+		display: block;
+	}
+
 	.pnotes {
 		list-style: none;
 		margin: 0;
@@ -1339,6 +1498,12 @@
 
 	/* Phones: the "Well detail, phone" artboard. */
 	@media (max-width: 640px) {
+		.tlist li,
+		.nlist li {
+			grid-template-columns: 1fr;
+			gap: 2px;
+		}
+
 		.body {
 			padding-top: 8px;
 			gap: 12px;

@@ -326,6 +326,7 @@ model Document {
   places         DocumentPlace[]
   summary        DocumentSummary?
   mapSuggestion  MapFileSuggestion?
+  testRead       DocumentTest?
 
   @@unique([source, sourceFileId])
   @@index([status, folder])
@@ -383,6 +384,20 @@ enum MapSuggestionDecision {
   PENDING
   ADDED
   IGNORED
+}
+
+/// The pressure tests a stored file records (bradenhead tests, MITs), read once per file version by
+/// Claude for the well page (`src/lib/server/leaco/wellTests.ts`). An empty list means the file was read
+/// and records no test, or could not be read; either way it is read again only when it changes.
+model DocumentTest {
+  documentId String   @id
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// The file version it was read from (content hash, or last change time).
+  version    String   @db.VarChar(120)
+  /// [{ type, date, result, why, readings, well }] (ReadTest in `src/lib/leaco/wells/tests.ts`).
+  tests      Json
+  model      String   @db.VarChar(40)
+  createdAt  DateTime @default(now())
 }
 
 /// Text of one page (PDF) or one section (other kinds are a single page 1).
