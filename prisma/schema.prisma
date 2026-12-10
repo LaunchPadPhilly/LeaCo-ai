@@ -404,6 +404,8 @@ enum LeacoIssueKind {
   OIL_SPIKE
   /// A tank reads above the rule's share of its capacity (above 100%: a gauge or setup error).
   TANK_OVERFULL
+  /// A state notice of violation (NM OCD) with no response on file yet.
+  VIOLATION
 }
 
 enum LeacoIssueStatus {

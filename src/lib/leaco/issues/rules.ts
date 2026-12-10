@@ -16,7 +16,8 @@ export const RULE_KEYS = [
 	'water_drop',
 	'report_late',
 	'oil_spike',
-	'tank_overfull'
+	'tank_overfull',
+	'violation_notice'
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
 
@@ -27,7 +28,7 @@ export type Rules = Record<RuleKey, Rule>;
 
 export type RuleDef = {
 	key: RuleKey;
-	group: 'wells' | 'injectors' | 'production';
+	group: 'wells' | 'injectors' | 'production' | 'state';
 	title: string;
 	/** "Open an issue after {n} hours shut down", with {n} replaced by the threshold field. */
 	sentence: string;
@@ -194,6 +195,17 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		max: 150,
 		help: 'Above 100% is not physically possible: it means a bad gauge or a wrong tank setup in Amplified, and the lease’s oil figures are suspect until it is fixed. Set it lower to hear about tanks that need hauling.',
 		default: { enabled: true, threshold: 100, option: null }
+	},
+	violation_notice: {
+		key: 'violation_notice',
+		group: 'state',
+		title: 'The state sends a notice of violation',
+		sentence: 'Open an issue for each well with a state notice that has no response on file',
+		unit: null,
+		min: 0,
+		max: 0,
+		help: 'Read from the NMOCD Pre Enforcement Notification emails the Dropbox sync stores. It closes by itself once a response names the notice: a file with “response” in its name (like the response decks with a photo per notice) or a reply email. Answered some other way? Archive it.',
+		default: { enabled: true, threshold: null, option: null }
 	}
 };
 
