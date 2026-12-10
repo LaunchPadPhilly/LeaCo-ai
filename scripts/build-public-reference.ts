@@ -8,8 +8,9 @@
  * Only PUBLIC fields are copied: state-record identity and location (NM OCD), and public map
  * layers (U.S. Census TIGER state line and routes, BLM Crawford Ranch outline). Plus each well's
  * Amplified link from the reviewed ID worksheet. Never copied: daily-report volumes, pumper
- * notes, prices, the LeaCo KMZ (Winkler Ranch and its planned features, Oncor, ONEOK), the XRI
- * supply area, or asset-list notes.
+ * notes, prices, the LeaCo KMZ (Winkler Ranch and its planned features, Oncor, ONEOK), or
+ * asset-list notes. (The XRI supply area's outline is the public BLM township T26S R37E, committed
+ * separately in reference/xri-supply.json, not copied from the private files.)
  *
  * public-records.json holds the map's "Public records (~5 mi)" layers, taken from the reference
  * LeaCo Map (data/private/prototype/leaco_map.html, which embeds them): NM OCD wells, Texas RRC
