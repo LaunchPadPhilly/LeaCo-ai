@@ -126,3 +126,22 @@ export function wellsInPath(path: string, matchers: Matcher[]): string[] {
 export function wellsInText(text: string, matchers: Matcher[]): string[] {
 	return matchers.filter((m) => m.api && m.api.test(text)).map((m) => m.key);
 }
+
+// --- Properties ---------------------------------------------------------------------
+
+/**
+ * The property a path names outright: its name or the short name LeaCo's files use for it
+ * ("MLMU", "EEU", "RYU", a Rhodes or Wills lease, "Winkler", "Crawford"). Used for files about
+ * a property that name no single well; a file naming wells also belongs to their properties.
+ */
+const PROPERTY_WORDS: [string, RegExp][] = [
+	['mlmu', /myers[\s_-]*langlie|(?:^|[^a-z])mlmu(?:[^a-z]|$)/i],
+	['eeu', /east[\s_-]*eumont|(?:^|[^a-z])eeu(?:[^a-z]|$)/i],
+	['rw', /rhodes|(?:^|[^a-z])wills(?:[^a-z]|$)|(?:^|[^a-z])ryu(?:[^a-z]|$)/i],
+	['winkler', /winkler/i],
+	['crawford', /crawford/i]
+];
+
+export function propertiesInPath(path: string): string[] {
+	return PROPERTY_WORDS.filter(([, re]) => re.test(path)).map(([key]) => key);
+}
