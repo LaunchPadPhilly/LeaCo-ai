@@ -324,10 +324,27 @@ model Document {
   removedAt      DateTime?
   pages          DocumentPage[]
   places         DocumentPlace[]
+  summary        DocumentSummary?
 
   @@unique([source, sourceFileId])
   @@index([status, folder])
   @@index([parentId])
+}
+
+/// Claude's plain-words summary of a stored file, for the Documents file page ("What's in this
+/// file"). Written the first time someone opens the file; written again when the file changes.
+model DocumentSummary {
+  documentId String   @id
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// The file version it was written from (content hash, or last change time); another value means rewrite.
+  version    String   @db.VarChar(120)
+  summary    String
+  /// Short key facts: wells, dates, deadlines, amounts, who.
+  facts      String[]
+  /// Pages read, when a long file was read only in part.
+  pagesRead  Int
+  model      String   @db.VarChar(40)
+  createdAt  DateTime @default(now())
 }
 
 /// Text of one page (PDF) or one section (other kinds are a single page 1).
@@ -404,6 +421,8 @@ enum LeacoIssueKind {
   OIL_SPIKE
   /// A tank reads above the rule's share of its capacity (above 100%: a gauge or setup error).
   TANK_OVERFULL
+  /// A state notice of violation (NM OCD) with no response on file yet.
+  VIOLATION
 }
 
 enum LeacoIssueStatus {

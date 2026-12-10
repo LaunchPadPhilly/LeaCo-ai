@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
-import { isAdmin, requireAdminApi } from '$lib/server/auth/guards';
+import { hasGrantedScope, isAdmin, requireAdminApi } from '$lib/server/auth/guards';
 import { issueLease, locations } from '$lib/leaco/issues/locations';
 import { PROPERTIES } from '$lib/leaco/ops/properties';
 import { readLiveSnapshot } from '$lib/server/leaco/amplifiedSync';
@@ -41,6 +41,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		rules,
 		locations: locations(snapshot, issues),
 		canChange,
+		// State notices link to their files on the Documents tab, which needs the documents grant.
+		canReadDocs: hasGrantedScope(locals.user, 'DOCUMENTS_READ'),
 		threads,
 		contractors,
 		texting: { sms: textingConfigured(), claude: draftingConfigured(), trial: canChange && (await textingTrial()) }

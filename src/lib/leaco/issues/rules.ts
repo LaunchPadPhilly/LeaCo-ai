@@ -16,7 +16,8 @@ export const RULE_KEYS = [
 	'water_drop',
 	'report_late',
 	'oil_spike',
-	'tank_overfull'
+	'tank_overfull',
+	'violation_notice'
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
 
@@ -27,7 +28,7 @@ export type Rules = Record<RuleKey, Rule>;
 
 export type RuleDef = {
 	key: RuleKey;
-	group: 'wells' | 'injectors' | 'production';
+	group: 'wells' | 'injectors' | 'production' | 'state';
 	title: string;
 	/** "Open an issue after {n} hours shut down", with {n} replaced by the threshold field. */
 	sentence: string;
@@ -100,11 +101,11 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		key: 'well_dormant',
 		group: 'wells',
 		title: 'A well or injector has been off for a long time',
-		sentence: 'Stop raising shut-down, idle and not-taking-water issues after {n} days without running',
+		sentence: 'Take a well or injector off the Issues page after {n} days without running',
 		unit: 'days',
 		min: 7,
 		max: 30,
-		help: 'A well that hasn’t run (or an injector that hasn’t taken water) for this long is most likely off on purpose. Its open issues close with that reason, and come back if it runs again and stops. Offline devices, tickets and notes still raise issues.',
+		help: 'A well that hasn’t run (or an injector that hasn’t taken water) for this long is most likely off on purpose, so it raises no issues at all: not shut down, idle, offline device, ticket or note. Days with no reading count as not running, except for an injector that still shows injection pressure (it may be taking unmetered water). Its open issues close with that reason, and issues come back if it runs again.',
 		default: { enabled: true, threshold: 30, option: null }
 	},
 	injector_stuck: {
@@ -194,6 +195,17 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		max: 150,
 		help: 'Above 100% is not physically possible: it means a bad gauge or a wrong tank setup in Amplified, and the lease’s oil figures are suspect until it is fixed. Set it lower to hear about tanks that need hauling.',
 		default: { enabled: true, threshold: 100, option: null }
+	},
+	violation_notice: {
+		key: 'violation_notice',
+		group: 'state',
+		title: 'The state sends a notice of violation',
+		sentence: 'Open an issue for each well with a state notice that has no response on file',
+		unit: null,
+		min: 0,
+		max: 0,
+		help: 'Read from the NMOCD Pre Enforcement Notification emails the Dropbox sync stores. It closes by itself once a response names the notice: a file with “response” in its name (like the response decks with a photo per notice) or a reply email. Answered some other way? Archive it.',
+		default: { enabled: true, threshold: null, option: null }
 	}
 };
 

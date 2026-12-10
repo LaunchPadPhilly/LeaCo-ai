@@ -4,10 +4,14 @@ import { injectorPeriod, wellStatus } from '$lib/leaco/ops/status';
 import { currentSince, fitPoints, neighbours, runEvents, shutdownsSince } from '$lib/leaco/wells/detail';
 import { dailyStatus, lastDays } from '$lib/leaco/wells/history';
 import { byName, wellRows } from '$lib/leaco/wells/list';
-import { isAdmin } from '$lib/server/auth/guards';
+import { pumperNotes } from '$lib/leaco/wells/notes';
+import { GROUPS } from '$lib/leaco/documents/library';
+import { hasGrantedScope, isAdmin } from '$lib/server/auth/guards';
+import { documentsForWell } from '$lib/server/leaco/documentLibrary';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
 import { issuesForAsset, refreshIssues } from '$lib/server/leaco/issues';
 import { statusHistory } from '$lib/server/leaco/statusHistory';
+import { notesForWell } from '$lib/server/leaco/wellNotes';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -38,10 +42,19 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const shown = Math.max(14, ops?.dates.length ?? 0);
 	const days = lastDays(shown, now);
 	const since30 = now - 30 * 86_400_000;
-	const [events, issues] = await Promise.all([
+	// Dropbox files about this well, only for people granted documents:read (as on /documents).
+	const canReadDocs = hasGrantedScope(locals.user, 'DOCUMENTS_READ');
+	const [events, issues, files, noteHistory] = await Promise.all([
 		statusHistory(key, new Date(Math.min(Date.parse(`${days[0]}T00:00:00Z`), since30))).catch(() => []),
-		issuesForAsset(key).catch(() => [])
+		issuesForAsset(key).catch(() => []),
+		canReadDocs ? documentsForWell(key).catch(() => null) : Promise.resolve(null),
+		// Every pumper note Amplified holds for the well (it keeps the history; nothing is stored here).
+		live ? notesForWell(live.customerAssetId) : Promise.resolve(null)
 	]);
+	const pumper = pumperNotes(
+		noteHistory,
+		live?.latestNote ?? (asset?.pumperNote ? { text: asset.pumperNote, at: null, author: null } : null)
+	);
 
 	const open = issues.filter((i) => i.status === 'OPEN' || i.status === 'CONTRACTOR_SENT');
 	const rows = wellRows(ops, snap, open, now);
@@ -168,7 +181,20 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		reportDays,
 		production,
 		notes,
+		pumper,
 		issues,
+		documents: files
+			? {
+					total: files.length,
+					// Each group's newest few; files that fit no group come last as "Other files".
+					groups: [...GROUPS.map((g) => ({ key: g.key as string | null, title: g.title })), { key: null, title: 'Other files' }]
+						.map((g) => {
+							const all = files.filter((f) => f.group === g.key);
+							return { ...g, count: all.length, files: all.slice(0, 4).map((f) => ({ id: f.id, name: f.name, modifiedAt: f.modifiedAt })) };
+						})
+						.filter((g) => g.count)
+				}
+			: null,
 		map: { width: MAP_W, height: MAP_H, points }
 	};
 };

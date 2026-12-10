@@ -40,7 +40,8 @@ export const KIND_RULE: Record<IssueKind, RuleKey> = {
 	BAD_GAUGE: 'injector_bad_gauge',
 	NOTE_CONFLICT: 'well_note_conflict',
 	OIL_SPIKE: 'oil_spike',
-	TANK_OVERFULL: 'tank_overfull'
+	TANK_OVERFULL: 'tank_overfull',
+	VIOLATION: 'violation_notice'
 };
 
 const RECENT_DAYS = 3;
