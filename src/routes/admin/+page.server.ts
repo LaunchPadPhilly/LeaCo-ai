@@ -1,6 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import { prisma } from '$lib/server/prisma';
-import { requireAdminApi } from '$lib/server/auth/guards';
+import { requireAdminApi, requireMapManagerApi } from '$lib/server/auth/guards';
 import { createAgentToken } from '$lib/server/mcp/agentTokens';
 import { allScopes, isMcpScope, scopeToWireFormat } from '$lib/server/mcp/scopes';
 import { sendInviteEmail } from '$lib/server/email';
@@ -180,20 +180,39 @@ export const load: PageServerLoad = async ({ url }) => {
  * (to pick from), and how many shapes each chosen file puts on the map.
  */
 async function mapScreen() {
-	const [files, sources, { land }] = await Promise.all([
+	const [files, shapes, sources, { land }] = await Promise.all([
 		prisma.document.findMany({
 			where: { kind: 'KMZ', status: 'ACTIVE' },
-			select: { path: true, _count: { select: { places: true } } },
-			orderBy: { path: 'asc' }
+			select: { id: true, path: true, modifiedAt: true, firstSeenAt: true, _count: { select: { places: true } } }
+		}),
+		// Lines and polygons per file: a file of only pins holds no land outlines.
+		prisma.documentPlace.groupBy({
+			by: ['documentId'],
+			where: { geometryType: { not: 'Point' }, document: { kind: 'KMZ', status: 'ACTIVE' } },
+			_count: { _all: true }
 		}),
 		mapSources(),
 		loadLand()
 	]);
+	const shapeCount = new Map(shapes.map((s) => [s.documentId, s._count._all]));
 	const drawn = new Map<string, number>();
 	for (const a of land.landAreas) drawn.set(a.file, (drawn.get(a.file) ?? 0) + 1);
+	const time = (d: Date | null) => d?.getTime() ?? 0;
 	return {
 		sources,
-		files: files.map((f) => ({ path: f.path, places: f._count.places, used: inSources(f.path, sources), drawn: drawn.get(f.path) ?? 0 }))
+		// Newest first, so a file that just arrived is at the top.
+		files: files
+			.sort((a, b) => time(b.modifiedAt) - time(a.modifiedAt) || a.path.localeCompare(b.path))
+			.map((f) => ({
+				path: f.path,
+				places: f._count.places,
+				shapes: shapeCount.get(f.id) ?? 0,
+				used: inSources(f.path, sources),
+				listed: sources.some((s) => s.toLowerCase() === f.path.toLowerCase()),
+				drawn: drawn.get(f.path) ?? 0,
+				modifiedAt: f.modifiedAt?.toISOString() ?? null,
+				firstSeenAt: f.firstSeenAt.toISOString()
+			}))
 	};
 }
 
@@ -207,7 +226,7 @@ const mapSourcesInput = z
 export const actions: Actions = {
 	// --- Map screen ---
 	setMapSources: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requireMapManagerApi(locals.user).id;
 		const parsed = mapSourcesInput.safeParse((await request.formData()).get('sources') ?? '');
 		if (!parsed.success) return fail(400, { screen: 'map', message: `List up to ${MAP_SOURCES_MAX} paths, one per line, each under 300 characters.` });
 		await setMapSources(parsed.data, actingUserId);

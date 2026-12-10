@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { landFromPlaces, NO_LAND, type LandLayers } from '$lib/leaco/ops/landPlaces';
+import { landFromPlaces, NO_LAND, type LandLayers, type PlaceRow } from '$lib/leaco/ops/landPlaces';
 import { prisma } from '$lib/server/prisma';
 import { mapSources } from '$lib/server/settings';
 
@@ -20,27 +20,27 @@ const EMPTY: LandCopy = { land: NO_LAND, version: 'none' };
 let cached: { at: number; copy: LandCopy } | null = null;
 let reading: Promise<LandCopy> | null = null;
 
+/** Every stored placemark of the map files still in Dropbox, with its file (the map's raw input). */
+export async function readPlaceRows(): Promise<PlaceRow[]> {
+	const rows = await prisma.documentPlace.findMany({
+		where: { document: { kind: 'KMZ', status: 'ACTIVE' } },
+		select: {
+			name: true,
+			description: true,
+			kmlFolder: true,
+			geometryType: true,
+			latitude: true,
+			longitude: true,
+			coordinates: true,
+			document: { select: { path: true, modifiedAt: true } }
+		}
+	});
+	return rows.map(({ document, ...p }) => ({ ...p, path: document.path, modifiedAt: document.modifiedAt }));
+}
+
 async function read(): Promise<LandCopy> {
-	const [rows, sources] = await Promise.all([
-		prisma.documentPlace.findMany({
-			where: { document: { kind: 'KMZ', status: 'ACTIVE' } },
-			select: {
-				name: true,
-				description: true,
-				kmlFolder: true,
-				geometryType: true,
-				latitude: true,
-				longitude: true,
-				coordinates: true,
-				document: { select: { path: true, modifiedAt: true } }
-			}
-		}),
-		mapSources()
-	]);
-	const land = landFromPlaces(
-		rows.map(({ document, ...p }) => ({ ...p, path: document.path, modifiedAt: document.modifiedAt })),
-		sources
-	);
+	const [rows, sources] = await Promise.all([readPlaceRows(), mapSources()]);
+	const land = landFromPlaces(rows, sources);
 	// A short fingerprint of what's drawn, so an open page only downloads the land when it changed.
 	const version = createHash('sha1').update(JSON.stringify(land)).digest('hex').slice(0, 16);
 	return { land, version };
