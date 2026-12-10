@@ -45,7 +45,10 @@ export const inSet = (state: WellState, set: StateSet): boolean => {
 	return !s || s.includes(state);
 };
 
-export type WellNote = { text: string; kind: 'issue' | 'ticket' };
+export type WellNote = { text: string; kind: 'issue' | 'ticket' | 'dormant' };
+
+/** Wells the dormant rule treats as off on purpose (dormantWells), and the rule's days. */
+export type Dormant = { keys: ReadonlySet<string>; days: number };
 
 export type WellRow = {
 	key: string;
@@ -62,6 +65,8 @@ export type WellRow = {
 	/** Where checkIn came from: the device itself, or (injectors) its casing sensor or pressure reading. */
 	checkInSource: CheckInSource | null;
 	note: WellNote | null;
+	/** Off for at least this many days (the dormant rule), so its issues stay off the Issues page; else null. */
+	dormantDays: number | null;
 	lon: number | null;
 	lat: number | null;
 };
@@ -79,7 +84,7 @@ export function openFor(firstSeenAt: string, now: number): string {
 	return days < 1 ? 'under a day' : days === 1 ? '1 day' : `${days} days`;
 }
 
-function noteFor(key: string, live: LiveWell | null, issues: OpenIssue[], now: number): WellNote | null {
+function noteFor(key: string, live: LiveWell | null, issues: OpenIssue[], now: number, dormantDays: number | null): WellNote | null {
 	const issue = issues.find((i) => i.assetKey === key && i.status === 'OPEN') ?? issues.find((i) => i.assetKey === key);
 	if (issue) {
 		const lead = issue.status === 'CONTRACTOR_SENT' ? 'Contractor sent' : `Issue open ${openFor(issue.firstSeenAt, now)}`;
@@ -88,6 +93,8 @@ function noteFor(key: string, live: LiveWell | null, issues: OpenIssue[], now: n
 		return { kind: 'issue', text: said ? `${lead} · ${issue.detail}` : `${lead} · ${label} · ${issue.detail}` };
 	}
 	const t = live?.tickets[0];
+	// Off on purpose: its issues are kept off the Issues page, so say so here (and any ticket still open).
+	if (dormantDays !== null) return { kind: 'dormant', text: `Off ${dormantDays}+ days${t ? ` · open ticket: ${t.title}` : ''}` };
 	return t ? { kind: 'ticket', text: `Ticket · ${t.title}${t.priority ? ` · ${t.priority}` : ''}` } : null;
 }
 
@@ -114,7 +121,7 @@ function stateOf(kind: 'well' | 'injector', asset: OpsAsset | null, live: LiveWe
 }
 
 /** Every producing well and injector the dashboard knows, from either source. */
-export function wellRows(ops: OpsData | null, live: LiveSnapshot | null, issues: OpenIssue[], now: number): WellRow[] {
+export function wellRows(ops: OpsData | null, live: LiveSnapshot | null, issues: OpenIssue[], now: number, dormant: Dormant | null = null): WellRow[] {
 	const latest = ops?.dates.at(-1) ?? null;
 	const assets = new Map((ops?.assets ?? []).map((a) => [a.key, a]));
 	const keys = new Set([...assets.keys(), ...Object.keys(live?.wells ?? {})]);
@@ -137,7 +144,8 @@ export function wellRows(ops: OpsData | null, live: LiveSnapshot | null, issues:
 			value,
 			checkIn: check.at,
 			checkInSource: check.source,
-			note: noteFor(key, w, issues, now),
+			note: noteFor(key, w, issues, now, dormant?.keys.has(key) ? dormant.days : null),
+			dormantDays: dormant?.keys.has(key) ? dormant.days : null,
 			lon: asset?.lon ?? null,
 			lat: asset?.lat ?? null
 		});

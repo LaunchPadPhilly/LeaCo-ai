@@ -194,6 +194,11 @@
 			</div>
 		</header>
 
+		{#if row.dormantDays !== null}
+			<p class="banner dormant" role="status">
+				<b>Off for more than {row.dormantDays} days.</b> {isInjector ? 'It hasn’t taken water' : 'It hasn’t run'} in that time, so it’s treated as off on purpose: its issues are kept off the Issues page until it {isInjector ? 'takes water' : 'runs'} again.
+			</p>
+		{/if}
 		{#if offline}
 			<p class="banner warn" role="status"><b>The device hasn’t checked in for over a day.</b> The status above may be out of date.</p>
 		{/if}
@@ -723,6 +728,11 @@
 		padding: 12px 16px;
 		border-radius: 10px;
 		font-size: 14px;
+	}
+
+	.banner.dormant {
+		background: var(--ops-sunken);
+		color: var(--ops-ink-2);
 	}
 
 	.banner.warn {

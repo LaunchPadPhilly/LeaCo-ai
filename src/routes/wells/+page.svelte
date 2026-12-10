@@ -203,7 +203,7 @@
 											<span class="lbl">{r.kind === 'injector' ? 'water injected' : 'runtime'}</span>
 										</span>
 										<span class="ops-num seen" class:hot={r.state === 'off'} class:dim={!r.checkIn}>{checkInText(r.checkIn, data.now)}{#if r.checkIn && r.checkInSource && r.checkInSource !== 'device'}<span class="lbl src">{r.checkInSource}</span>{/if}</span>
-										<span class="note" class:issue={r.note?.kind === 'issue'} class:dim={!r.note}>{r.note?.text ?? '—'}</span>
+										<span class="note" class:issue={r.note?.kind === 'issue'} class:dormant={r.note?.kind === 'dormant'} class:dim={!r.note}>{r.note?.text ?? '—'}</span>
 									</li>
 								{/each}
 							</ul>
@@ -570,6 +570,11 @@
 
 	.note.issue {
 		color: var(--ops-danger-ink);
+	}
+
+	.note.dormant {
+		color: var(--ops-muted);
+		font-style: italic;
 	}
 
 	.hot {

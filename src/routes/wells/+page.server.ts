@@ -2,7 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import { PROPERTIES } from '$lib/leaco/ops/properties';
 import { wellRows } from '$lib/leaco/wells/list';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
-import { listIssues, refreshIssues } from '$lib/server/leaco/issues';
+import { dormantNow, listIssues, refreshIssues } from '$lib/server/leaco/issues';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -20,10 +20,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		.then((r) => r.issues.filter((i) => i.visible && (i.status === 'OPEN' || i.status === 'CONTRACTOR_SENT')))
 		.catch(() => []);
 	const now = Date.now();
+	const dormant = await dormantNow(snap, now).catch(() => null);
 
 	return {
 		now,
-		rows: wellRows(dashboard.ops, snap, issues, now).map(({ lon: _lon, lat: _lat, ...r }) => r),
+		rows: wellRows(dashboard.ops, snap, issues, now, dormant).map(({ lon: _lon, lat: _lat, ...r }) => r),
 		latestDay: dashboard.ops?.dates.at(-1) ?? null,
 		syncedAt: snap?.syncedAt ?? null,
 		liveProblem: dashboard.live.status === 'error' ? 'Amplified couldn’t be reached; showing the last copy.' : null,
