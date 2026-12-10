@@ -76,7 +76,8 @@
 			...(data.asset?.controlMode ? [['timer', 'Timer']] : []),
 			...(data.production ? [['production', 'Lease production']] : []),
 			['issues', 'Issues and tickets'],
-			...(data.notes.length || data.asset?.pumperNote ? [['notes', 'Notes']] : []),
+				...(data.notes.length || data.asset?.pumperNote ? [['notes', 'Notes']] : []),
+			...(data.documents ? [['documents', 'Documents']] : []),
 			['readings', 'Readings'],
 			['location', 'Location'],
 			['records', 'State records'],
@@ -84,6 +85,7 @@
 		] as [string, string][]
 	);
 
+	const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 	const maxOf = (vals: (number | null)[]) => Math.max(1, ...vals.filter((v): v is number => v !== null));
 	const oil = $derived(data.production?.days.slice(-14).map((d) => d.oil) ?? []);
 	const water = $derived(data.production?.days.slice(-14).map((d) => d.water) ?? []);
@@ -110,6 +112,7 @@
 		production: true,
 		issues: true,
 		notes: true,
+		documents: true,
 		readings: true,
 		location: true,
 		records: true,
@@ -410,6 +413,32 @@
 						{#each data.notes as n (n.date)}
 							{#each n.notes as t, j (j)}<blockquote>{t}<span class="lbl">Daily report · {shortDay(n.date)}</span></blockquote>{/each}
 						{/each}
+					</section>
+				{/if}
+
+				{#if data.documents}
+					<section id="documents" class="card" class:folded={folded.documents} aria-labelledby="documents-h">
+						<div class="chead">
+							{@render title('documents', 'Documents', data.documents.total === 1 ? '1 file' : `${data.documents.total} files`)}
+							<span class="lbl">From LeaCo’s Dropbox, newest first</span>
+						</div>
+						{#if data.documents.total === 0}
+							<p class="lbl">No Dropbox files name this well or its API number.</p>
+						{:else}
+							{#each data.documents.groups as g (g.key ?? 'other')}
+								<div class="dgroup">
+									<h3>{g.title} <span class="ops-num lbl">{g.count}</span></h3>
+									<ul>
+										{#each g.files as f (f.id)}
+											<li><a href="/documents/{f.id}">{f.name}</a><span class="ops-num lbl">{f.modifiedAt ? shortDate(f.modifiedAt) : 'No date'}</span></li>
+										{/each}
+									</ul>
+									{#if g.count > g.files.length}
+										<a class="all" href="/documents?well={encodeURIComponent(data.key)}{g.key ? `&g=${g.key}` : ''}">See all {g.count}</a>
+									{/if}
+								</div>
+							{/each}
+						{/if}
 					</section>
 				{/if}
 
@@ -1129,6 +1158,52 @@
 
 	.daytable .r {
 		text-align: right;
+	}
+
+	.dgroup {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding-top: 10px;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.dgroup h3 {
+		font-size: 14px;
+		font-weight: 600;
+	}
+
+	.dgroup ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.dgroup li {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		font-size: 14px;
+	}
+
+	.dgroup li a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: var(--ops-accent);
+	}
+
+	.dgroup li .lbl {
+		flex: none;
+	}
+
+	.dgroup .all {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ops-accent);
 	}
 
 	blockquote {

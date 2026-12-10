@@ -129,7 +129,7 @@ Circles are producing wells, triangles are injectors. The status key (`StatusKey
 
 ## Layout
 
-- **App header:** white bar, 56px. Brand left; menu Overview · Wells · Issues · Map · Admin ·
+- **App header:** white bar, 56px. Brand left; menu Overview · Wells · Issues · Map · Documents · Admin ·
   Settings (each shown only when the page exists and the person may open it); active item on
   the soft-accent pill. Phones collapse the menu behind a button.
 - **Overview:** date and data freshness with the period picker; "Recent issues" (the five newest
