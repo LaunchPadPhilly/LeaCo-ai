@@ -151,7 +151,8 @@ describe("rules from Greg's daily report", () => {
 		expect(kinds([injector({ daily: noReading, injectionPressure: 40 })])).not.toContain('NO_VOLUME');
 	});
 	it('flags an impossible pressure as a bad gauge (East Eumont #41 at 4,461 psi)', () => {
-		const c = run([injector({ key: 'EEU-41', daily: series(Array(30).fill(0)), injectionPressure: 4461 })]).conditions.find((x) => x.kind === 'BAD_GAUGE');
+		// Took some water this month; an injector that took none for 30 days is dormant and raises nothing.
+		const c = run([injector({ key: 'EEU-41', daily: series([...Array(29).fill(0), 120]), injectionPressure: 4461 })]).conditions.find((x) => x.kind === 'BAD_GAUGE');
 		expect(c?.detail).toContain('4,461 psi, above the 3,000 psi limit');
 	});
 	it('flags a well running under a shut-in note (WH Rhodes #24), cleared by a later back-on note', () => {

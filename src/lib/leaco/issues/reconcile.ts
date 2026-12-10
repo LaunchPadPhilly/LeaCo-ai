@@ -1,4 +1,4 @@
-import { DORMANT_KINDS, isVisible, type Condition, type ConditionRun, type IssueKind } from './conditions';
+import { isVisible, type Condition, type ConditionRun, type IssueKind } from './conditions';
 import type { Rules } from './rules';
 
 /**
@@ -49,8 +49,8 @@ export function planReconcile(existing: StoredIssue[], run: ConditionRun, rules:
 	const dormant = new Map((run.dormant ?? []).map((d) => [d.assetKey, d.days]));
 	for (const ex of existing) {
 		if (seen.has(`${ex.assetKey}|${ex.kind}`)) continue;
-		// Dormancy was itself read this run, so it retires these kinds even if they weren't observed.
-		const days = DORMANT_KINDS.has(ex.kind) ? dormant.get(ex.assetKey) : undefined;
+		// Dormancy was itself read this run, so it retires every kind on the well, observed or not.
+		const days = dormant.get(ex.assetKey);
 		if (days !== undefined) {
 			if (ex.status === 'OPEN' && !isVisible(ex, rules, now)) plan.drop.push(ex.id);
 			else plan.retire.push({ id: ex.id, days });

@@ -100,11 +100,11 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		key: 'well_dormant',
 		group: 'wells',
 		title: 'A well or injector has been off for a long time',
-		sentence: 'Stop raising shut-down, idle and not-taking-water issues after {n} days without running',
+		sentence: 'Take a well or injector off the Issues page after {n} days without running',
 		unit: 'days',
 		min: 7,
 		max: 30,
-		help: 'A well that hasn’t run (or an injector that hasn’t taken water) for this long is most likely off on purpose. Its open issues close with that reason, and come back if it runs again and stops. Offline devices, tickets and notes still raise issues.',
+		help: 'A well that hasn’t run (or an injector that hasn’t taken water) for this long is most likely off on purpose, so it raises no issues at all: not shut down, idle, offline device, ticket or note. Days with no reading count as not running, except for an injector that still shows injection pressure (it may be taking unmetered water). Its open issues close with that reason, and issues come back if it runs again.',
 		default: { enabled: true, threshold: 30, option: null }
 	},
 	injector_stuck: {

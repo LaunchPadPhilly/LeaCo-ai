@@ -94,29 +94,44 @@ describe('dormant wells', () => {
 		const ran = well({ daily: daily([...Array(20).fill(0), 35, ...Array(10).fill(0)]) });
 		expect(dormantWells(snap({ wells: { a: ran } }), 30, NOW).size).toBe(0);
 	});
-	it('never with too short a history, or while it is running', () => {
+	it('never with too short a history, while it is running, or without a daily series', () => {
 		expect(dormantWells(snap({ wells: { a: well({ daily: daily(Array(10).fill(0)) }) } }), 30, NOW).size).toBe(0);
 		expect(dormantWells(snap({ wells: { a: { ...off, status: 'Running' } } }), 30, NOW).size).toBe(0);
+		expect(dormantWells(snap({ wells: { a: { ...off, runtimeYesterday: 40 } } }), 30, NOW).size).toBe(0);
+		expect(dormantWells(snap({ wells: { a: off, b: well({ key: 'EEU-13', daily: undefined }) } }), 30, NOW).has('EEU-13')).toBe(false);
+	});
+	it('a silent device counts as not running: no readings in the window, or Bad ones', () => {
+		// EU-013, Dec 2026: shut off since September, device silent since Nov 7, so Amplified sends no days.
+		const silent = well({ key: 'EEU-13', daily: daily([...Array(5).fill(0), ...Array(26).fill(null)]).filter((d) => d.value !== null) });
+		const bad = well({ key: 'EEU-14', daily: daily(Array(31).fill(null)) });
+		const set = dormantWells(snap({ wells: { a: off, b: silent, c: bad } }), 30, NOW);
+		expect([...set].sort()).toEqual(['EEU-13', 'EEU-14', 'EEU-21']);
+	});
+	it('an injector with pressure but no volume reading may be taking unmetered water: not dormant', () => {
+		const inj = (over: Partial<LiveWell>) => well({ key: 'EEU-25', customerAssetId: 'EU-025-INJ', name: 'East Eumont Unit 25 injector', status: null, runtimeYesterday: null, daily: daily(Array(31).fill(null)), ...over });
+		expect(dormantWells(snap({ wells: { x: off, a: inj({ injectionPressure: 482 }) } }), 30, NOW).has('EEU-25')).toBe(false);
+		expect(dormantWells(snap({ wells: { x: off, a: inj({ injectionPressure: 40 }) } }), 30, NOW).has('EEU-25')).toBe(true);
+		expect(dormantWells(snap({ wells: { x: off, a: inj({ injectionPressure: 482, daily: daily(Array(31).fill(0)) }) } }), 30, NOW).has('EEU-25')).toBe(true);
 	});
 	it('injectors count by water taken', () => {
 		const inj = well({ key: 'MLM-204', customerAssetId: 'MLM-204-INJ', name: 'MLM 204 injector', status: 'Running', daily: daily(Array(31).fill(0)) });
 		expect(dormantWells(snap({ wells: { a: inj } }), 30, NOW).has('MLM-204')).toBe(true);
 	});
-	it('stops shut-down issues but keeps offline ones', () => {
-		const stale = { ...off, lastConnection: '2026-12-01 00:00:00' };
+	it('raises no issue of any kind, offline and tickets included', () => {
+		const stale = { ...off, lastConnection: '2026-12-01 00:00:00', tickets: [{ id: 1, title: 'Pump down', type: null, priority: 'High', status: 'Open', created: null, assetName: null }] };
 		const run = findConditions(null, snap({ wells: { a: stale } }), defaultRules(), NOW);
-		expect(run.conditions.map((c) => c.kind)).toEqual(['OFFLINE']);
+		expect(run.conditions).toEqual([]);
 		expect(run.dormant).toEqual([{ assetKey: 'EEU-21', days: 30 }]);
 		const offRule = mergeRules([{ key: 'well_dormant', enabled: false, threshold: 30, option: null }]);
-		expect(findConditions(null, snap({ wells: { a: stale } }), offRule, NOW).conditions.map((c) => c.kind)).toContain('SHUTDOWN');
+		expect(findConditions(null, snap({ wells: { a: stale } }), offRule, NOW).conditions.map((c) => c.kind).sort()).toEqual(['OFFLINE', 'SHUTDOWN', 'TICKET']);
 	});
 	it('retires its open issues with their own reason, and drops ones never shown', () => {
 		const run = findConditions(null, snap({ wells: { a: off } }), defaultRules(), NOW);
 		const stored = (over: Partial<StoredIssue>): StoredIssue => ({ id: 'i1', assetKey: 'EEU-21', kind: 'SHUTDOWN', status: 'OPEN', firstSeenAt: new Date(NOW - 20 * DAY), returnOn: null, ...over });
 		const plan = planReconcile([stored({}), stored({ id: 'i2', kind: 'IDLE', firstSeenAt: new Date(NOW - HOUR) }), stored({ id: 'i3', kind: 'OFFLINE' })], run, defaultRules(), NOW);
-		expect(plan.retire).toEqual([{ id: 'i1', days: 30 }]);
+		expect(plan.retire).toEqual([{ id: 'i1', days: 30 }, { id: 'i3', days: 30 }]);
 		expect(plan.drop).toEqual(['i2']);
-		expect(plan.resolve).toEqual(['i3']);
+		expect(plan.resolve).toEqual([]);
 	});
 });
 
