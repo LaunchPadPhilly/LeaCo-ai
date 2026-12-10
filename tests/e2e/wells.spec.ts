@@ -56,28 +56,51 @@ test('an unknown well is a 404, not an empty page', async ({ page }) => {
 	expect(res?.status()).toBe(404);
 });
 
-test('Wells lists every well by property, and the filters narrow it', async ({ page }, info) => {
+test('Wells shows every property side by side, and the filters narrow it', async ({ page }, info) => {
 	const errors = watchErrors(page);
 	await page.goto('/wells');
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { level: 1, name: 'Wells' })).toBeVisible();
-	const all = await page.locator('li.row').count();
+	const rows = page.locator('.board li');
+	const all = await rows.count();
 	expect(all).toBeGreaterThan(10);
+	const boxes = page.locator('.board details.group');
+	await expect(boxes).toHaveCount(3);
+	if (info.project.name === 'desktop') {
+		// The three properties sit in one row and each scrolls inside itself, so the page stays short.
+		const tops = await boxes.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+		expect(new Set(tops).size).toBe(1);
+		expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(1400);
+	} else {
+		// Phones start with every property folded: three headers, opened one at a time.
+		for (const open of await boxes.evaluateAll((els) => els.map((e) => (e as HTMLDetailsElement).open))) expect(open).toBe(false);
+		await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-30a-wells-folded.png`, fullPage: true });
+		await boxes.first().locator('summary').click();
+		await expect(boxes.first()).toHaveAttribute('open', '');
+	}
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-30-wells.png`, fullPage: true });
 
 	await page.getByRole('group', { name: 'Kind of well' }).getByRole('button', { name: /^Injectors/ }).click();
 	await expect(page).toHaveURL(/kind=injector/);
-	const injectors = await page.locator('li.row').count();
-	expect(injectors).toBeLessThan(all);
-	await expect(page.locator('li.row .lbl.kw').first()).toHaveText('Injector');
+	expect(await rows.count()).toBeLessThan(all);
 
 	await page.getByRole('searchbox', { name: 'Search wells and leases' }).fill('zzz-no-such-well');
 	await expect(page.getByRole('heading', { name: 'No wells match' })).toBeVisible();
 	await page.getByRole('button', { name: 'Show every well' }).click();
-	await expect(page.locator('li.row')).toHaveCount(all);
+	await expect(rows).toHaveCount(all);
+
+	// "Show only" narrows the board to one property, and back.
+	const firstName = (await boxes.first().locator('h2').textContent())?.trim() ?? '';
+	await boxes.first().getByRole('button', { name: 'Show only' }).click();
+	await expect(page).toHaveURL(/loc=/);
+	await expect(boxes).toHaveCount(1);
+	await expect(page.locator('.only')).toContainText(firstName);
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-30b-wells-one.png`, fullPage: true });
+	await page.getByRole('button', { name: 'All properties' }).click();
+	await expect(boxes).toHaveCount(3);
 
 	// A row opens its well page.
-	const first = page.locator('li.row .nm a').first();
+	const first = page.locator('.board li a.name').first();
 	const name = (await first.textContent())?.trim() ?? '';
 	await first.click();
 	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
