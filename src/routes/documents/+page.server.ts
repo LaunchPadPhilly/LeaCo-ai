@@ -3,12 +3,9 @@ import { GROUPS, type DocGroup } from '$lib/leaco/documents/library';
 import { PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
 import reference from '$lib/leaco/reference/wells.json' with { type: 'json' };
 import { requireScopePage } from '$lib/server/auth/guards';
-import { NO_PROPERTY, propertySubject } from '$lib/leaco/documents/topics';
-import { wellNotices } from '$lib/leaco/wells/tests';
+import { briefsFor } from '$lib/server/leaco/documentBriefs';
 import { loadLibrary, newestFirst, type LibraryDoc } from '$lib/server/leaco/documentLibrary';
-import { describe, storedDescriptions } from '$lib/server/leaco/topicSummaries';
-import { loadNotices } from '$lib/server/leaco/violationNotices';
-import { testsForWells } from '$lib/server/leaco/wellTests';
+import type { Brief } from '$lib/leaco/documents/brief';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -51,7 +48,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	try {
 		all = await loadLibrary();
 	} catch {
-		return { problem: 'The document list couldn’t be read just now. Try again in a minute.', groups: [], list: null, filters: { group, area, well, q, list: asList }, board: null, properties: [], wellNames: {} as Record<string, string> };
+		return { problem: 'The document list couldn’t be read just now. Try again in a minute.', groups: [], list: null, filters: { group, area, well, q, list: asList }, board: null, briefs: {} as Record<string, Brief>, properties: [], wellNames: {} as Record<string, string> };
 	}
 
 	const inArea = (d: LibraryDoc) => !area || (area === 'none' ? !d.properties.length : d.properties.includes(area));
@@ -73,11 +70,6 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 					wellInfo
 				)
 			: null;
-
-	// The board shows what the files say, not the files: each well's violations (from the parsed
-	// state notices) or last tests (read from the test files), otherwise Claude's description of
-	// that well's (or the property's) files in the group (`topicSummaries.ts`).
-	const described = board ? await describeBoard(board, group!) : null;
 
 	let list = null;
 	if (!board && (group || well || q || asList)) {
@@ -106,6 +98,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		};
 	}
 
+	// What each shown file says, under its name, so nobody has to open it to know.
+	const lists = board
+		? board.flatMap((b) => [...b.wells.map((w) => w.files.map((d) => d.id)), b.general.files.map((d) => d.id)])
+		: [list?.docs.map((d) => d.id) ?? []];
+	const shownDocs = board
+		? board.flatMap((b) => [...b.wells.flatMap((w) => w.files), ...b.general.files]).map((d) => ({ id: d.id, extraction: d.extraction, group }))
+		: (list?.docs ?? []).map((d) => ({ id: d.id, extraction: d.extraction, group: d.group }));
+	const briefs = await briefsFor(shownDocs, lists).catch(() => ({}) as Record<string, Brief>);
+
 	const shownWells = new Set(list?.docs.flatMap((d) => d.wells) ?? []);
 	if (well) shownWells.add(well);
 	return {
@@ -113,40 +114,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		groups,
 		list,
 		filters: { group, area, well, q, list: asList },
-		board: described,
+		board,
+		briefs,
 		properties: PROPERTY_KEYS.map((key) => ({ key, name: PROPERTIES[key].name })),
 		wellNames: Object.fromEntries([...shownWells].map((k) => [k, wellName.get(k) ?? k])) as Record<string, string>
 	};
 };
-
-type Board = NonNullable<ReturnType<typeof documentBoard>>;
-
-async function describeBoard(board: Board, group: DocGroup) {
-	const now = Date.now();
-	const wellKeys = board.flatMap((b) => b.wells.map((w) => w.key));
-	const [stored, notices, tests] = await Promise.all([
-		storedDescriptions({ group }).catch(() => new Map<string, { summary: string; points: string[] }>()),
-		group === 'violations' ? loadNotices().catch(() => null) : Promise.resolve(null),
-		group === 'tests' ? testsForWells(wellKeys).catch(() => null) : Promise.resolve(null)
-	]);
-	return board.map((b) => ({
-		key: b.key,
-		name: b.name,
-		land: b.land,
-		count: b.count,
-		wells: b.wells.map((w) => {
-			const listed = notices ? wellNotices(notices.found, notices.answered, w.key, now) : [];
-			const t = tests?.get(w.key);
-			return {
-				key: w.key,
-				name: w.name,
-				count: w.count,
-				notices: listed.length ? listed.map(({ inspection, inspected, answered, violations }) => ({ inspection, inspected, answered, violations })) : null,
-				tests: group === 'tests' ? { latest: (t?.tests.latest ?? []).map(({ type, date, result, why }) => ({ type, date, result, why })), unread: t?.unread ?? 0 } : null,
-				description: listed.length || group === 'tests' ? null : describe(stored, w.key, group, w.readable)
-			};
-		}),
-		general: { count: b.general.count, description: b.general.count ? describe(stored, b.key ? propertySubject(b.key) : NO_PROPERTY, group, b.general.readable) : null }
-	}));
-}
-
