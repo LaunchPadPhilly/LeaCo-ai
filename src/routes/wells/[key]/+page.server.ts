@@ -9,7 +9,7 @@ import { GROUPS } from '$lib/leaco/documents/library';
 import { hasGrantedScope, isAdmin } from '$lib/server/auth/guards';
 import { documentsForWell } from '$lib/server/leaco/documentLibrary';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
-import { issuesForAsset, refreshIssues } from '$lib/server/leaco/issues';
+import { dormantNow, issuesForAsset, refreshIssues } from '$lib/server/leaco/issues';
 import { statusHistory } from '$lib/server/leaco/statusHistory';
 import { notesForWell } from '$lib/server/leaco/wellNotes';
 import type { PageServerLoad } from './$types';
@@ -57,7 +57,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	);
 
 	const open = issues.filter((i) => i.status === 'OPEN' || i.status === 'CONTRACTOR_SENT');
-	const rows = wellRows(ops, snap, open, now);
+	const rows = wellRows(ops, snap, open, now, await dormantNow(snap, now).catch(() => null));
 	const row = rows.find((r) => r.key === key)!;
 	const kind = row.kind;
 
@@ -133,7 +133,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		canChange: isAdmin(locals.user),
 		syncedAt: snap?.syncedAt ?? null,
 		mode: ops?.mode ?? null,
-		row: { name: row.name, kind, state: row.state, lease: row.lease, area: row.area, property: PROPERTIES[row.area].name, value: row.value, checkIn: row.checkIn, checkInSource: row.checkInSource },
+		row: { name: row.name, kind, state: row.state, lease: row.lease, area: row.area, property: PROPERTIES[row.area].name, value: row.value, checkIn: row.checkIn, checkInSource: row.checkInSource, dormantDays: row.dormantDays },
 		latestDay: dates.at(-1) ?? null,
 		prev: prev ? { key: prev.key, name: prev.name } : null,
 		next: next ? { key: next.key, name: next.name } : null,
