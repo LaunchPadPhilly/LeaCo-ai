@@ -346,7 +346,9 @@ acquisitions) comes only from the files an admin lists in **Admin → Map**; unt
 set, the map shows none of it. To add land, put it in one of those files (or a KMZ in a listed
 folder), inside a folder whose name says what it is ("LeaCo Surface Use Agreements",
 "EEU Fee Surface", "Possible acquisitions"); Admin → Map shows how many shapes each file puts
-on the map. **Once, after the deploy that
+on the map. A new KMZ that isn't in a listed folder appears under **Suggested by Claude** in
+Admin → Map within one run plus 15 minutes (when the web service has `ANTHROPIC_API_KEY`), with
+Claude's reason; preview it and add or ignore it there. **Once, after the deploy that
 stores every part of a multi-part placemark** (pads and ponds as point plus outline, the
 765 kV route's 20 lines), start one manual run with `--force` (section E) so the KMZs
 already stored are read again; their content hash has not changed, so a normal run skips

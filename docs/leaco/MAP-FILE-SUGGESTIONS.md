@@ -1,6 +1,6 @@
 # Map land files: Claude suggests, an admin confirms, with a preview
 
-Status: **phase 1 built** (branch `feat/map-file-preview`); phases 2–3 wait on D2 and D6 · Written 2026-12-10
+Status: **phases 1 and 2 built** (phase 1 merged, #94; phase 2 on `feat/map-suggestions`); phase 3 next · Written 2026-12-10, updated 2026-12-10
 
 ## 1. Problem
 
@@ -28,11 +28,11 @@ Winkler Ranch layers (they read every KMZ already) or to the document sync.
 | # | Decision | Proposed |
 |---|---|---|
 | D1 | Does Claude ever add a file without an admin? | **No.** Suggest only. Revisit after a few months of suggestions being right. |
-| D2 | May KMZ contents go to Anthropic? Placemark names, descriptions, KML folder names and rough coordinates of LeaCo's land are the client's documents. The contractor-text feature sends well facts, not documents. | **Ask LeaCo first.** Without a yes, phase 2 doesn't ship; phase 1 (preview) and the rule-based "new file" flag still do. |
+| D2 | May KMZ contents go to Anthropic? Placemark names, descriptions, KML folder names and rough coordinates of LeaCo's land are the client's documents. The contractor-text feature sends well facts, not documents. | **Decided 2026-12-10: yes.** LeaCo agrees to its map files' names and descriptions going to Claude. Coordinates are still never sent. |
 | D3 | Which files get a suggestion? | KMZ files with at least one polygon or line that aren't already covered by `map.sources`. Pin-only files are shown as "not land" without calling Claude. |
 | D4 | A suggested file changes later in Dropbox (new content hash). | Re-check it. A file already added stays added; the admin sees "changed since you added it" with a fresh preview. |
 | D5 | Removing a file from the list | Same preview, showing what disappears. |
-| D6 | Who approves map changes? The group-based `SitePermission` model in ADR 0002 (and described in `CLAUDE.md`) was never built: on disk every Admin screen checks only the ADMIN role. | Admins for now, through one helper (`requireMapManagerApi`). A map-only permission needs either ADR 0002 built or a smaller interim (a `MAP_MANAGER` role); decide before phase 2. |
+| D6 | Who approves map changes? The group-based `SitePermission` model in ADR 0002 (and described in `CLAUDE.md`) was never built: on disk every Admin screen checks only the ADMIN role. | **Decided 2026-12-10: admins.** Admins edit the map and confirm suggestions, through `requireMapManagerApi`. A separate map permission can come later by changing that one helper. |
 
 ## 4. Phases
 
@@ -114,6 +114,17 @@ Acceptance:
 - Every Add/Ignore is an audit event with the admin's id.
 - Unit tests for the prompt-facts builder and the reply parsing (valid, invalid, refusal).
 
+### Phase 2 as built
+
+- **Table** `MapFileSuggestion` (migration `20261211120000_add_map_file_suggestion`), keyed by `documentId` (one row per file, cascading on delete), with the judged `contentHash`, `verdict`, `property`, `reason`, `olderCopyOfId`, `decision` (`PENDING`/`ADDED`/`IGNORED`), `decidedById`, `decidedAt`, `model`.
+- **Model:** `claude-sonnet-5-5` at low effort with structured output and the server-side refusal fallback. Chosen by comparison (2026-12-10): five cases built from LeaCo's master map file (the whole file, an older copy, only the heat map and roads, only the Crawford SUAs, the same shapes with meaningless names), each run twice on Opus 5.5, Sonnet 5.5 and Haiku 5.5. Opus and Sonnet were right on all ten runs; Haiku called the whole master file "not land" both times because most of it is a heat map. Sonnet costs about 0.6–3¢ a file (Opus twice that) and takes 1–3 seconds.
+- **Facts sent** (`suggestFacts`, unit-tested to hold no coordinates): file name, folder and date; KML folders; up to 60 placemarks (name, folder, type, description trimmed to 200 characters); how `landAreasFromPlaces` would file the shapes (place, kind, count, acres); how many shapes are new, how many of those lie within ~5 km of land on the map, and which files on the map already draw the same shapes (with dates and whether this file is older); the places and kinds the map shows now.
+- **Reply check** (`settleReply`): an `OLDER_COPY` must name a file it was shown, or it is stored as `UNSURE`.
+- **Runs** every 15 minutes from `init` (`startMapSuggestSchedule`, first run 2 minutes after start), up to 10 files, one run at a time per server; **Check now** runs it at once. Without `ANTHROPIC_API_KEY` nothing runs and the screen says so.
+- **Screen:** "Suggested by Claude (n)" above the list editor: land and not-sure suggestions with Claude's reason, **Preview** (phase 1's panel, now showing Claude's reason above the map) and **Ignore**; folded "Claude set these aside" (not land, older copy; still previewable) and "Ignored" (with **Undo**). The "Map files not on the map" list also shows Claude's word per file.
+- **Decisions:** adding through the preview (or the list) marks a suggested file `ADDED`; taking a file off the map marks it `IGNORED`. A file that changes in Dropbox is judged again and goes back to `PENDING`.
+- **Audit:** `map_source_suggested` (count), `map_source_added`, `map_source_ignored`, `map_source_unignored` (file id and verdict only).
+
 ### Phase 3 — Getting noticed
 
 - A count of pending suggestions on the **Admin** link in the header, like the Issues count.
@@ -143,7 +154,6 @@ the map).
 
 ## 8. Open questions
 
-1. D2: will LeaCo agree to their map files' names and descriptions going to Claude?
-2. Who at LeaCo confirms suggestions: the owners, or whoever runs Admin?
-3. Should phase 1 ship first on its own, to see whether newest-first plus the "new" tag is
-   enough before adding Claude?
+1. ~~D2: will LeaCo agree to their map files' names and descriptions going to Claude?~~ Yes (2026-12-10).
+2. ~~Who at LeaCo confirms suggestions?~~ Admins (2026-12-10).
+3. ~~Should phase 1 ship first on its own?~~ It did (#94).

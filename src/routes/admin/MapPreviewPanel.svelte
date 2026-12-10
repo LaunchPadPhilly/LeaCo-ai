@@ -9,14 +9,17 @@
 	 * saved until that button; the change goes through the same setMapSources action as the list.
 	 */
 	type FileInfo = { modifiedAt: string | null; firstSeenAt: string; shapes: number; places: number } | null;
+	/** Claude's suggestion for this file, when it made one (Admin → Map's Suggested list). */
+	type Suggestion = { label: string; property: string | null; reason: string } | null;
 	let {
 		path,
 		op,
 		sources,
 		file,
+		suggestion = null,
 		unsaved,
 		onclose
-	}: { path: string; op: 'add' | 'remove'; sources: string[]; file: FileInfo; unsaved: boolean; onclose: () => void } = $props();
+	}: { path: string; op: 'add' | 'remove'; sources: string[]; file: FileInfo; suggestion?: Suggestion; unsaved: boolean; onclose: () => void } = $props();
 
 	let preview = $state<MapPreview | null>(null);
 	let failed = $state<string | null>(null);
@@ -63,6 +66,10 @@
 			<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
 		</button>
 	</div>
+
+	{#if suggestion}
+		<p class="claude"><b>Claude: {suggestion.label}{suggestion.property ? ` · ${suggestion.property}` : ''}.</b> {suggestion.reason}</p>
+	{/if}
 
 	{#if failed}
 		<p class="banner bad" role="alert">{failed}</p>
@@ -115,6 +122,20 @@
 </aside>
 
 <style>
+	.claude {
+		margin: 0;
+		padding: 10px 12px;
+		border-radius: 8px;
+		background: var(--ops-accent-soft);
+		color: var(--ops-ink-2);
+		font-size: 13px;
+		line-height: 1.45;
+	}
+
+	.claude b {
+		color: var(--ops-ink);
+	}
+
 	.panel {
 		position: fixed;
 		top: 0;
