@@ -1,7 +1,6 @@
 <script lang="ts">
 	import '$lib/components/ops/ops.css';
 	import { appConfig } from '$lib/appConfig';
-	import FileDescription from '$lib/components/ops/FileDescription.svelte';
 	import WellGlyph from '$lib/components/ops/WellGlyph.svelte';
 	import WellSymbol from '$lib/components/ops/WellSymbol.svelte';
 	import { dayText, KIND_LABEL, REASON_LABEL, STATUS_LABEL } from '$lib/leaco/issues/labels';
@@ -555,21 +554,25 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 				{#if data.documents}
 					<section id="documents" class="card" class:folded={folded.documents} aria-labelledby="documents-h">
 						<div class="chead">
-							{@render title('documents', 'What the files say', data.documents.total === 1 ? '1 file' : `${data.documents.total} files`)}
-							<span class="lbl">LeaCo’s Dropbox files about this {isInjector ? 'injector' : 'well'}, summarized by topic</span>
+							{@render title('documents', 'Documents', data.documents.total === 1 ? '1 file' : `${data.documents.total} files`)}
+							<span class="lbl">From LeaCo’s Dropbox, newest first</span>
 						</div>
 						{#if data.documents.total === 0}
 							<p class="lbl">No Dropbox files name this well or its API number.</p>
 						{:else}
 							{#each data.documents.groups as g (g.key ?? 'other')}
 								<div class="dgroup">
-									<h3>{g.title} <a class="nfiles" href="/documents?well={encodeURIComponent(data.key)}{g.key ? `&g=${g.key}` : ''}">{g.count === 1 ? '1 file' : `${g.count} files`}</a></h3>
-									{#if g.key === 'tests'}
-										<p class="lbl">{comp.tests.latest.length ? comp.tests.latest.map((t) => `${t.type === 'mit' ? 'MIT' : TEST_LABEL[t.type].toLowerCase()} ${t.date ? shortDate(t.date) : ''}: ${RESULT[t.result].word.toLowerCase()}`).join(' · ') + '. Details under Tests and state notices above.' : 'Test results are listed under Tests and state notices above.'}</p>
-									{:else if g.above}
-										<p class="lbl">{comp.notices?.length === 1 ? '1 state notice' : `${comp.notices?.length} state notices`}{openNotices.length ? `, ${openNotices.length} not answered` : ', all answered'}. Each is listed under Tests and state notices above.</p>
-									{:else if g.description}
-										<FileDescription d={g.description} />
+									<h3>{g.title} <span class="ops-num lbl">{g.count}</span></h3>
+									<ul>
+										{#each g.files as f (f.id)}
+											<li>
+												<a href="/documents/{f.id}">{f.name}</a><span class="ops-num lbl">{f.modifiedAt ? shortDate(f.modifiedAt) : 'No date'}</span>
+												{#if data.briefs[f.id]}<p class="brief" class:note={data.briefs[f.id].muted}>{data.briefs[f.id].text}</p>{/if}
+											</li>
+										{/each}
+									</ul>
+									{#if g.count > g.files.length}
+										<a class="all" href="/documents?well={encodeURIComponent(data.key)}{g.key ? `&g=${g.key}` : ''}">See all {g.count}</a>
 									{/if}
 								</div>
 							{/each}
@@ -1313,15 +1316,47 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 		font-weight: 600;
 	}
 
-	.dgroup h3 .nfiles {
-		margin-left: 6px;
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--ops-muted);
+	.dgroup ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
 	}
 
-	.dgroup h3 .nfiles::after {
-		content: ' ›';
+	.dgroup li {
+		display: flex;
+		flex-wrap: wrap;
+		row-gap: 3px;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		font-size: 14px;
+	}
+
+	.dgroup li a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: var(--ops-accent);
+	}
+
+	.dgroup li .lbl {
+		flex: none;
+	}
+
+	/* What the file says, under its name. */
+	.brief {
+		flex: 1 0 100%;
+		margin: 0;
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--ops-ink-2);
+	}
+
+	.brief.note {
+		color: var(--ops-muted);
+		font-style: italic;
 	}
 
 	.dgroup .all {

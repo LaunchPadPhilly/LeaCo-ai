@@ -327,6 +327,7 @@ model Document {
   summary        DocumentSummary?
   mapSuggestion  MapFileSuggestion?
   testRead       DocumentTest?
+  brief          DocumentBrief?
 
   @@unique([source, sourceFileId])
   @@index([status, folder])
@@ -637,22 +638,15 @@ model AppSetting {
   updatedAt   DateTime @updatedAt
 }
 
-/// What a group of stored files (workovers, permits, daily reports…) says about one subject, in
-/// plain words, for the well page and the Documents board in place of file lists. Subject: a well
-/// key, `property:<key>` or `none`; group: a Documents group or `other`. Written by Claude in the
-/// background (`src/lib/server/leaco/topicSummaries.ts`) and again only when a file in it changes.
-model TopicSummary {
-  subject   String   @db.VarChar(80)
-  group     String   @db.VarChar(30)
-  /// sha256 of the prompt version and each file's version; another value means rewrite.
-  version   String   @db.VarChar(64)
-  summary   String
-  /// Short dated points, newest first.
-  points    String[]
-  /// Files read for it (long or unreadable ones may be left out).
-  filesRead Int
-  model     String   @db.VarChar(40)
-  createdAt DateTime @default(now())
-
-  @@id([subject, group])
+/// The short description under a file name on the Documents pages and the well page, written by
+/// Claude (src/lib/server/leaco/documentBriefs.ts). Not used for state notices, which are
+/// described from the letter itself. An empty text means Claude could not describe it.
+model DocumentBrief {
+  documentId String   @id
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// The file version it was written from (content hash, or last change time); another value means rewrite.
+  version    String   @db.VarChar(120)
+  text       String
+  model      String   @db.VarChar(40)
+  createdAt  DateTime @default(now())
 }

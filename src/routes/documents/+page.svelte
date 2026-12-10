@@ -1,9 +1,7 @@
 <script lang="ts">
 	import '$lib/components/ops/ops.css';
 	import { appConfig } from '$lib/appConfig';
-	import FileDescription from '$lib/components/ops/FileDescription.svelte';
 	import { GROUPS } from '$lib/leaco/documents/library';
-	import { TEST_LABEL } from '$lib/leaco/wells/tests';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -35,14 +33,20 @@
 			.filter(Boolean)
 			.join(' · ')
 	);
-	const RESULT: Record<string, { word: string; tone: string }> = {
-		passed: { word: 'Passed', tone: 'good' },
-		failed: { word: 'Failed', tone: 'danger' },
-		unknown: { word: 'Result not on file', tone: 'none' }
-	};
-	const testName = (t: string) => (t === 'mit' ? 'MIT' : TEST_LABEL[t as 'bradenhead' | 'other']);
 	const boardTotal = $derived(data.groups.find((g) => g.key === f.group)?.count ?? 0);
 </script>
+
+{#snippet files(list: { id: string; name: string; kind: string; modifiedAt: string | null; extraction: string }[])}
+	<ul class="flist">
+		{#each list as d (d.id)}
+			<li>
+				<a href="/documents/{d.id}">{d.name}</a>
+				<span class="ops-num lbl">{dateText(d.modifiedAt)}</span>
+				{#if data.briefs[d.id]}<p class="brief" class:note={data.briefs[d.id].muted}>{data.briefs[d.id].text}</p>{/if}
+			</li>
+		{/each}
+	</ul>
+{/snippet}
 
 <svelte:head>
 	<title>Documents · {appConfig.displayName}</title>
@@ -98,48 +102,20 @@
 							<div class="gbody">
 								{#each b.wells as w (w.key)}
 									<div class="sub">
-										<h4><a href="/wells/{encodeURIComponent(w.key)}">{w.name}</a></h4>
-										{#if w.notices}
-											<ul class="viols">
-												{#each w.notices as n (n.inspection)}
-													<li>
-														<span class="vhead">
-															<span class="ops-num">{dateText(n.inspected ? `${n.inspected}T00:00:00Z` : null)}</span>
-															<span class="pill" class:open={!n.answered}>{n.answered ? 'Answered' : 'Not answered'}</span>
-														</span>
-														{#each n.violations as v, j (j)}
-															<span class="viol"><b>{v.title}</b>{#if v.remark} ({v.remark.toLowerCase()}){/if}{#if v.due} · <span class:tone-danger={v.overdue}>{v.overdue ? 'was due' : 'due'} {dateText(`${v.due}T00:00:00Z`)}{v.overdue ? ', overdue' : ''}</span>{/if}</span>
-														{:else}
-															<span class="viol">Violation not itemised in the letter</span>
-														{/each}
-													</li>
-												{/each}
-											</ul>
-										{:else if w.tests}
-											{#if w.tests.latest.length}
-												<ul class="viols">
-													{#each w.tests.latest as t (t.type)}
-														<li>
-															<span class="vhead"><b>{testName(t.type)}</b> <span class="ops-num">{dateText(t.date ? `${t.date}T00:00:00Z` : null)}</span> <b class="tone-{RESULT[t.result].tone}">{RESULT[t.result].word}</b></span>
-															<span class="viol">{t.why}</span>
-														</li>
-													{/each}
-												</ul>
-											{:else}
-												<p class="lbl">{w.tests.unread ? 'Test results are still being read from these files.' : 'No test result found in these files.'}</p>
-											{/if}
-										{:else if w.description}
-											<FileDescription d={w.description} />
-										{/if}
-										<a class="files" href={href({ well: w.key, loc: null })}>{w.count === 1 ? '1 file' : `${w.count} files`}</a>
+										<h4><a href="/wells/{encodeURIComponent(w.key)}">{w.name}</a> <span class="ops-num lbl">{w.count}</span></h4>
+										{@render files(w.files)}
+										{#if w.count > w.files.length}<a class="all" href={href({ well: w.key, loc: null })}>See all {w.count}</a>{/if}
 									</div>
 								{/each}
 								{#if b.general.count}
 									<div class="sub">
-										{#if b.key}<h4>{b.wells.length ? 'About the property, no one well' : 'About the property'}</h4>{/if}
-										{#if b.general.description}<FileDescription d={b.general.description} />{/if}
-										<a class="files" href={href({ loc: b.key ?? 'none', list: 1 })}>{b.general.count === 1 ? '1 file' : `${b.general.count} files`}</a>
+										{#if b.key}<h4>{b.wells.length ? 'About the property, no one well' : 'About the property'} <span class="ops-num lbl">{b.general.count}</span></h4>{/if}
+										{@render files(b.general.files)}
+										{#if b.general.count > b.general.files.length}<a class="all" href={href({ loc: b.key ?? 'none', list: 1 })}>See all {b.general.count}</a>{/if}
 									</div>
+								{/if}
+								{#if b.count > 1 && b.wells.length}
+									<a class="all boxall" href={href({ loc: b.key ?? 'none', list: 1 })}>All {b.count} files for {b.name}, newest first</a>
 								{/if}
 							</div>
 						</section>
@@ -189,7 +165,7 @@
 									<span class="main">
 										<a class="name" href="/documents/{d.id}">{d.name}</a>
 										<span class="lbl folder">{d.folder || 'Top folder'}{!f.group && d.group ? ` · ${groupTitle(d.group)}` : ''}</span>
-										{#if READ_NOTE[d.extraction]}<span class="lbl warn">{READ_NOTE[d.extraction]}</span>{/if}
+										{#if data.briefs[d.id]}<span class="brief" class:note={data.briefs[d.id].muted}>{data.briefs[d.id].text}</span>{:else if READ_NOTE[d.extraction]}<span class="lbl warn">{READ_NOTE[d.extraction]}</span>{/if}
 									</span>
 									<span class="wells">
 										{#each d.wells as k (k)}<a class="well" href="/wells/{encodeURIComponent(k)}">{data.wellNames[k] ?? k}</a>{/each}
@@ -465,71 +441,64 @@
 		color: var(--ops-ink);
 	}
 
+	.flist {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.flist li {
+		display: flex;
+		flex-wrap: wrap;
+		row-gap: 3px;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		font-size: 14px;
+	}
+
+	.flist li a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: var(--ops-accent);
+	}
+
+	.flist li .lbl {
+		flex: none;
+	}
+
+	/* What the file says, under its name. */
+	.brief {
+		flex: 1 0 100%;
+		margin: 0;
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--ops-ink-2);
+	}
+
+	.brief.note {
+		color: var(--ops-muted);
+		font-style: italic;
+	}
+
+	/* In a list row the name, folder and description stack in a column. */
+	.main .brief {
+		flex: none;
+	}
+
 	.all {
 		font-size: 13px;
 		font-weight: 600;
 		color: var(--ops-accent);
 	}
 
-	.viols {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 8px;
-		font-size: 14px;
-	}
-
-	.vhead {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 4px 8px;
-		font-size: 13px;
-		color: var(--ops-ink-2);
-	}
-
-	.viol {
+	.boxall {
 		display: block;
-		line-height: 1.4;
-	}
-
-	.pill {
-		display: inline-block;
-		padding: 1px 8px;
-		border-radius: 999px;
-		font-size: 12px;
-		font-weight: 600;
-		background: var(--ops-good-soft);
-		color: var(--ops-good);
-	}
-
-	.pill.open {
-		background: var(--ops-danger-soft);
-		color: var(--ops-danger-ink);
-	}
-
-	.tone-good {
-		color: var(--ops-good);
-	}
-
-	.tone-danger {
-		color: var(--ops-danger);
-	}
-
-	.tone-none {
-		color: var(--ops-ink-2);
-	}
-
-	.files {
-		align-self: flex-start;
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--ops-muted);
-	}
-
-	.files::after {
-		content: ' ›';
+		padding: 10px 16px 14px;
+		border-top: 1px solid var(--ops-divider);
 	}
 
 	.group.clear {
