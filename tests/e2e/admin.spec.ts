@@ -108,3 +108,39 @@ test('admin screens: users with switches, agents, connected apps, activity log',
 
 	expect(errors).toEqual([]);
 });
+
+test('Admin → Map previews what a map file adds or takes off, without saving', async ({ page, context }, info) => {
+	await context.clearCookies();
+	await context.addCookies([{ name: COOKIE_NAME, value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	page.on('console', (m) => {
+		// The USGS background is outside our control; a missing tile isn't a page error.
+		if (m.type() === 'error' && !/favicon|nationalmap\.gov/i.test(m.text())) errors.push(m.text());
+	});
+
+	await page.goto('/admin?screen=map');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: 'Map land files' })).toBeVisible();
+	const listBefore = await page.locator('#map-sources').inputValue();
+
+	// Whatever this database holds: a file not on the map (add) or a listed one (removal).
+	const add = page.getByRole('button', { name: /^Preview adding / }).first();
+	const remove = page.getByRole('button', { name: /^Preview taking / }).first();
+	const button = (await add.count()) ? add : (await remove.count()) ? remove : null;
+	test.skip(!button, 'No map files are stored in this local database.');
+
+	await button!.click();
+	const panel = page.getByRole('complementary', { name: /^(Add to|Take off) the map\?$/ });
+	await expect(panel).toBeVisible();
+	await expect(panel.getByRole('heading', { name: 'What changes' })).toBeVisible({ timeout: 15_000 });
+	await expect(panel.getByRole('img', { name: /^Map of what this change does/ }).or(panel.getByText('no shapes the map can place'))).toBeVisible();
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-53-admin-map-preview.png`, fullPage: false });
+
+	// Cancel saves nothing.
+	await panel.getByRole('button', { name: 'Cancel' }).click();
+	await expect(panel).toBeHidden();
+	await page.reload();
+	await expect(page.locator('#map-sources')).toHaveValue(listBefore);
+	expect(errors).toEqual([]);
+});
