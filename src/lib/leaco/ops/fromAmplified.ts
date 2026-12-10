@@ -1,7 +1,9 @@
 import layers from '../reference/layers.json' with { type: 'json' };
 import reference from '../reference/wells.json' with { type: 'json' };
+import xriSupply from '../reference/xri-supply.json' with { type: 'json' };
 import { NO_LAND, type LandLayers } from './landPlaces';
 import { leaseArea, type LiveSnapshot, type LiveWell } from './live';
+import type { LandFeature } from './mapFeatures';
 import type { AreaDay, AreaKey, AssetDay, DayTotal, OpsAsset, OpsData, Polygon, Ring, LonLat } from './types';
 
 /**
@@ -28,6 +30,15 @@ const AREAS: AreaKey[] = ['mlmu', 'eeu', 'rw'];
 
 type Geometry = { type: string; coordinates: unknown };
 const polygons = (g: Geometry): Polygon[] => (g.type === 'Polygon' ? [g.coordinates as Polygon] : (g.coordinates as Polygon[]));
+
+/**
+ * The XRI dedicated supply area: the agreement (Annex IV) names township T26S R37E, and the
+ * township's outline is public BLM survey data (reference/xri-supply.json), so it can be drawn
+ * where the local contract files aren't present. Same feature report mode draws (opsData.ts).
+ */
+export const XRI_SUPPLY: LandFeature[] = [
+	{ name: 'XRI dedicated supply area', note: '', points: [], lines: [], polygons: polygons(xriSupply.geometry) }
+];
 
 /** Amplified lease names use spaces ("Myers Langlie Mattix Unit"); the area rule reads either form. */
 const areaOfLease = (leaseName: string | null): AreaKey => leaseArea((leaseName ?? '').replace(/\s+/g, '_'));
@@ -165,7 +176,8 @@ export function opsFromAmplified(s: LiveSnapshot, land: LandLayers = NO_LAND): O
 		routes: layers.routes.map((r) => ({ from: r.a, to: r.b, miles: r.mi, via: r.via as [string, number][], lines: r.g as LonLat[][] })),
 		roadGaps: layers.roadGaps.map((g) => ({ area: g.a, miles: g.mi, line: g.g as LonLat[] })),
 		// LeaCo's own map files are never committed; these come from the Dropbox KMZs the sync stores.
-		landFeatures: land.landFeatures,
+		// The XRI supply area is a public township outline, committed (XRI_SUPPLY).
+		landFeatures: { ...land.landFeatures, supply: XRI_SUPPLY },
 		landAreas: land.landAreas,
 		// Reconciliation checks a daily report's rows against its total; there are no reports here.
 		reconciliation: {},

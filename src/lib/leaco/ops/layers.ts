@@ -149,7 +149,7 @@ export const LAYER_GROUPS: LayerGroup[] = [
 				confidence: 'Shortest drive on public roads, not confirmed with LeaCo'
 			},
 			{ id: 'dp', name: 'XRI water delivery point', source: 'XRI Water Services Agreement, Annex I' },
-			{ id: 'supply', name: 'XRI supply area (T26S R37E)', source: 'XRI Water Services Agreement, Annex IV', swatch: areaSwatch(LINE.supply) },
+			{ id: 'supply', name: 'XRI supply area (T26S R37E)', source: 'XRI Water Services Agreement, Annex IV; outline BLM PLSS', swatch: areaSwatch(LINE.supply) },
 			{ id: 'oneok', name: 'ONEOK Lizard Loop (proposed)', source: 'LeaCo map files', swatch: lineSwatch(LINE.oneok) }
 		]
 	},

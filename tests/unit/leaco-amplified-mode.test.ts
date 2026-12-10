@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import reference from '../../src/lib/leaco/reference/wells.json' with { type: 'json' };
 import layers from '../../src/lib/leaco/reference/layers.json' with { type: 'json' };
-import { opsFromAmplified, referenceNotInAmplified } from '../../src/lib/leaco/ops/fromAmplified';
+import { XRI_SUPPLY, opsFromAmplified, referenceNotInAmplified } from '../../src/lib/leaco/ops/fromAmplified';
 import type { LiveSnapshot, LiveWell } from '../../src/lib/leaco/ops/live';
 import { injectorPeriod, wellStatus } from '../../src/lib/leaco/ops/status';
 import { areaSummary } from '../../src/lib/leaco/ops/summary';
@@ -56,6 +56,16 @@ const snapshot = (): LiveSnapshot => ({
 describe('dashboard data from Amplified (owner rule: API first, fill from public records, else missing)', () => {
 	const ops = opsFromAmplified(snapshot());
 
+	it('draws the XRI supply area from the committed township outline (T26S R37E, south edge on the Texas line)', () => {
+		expect(ops.landFeatures.supply).toBe(XRI_SUPPLY);
+		const ring = XRI_SUPPLY[0].polygons[0][0];
+		const lats = ring.map(([, y]) => y);
+		const lons = ring.map(([x]) => x);
+		expect(Math.min(...lats)).toBeCloseTo(32.0003, 3);
+		expect(Math.max(...lats)).toBeCloseTo(32.0795, 3);
+		expect(Math.min(...lons)).toBeCloseTo(-103.2105, 3);
+		expect(Math.max(...lons)).toBeCloseTo(-103.1082, 3);
+	});
 	it('uses the last 30 complete ledger days and sums oil and produced water across leases', () => {
 		expect(ops.mode).toBe('amplified');
 		expect(ops.dates).toHaveLength(30);
