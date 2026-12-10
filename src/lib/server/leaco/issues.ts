@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { findConditions, isVisible, type IssueKind } from '$lib/leaco/issues/conditions';
+import { dormantWells, findConditions, isVisible, type IssueKind } from '$lib/leaco/issues/conditions';
 import { planReconcile, type StoredIssue } from '$lib/leaco/issues/reconcile';
 import { noticeConditions } from '$lib/leaco/issues/notices';
 import { mergeRules, RULE_DEFS, RULE_KEYS, type Rules } from '$lib/leaco/issues/rules';
-import type { DashboardLoad } from '$lib/leaco/ops/live';
+import type { DashboardLoad, LiveSnapshot } from '$lib/leaco/ops/live';
+import type { Dormant } from '$lib/leaco/wells/list';
 import { prisma } from '$lib/server/prisma';
 import { loadDashboard } from './dashboardLoad';
 import { recordStatuses } from './statusHistory';
@@ -123,6 +124,15 @@ async function addNotices(run: ReturnType<typeof findConditions>, rules: Rules, 
 	} catch (err) {
 		console.error('[issues] state notices not read:', err instanceof Error ? err.message : 'unknown error');
 	}
+}
+
+/** Wells off for the dormant rule's days, for the Wells list and well page (null when the rule is off). */
+export async function dormantNow(snap: LiveSnapshot | null, now: number): Promise<Dormant | null> {
+	if (!snap) return null;
+	const rule = (await loadRules()).well_dormant;
+	if (!rule.enabled) return null;
+	const days = rule.threshold ?? 30;
+	return { keys: dormantWells(snap, days, now), days };
 }
 
 export async function listIssues(): Promise<{ issues: IssueRow[]; rules: Rules }> {

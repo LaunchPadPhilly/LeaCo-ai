@@ -243,7 +243,7 @@
 												<span class="main">
 													<a class="name" href="/wells/{encodeURIComponent(r.key)}">{r.name}</a>
 													<span class="what">
-														<b class="tone-{st.tone}">{st.word}</b>{#if r.note}<span class="note" class:issue={r.note.kind === 'issue'} class:clamp={!isOpen}>{' · '}{r.note.text}</span>{/if}
+														<b class="tone-{st.tone}">{st.word}</b>{#if r.note}<span class="note" class:issue={r.note.kind === 'issue'} class:dormant={r.note.kind === 'dormant'} class:clamp={!isOpen}>{' · '}{r.note.text}</span>{/if}
 													</span>
 												</span>
 												<span class="val">
@@ -687,6 +687,11 @@
 
 	.note.issue {
 		color: var(--ops-danger-ink);
+	}
+
+	.note.dormant {
+		color: var(--ops-muted);
+		font-style: italic;
 	}
 
 	.what:has(.clamp) {

@@ -104,6 +104,22 @@ describe('wells list', () => {
 		expect(rowsOf([w])[0].note).toEqual({ kind: 'ticket', text: 'Ticket · Belt · P3' });
 	});
 
+	it('a well off for the dormant rule\u2019s days says so (with any open ticket), and an open issue still comes first', () => {
+		const w = liveWell({ status: 'Shutdown', tickets: [{ id: 1, title: 'Leaking surface casing', type: null, priority: 'P2', status: 'Open', created: null, assetName: null }] });
+		const s = snapshot([w, liveWell({ key: 'AMP-P15', name: 'East Eumont Unit 15' })]);
+		const dormant = { keys: new Set(['AMP-P14']), days: 30 };
+		const rows = wellRows(opsFromAmplified(s), s, [], NOW, dormant);
+		expect(rows.map((r) => [r.key, r.dormantDays, r.note])).toEqual([
+			['AMP-P14', 30, { kind: 'dormant', text: 'Off 30+ days · open ticket: Leaking surface casing' }],
+			['AMP-P15', null, null]
+		]);
+		// A state notice can still be open on a dormant well: it is noted first.
+		const notice = { assetKey: 'AMP-P14', kind: 'VIOLATION' as const, status: 'OPEN', detail: 'Sign missing, due Jan 5, 2027', firstSeenAt: '2026-11-30T12:00:00Z' };
+		expect(wellRows(opsFromAmplified(s), s, [notice], NOW, dormant)[0].note?.kind).toBe('issue');
+		// Without the rule (or its result), nothing changes.
+		expect(rowsOf([w])[0]).toMatchObject({ dormantDays: null, note: { kind: 'ticket' } });
+	});
+
 	it('sorts what needs a look first, then by name with numbers in order', () => {
 		const rows = [
 			{ name: 'EEU 10', state: 'run' as const },
