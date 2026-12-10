@@ -2,14 +2,16 @@ import { error } from '@sveltejs/kit';
 import { GROUPS } from '$lib/leaco/documents/library';
 import reference from '$lib/leaco/reference/wells.json' with { type: 'json' };
 import { requireScopePage } from '$lib/server/auth/guards';
+import { summariesConfigured, summaryFor } from '$lib/server/documents/summarize';
 import { loadLibrary } from '$lib/server/leaco/documentLibrary';
 import { prisma } from '$lib/server/prisma';
 import type { PageServerLoad } from './$types';
 
 /**
- * One Dropbox file: what it is, where it is filed, the wells it is about, and its text as the
- * sync read it (the web service holds no Dropbox key, so the original file is not served here).
- * Long files come in parts. Needs documents:read.
+ * One Dropbox file: what it is, where it is filed, the wells it is about, "What's in this file"
+ * (Claude's plain summary, written once per file version: src/lib/server/documents/summarize.ts),
+ * and its text as the sync read it (the web service holds no Dropbox key, so the original file is
+ * not served here). Long files come in parts. Needs documents:read.
  */
 
 const MAX_CHARS = 60_000;
@@ -81,6 +83,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		wells: (entry?.wells ?? []).map((k) => ({ key: k, name: wellName.get(k) ?? k })),
 		pages: shown,
 		from,
-		next
+		next,
+		canSummarize: doc.extraction === 'OK' && summariesConfigured(),
+		// Not awaited: the page shows at once and the summary streams in (the first time, Claude writes it).
+		summary: doc.extraction === 'OK' && from === 1 ? summaryFor(doc.id) : null
 	};
 };
