@@ -70,12 +70,43 @@
 			{#if d.extractionNote}<p class="note">{d.extractionNote}</p>{/if}
 		</section>
 
+		{#if data.summary}
+			<section class="card summary" aria-labelledby="sum-h" aria-live="polite">
+				<h2 id="sum-h">What’s in this file</h2>
+				{#await data.summary}
+					<p class="muted">Reading the file… The first time someone opens a file this takes a few seconds.</p>
+				{:then s}
+					{#if s.state === 'ok'}
+						<p class="what">{s.summary}</p>
+						{#if s.facts.length}
+							<ul class="keyfacts">
+								{#each s.facts as f, i (i)}
+									{@const at = f.indexOf(': ')}
+									<li>{#if at > 0 && at < 40}<b>{f.slice(0, at)}</b> {f.slice(at + 2)}{:else}{f}{/if}</li>
+								{/each}
+							</ul>
+						{/if}
+						<p class="lbl">
+							Written by Claude from the file’s text{s.pagesRead < s.pageCount ? `, first ${s.pagesRead} of ${s.pageCount} ${partWord.toLowerCase()}s only` : ''}. Check the full text below before relying on a number or date.
+						</p>
+					{:else if s.state === 'unavailable' && s.reason === 'not_set_up'}
+						<p class="muted">Summaries aren’t switched on for this site yet. The full text is below.</p>
+					{:else if s.state === 'unavailable' && s.reason === 'no_text'}
+						<p class="muted">There’s no text in this file to summarize.</p>
+					{:else}
+						<p class="muted">The summary couldn’t be written just now. Reload to try again, or read the full text below.</p>
+					{/if}
+				{/await}
+			</section>
+		{/if}
+
 		{#if why}
 			<p class="banner" role="status">{why}</p>
 		{:else if data.pages.length === 0}
 			<p class="banner" role="status">There’s no text in this file{data.from > 1 ? ' past this point' : ''}.</p>
 		{:else}
-			<section class="card text" aria-label="Text of the file">
+			<details class="card text" open={data.from > 1 || !data.canSummarize}>
+				<summary class="showtext">Show the full text</summary>
 				<p class="lbl hint">The text as the sync read it. Layout, pictures and signatures aren’t shown; open the file in Dropbox (the folder is shown above) for those.</p>
 				{#if data.from > 1}<p class="more"><a href="?">Back to the start</a></p>{/if}
 				{#each data.pages as p (p.n)}
@@ -85,7 +116,7 @@
 					</article>
 				{/each}
 				{#if data.next}<p class="more"><a href="?from={data.next}">Show more, from {partWord.toLowerCase()} {data.next}</a></p>{/if}
-			</section>
+			</details>
 		{/if}
 	</main>
 </div>
@@ -141,6 +172,38 @@
 		padding: 0;
 		margin: 0;
 		box-shadow: none;
+	}
+
+	.summary h2 {
+		font-size: 17px;
+		font-weight: 700;
+	}
+
+	.summary .what {
+		margin-top: 8px;
+		font-size: 16px;
+		line-height: 1.55;
+	}
+
+	.keyfacts {
+		margin: 12px 0 0;
+		padding-left: 18px;
+		display: grid;
+		gap: 4px;
+	}
+
+	.keyfacts b {
+		font-weight: 600;
+	}
+
+	.summary .lbl {
+		margin-top: 12px;
+	}
+
+	.showtext {
+		cursor: pointer;
+		font-weight: 600;
+		color: var(--ops-accent);
 	}
 
 	.facts {
