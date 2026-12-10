@@ -332,7 +332,9 @@ async function runSync(): Promise<LiveState> {
 		const dailyById = new Map(dailyResults.map((r) => [r.metadata.customer_asset_id ?? '', r]));
 		for (const w of Object.values(wells)) {
 			const r = dailyById.get(w.customerAssetId);
-			w.daily = wellDays(r, kinds.get(w.customerAssetId) ?? false, todayUtc);
+			// A failed or missing reply leaves the series out (undefined), not empty: an empty series
+			// would read as a well with no runtime and could make it look dormant for one sync.
+			w.daily = r && !r.errors.length ? wellDays(r, kinds.get(w.customerAssetId) ?? false, todayUtc) : undefined;
 			for (const e of r?.errors ?? []) warnings.push(`${w.customerAssetId}: ${e}`);
 		}
 

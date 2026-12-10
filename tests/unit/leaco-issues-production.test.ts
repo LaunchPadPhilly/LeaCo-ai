@@ -100,17 +100,27 @@ describe('dormant wells', () => {
 		expect(dormantWells(snap({ wells: { a: { ...off, runtimeYesterday: 40 } } }), 30, NOW).size).toBe(0);
 		expect(dormantWells(snap({ wells: { a: off, b: well({ key: 'EEU-13', daily: undefined }) } }), 30, NOW).has('EEU-13')).toBe(false);
 	});
-	it('a silent device counts as not running: no readings in the window, or Bad ones', () => {
+	it('a device silent since before the window counts as not running: no readings, or Bad ones', () => {
 		// EU-013, Dec 2026: shut off since September, device silent since Nov 7, so Amplified sends no days.
-		const silent = well({ key: 'EEU-13', daily: daily([...Array(5).fill(0), ...Array(26).fill(null)]).filter((d) => d.value !== null) });
-		const bad = well({ key: 'EEU-14', daily: daily(Array(31).fill(null)) });
+		const silent = well({ key: 'EEU-13', lastConnection: '2026-11-07 09:00:00', daily: daily([...Array(5).fill(0), ...Array(26).fill(null)]).filter((d) => d.value !== null) });
+		const bad = well({ key: 'EEU-14', lastConnection: '2026-11-07 09:00:00', daily: daily(Array(31).fill(null)) });
 		const set = dormantWells(snap({ wells: { a: off, b: silent, c: bad } }), 30, NOW);
 		expect([...set].sort()).toEqual(['EEU-13', 'EEU-14', 'EEU-21']);
+	});
+	it('a device that checked in recently but sent no readings (a failed reply) is not dormant', () => {
+		const failed = well({ key: 'EEU-13', daily: [] }); // lastConnection an hour before NOW
+		const allBad = well({ key: 'EEU-14', daily: daily(Array(31).fill(null)) });
+		const unknown = well({ key: 'EEU-15', lastConnection: null, daily: [] });
+		const set = dormantWells(snap({ wells: { a: off, b: failed, c: allBad, d: unknown } }), 30, NOW);
+		expect([...set]).toEqual(['EEU-21']);
+		// So one bad sync retires nothing: its open issues stay as they are.
+		const run = findConditions(null, snap({ wells: { a: { ...failed, status: 'Shutdown' } } }), defaultRules(), NOW);
+		expect(run.dormant).toEqual([]);
 	});
 	it('an injector with pressure but no volume reading may be taking unmetered water: not dormant', () => {
 		const inj = (over: Partial<LiveWell>) => well({ key: 'EEU-25', customerAssetId: 'EU-025-INJ', name: 'East Eumont Unit 25 injector', status: null, runtimeYesterday: null, daily: daily(Array(31).fill(null)), ...over });
 		expect(dormantWells(snap({ wells: { x: off, a: inj({ injectionPressure: 482 }) } }), 30, NOW).has('EEU-25')).toBe(false);
-		expect(dormantWells(snap({ wells: { x: off, a: inj({ injectionPressure: 40 }) } }), 30, NOW).has('EEU-25')).toBe(true);
+		expect(dormantWells(snap({ wells: { x: off, a: inj({ injectionPressure: 40, lastConnection: '2026-11-01 00:00:00' }) } }), 30, NOW).has('EEU-25')).toBe(true);
 		expect(dormantWells(snap({ wells: { x: off, a: inj({ injectionPressure: 482, daily: daily(Array(31).fill(0)) }) } }), 30, NOW).has('EEU-25')).toBe(true);
 	});
 	it('injectors count by water taken', () => {
