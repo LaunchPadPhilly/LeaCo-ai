@@ -49,8 +49,9 @@ async function read(): Promise<LibraryDoc[]> {
 		wells: wellsInPath(r.path, matchers)
 	}));
 
-	// Violation notices name the well inside the letter (its API number), not in the file name.
-	const notices = docs.filter((d) => d.group === 'violations' && d.extraction === 'OK');
+	// Violation notices and test forms name the well inside the file (its API number), often not in
+	// the file name.
+	const notices = docs.filter((d) => (d.group === 'violations' || d.group === 'tests') && d.extraction === 'OK');
 	if (notices.length) {
 		const pages = await prisma.documentPage.findMany({
 			where: { documentId: { in: notices.map((d) => d.id) } },
