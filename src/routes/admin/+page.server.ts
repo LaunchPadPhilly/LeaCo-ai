@@ -8,6 +8,8 @@ import { deriveAccountStatus } from '$lib/server/userStatus';
 import { MAP_SOURCES_MAX, mapSources, setMapSources, setTextingTrial, textingTrial } from '$lib/server/settings';
 import { forgetLand, loadLand } from '$lib/server/leaco/landLayers';
 import { inSources } from '$lib/leaco/ops/landAreas';
+import { fileVersion } from '$lib/leaco/ops/mapSuggest';
+import { suggestMapFiles, suggestionsConfigured } from '$lib/server/leaco/mapSuggest';
 import { z } from 'zod';
 import { textingConfigured } from '$lib/server/sms/twilio';
 import type { Actions, PageServerLoad } from './$types';
@@ -180,10 +182,10 @@ export const load: PageServerLoad = async ({ url }) => {
  * (to pick from), and how many shapes each chosen file puts on the map.
  */
 async function mapScreen() {
-	const [files, shapes, sources, { land }] = await Promise.all([
+	const [files, shapes, sources, { land }, suggestions] = await Promise.all([
 		prisma.document.findMany({
 			where: { kind: 'KMZ', status: 'ACTIVE' },
-			select: { id: true, path: true, modifiedAt: true, firstSeenAt: true, _count: { select: { places: true } } }
+			select: { id: true, path: true, contentHash: true, modifiedAt: true, firstSeenAt: true, _count: { select: { places: true } } }
 		}),
 		// Lines and polygons per file: a file of only pins holds no land outlines.
 		prisma.documentPlace.groupBy({
@@ -192,8 +194,13 @@ async function mapScreen() {
 			_count: { _all: true }
 		}),
 		mapSources(),
-		loadLand()
+		loadLand(),
+		prisma.mapFileSuggestion.findMany({
+			select: { documentId: true, contentHash: true, verdict: true, property: true, reason: true, olderCopyOfId: true, decision: true, decidedAt: true, createdAt: true }
+		})
 	]);
+	const pathOf = new Map(files.map((f) => [f.id, f.path]));
+	const suggestionOf = new Map(suggestions.map((s) => [s.documentId, s]));
 	const shapeCount = new Map(shapes.map((s) => [s.documentId, s._count._all]));
 	const drawn = new Map<string, number>();
 	for (const a of land.landAreas) drawn.set(a.file, (drawn.get(a.file) ?? 0) + 1);
@@ -204,6 +211,7 @@ async function mapScreen() {
 		files: files
 			.sort((a, b) => time(b.modifiedAt) - time(a.modifiedAt) || a.path.localeCompare(b.path))
 			.map((f) => ({
+				id: f.id,
 				path: f.path,
 				places: f._count.places,
 				shapes: shapeCount.get(f.id) ?? 0,
@@ -211,10 +219,66 @@ async function mapScreen() {
 				listed: sources.some((s) => s.toLowerCase() === f.path.toLowerCase()),
 				drawn: drawn.get(f.path) ?? 0,
 				modifiedAt: f.modifiedAt?.toISOString() ?? null,
-				firstSeenAt: f.firstSeenAt.toISOString()
-			}))
+				firstSeenAt: f.firstSeenAt.toISOString(),
+				suggestion: suggestionView(suggestionOf.get(f.id), fileVersion(f), pathOf)
+			})),
+		suggest: {
+			configured: suggestionsConfigured(),
+			// Files Claude would look at: outlines, not on the map. How many it has judged at their current version.
+			candidates: files.filter((f) => (shapeCount.get(f.id) ?? 0) > 0 && !inSources(f.path, sources)).length,
+			judged: files.filter((f) => (shapeCount.get(f.id) ?? 0) > 0 && !inSources(f.path, sources) && suggestionOf.get(f.id)?.contentHash === fileVersion(f)).length
+		}
 	};
 }
+
+type StoredSuggestion = {
+	contentHash: string;
+	verdict: 'LAND' | 'NOT_LAND' | 'OLDER_COPY' | 'UNSURE';
+	property: string | null;
+	reason: string;
+	olderCopyOfId: string | null;
+	decision: 'PENDING' | 'ADDED' | 'IGNORED';
+	decidedAt: Date | null;
+	createdAt: Date;
+};
+
+/** Claude's suggestion for one file, as the screen shows it; `stale` when the file changed since. */
+function suggestionView(s: StoredSuggestion | undefined, version: string, pathOf: Map<string, string>) {
+	if (!s) return null;
+	return {
+		verdict: s.verdict,
+		property: s.property,
+		reason: s.reason,
+		olderCopyOf: s.olderCopyOfId ? (pathOf.get(s.olderCopyOfId) ?? null) : null,
+		decision: s.decision,
+		stale: s.contentHash !== version,
+		at: s.createdAt.toISOString()
+	};
+}
+
+/**
+ * After the map's list changes: a suggested file now on the map is ADDED; one taken off the map
+ * is IGNORED (so it isn't suggested again unless it changes). Each is an audit event (file id
+ * only; paths can name client folders).
+ */
+async function settleSuggestions(before: string[], after: string[], actorId: string) {
+	const rows = await prisma.mapFileSuggestion.findMany({ select: { documentId: true, verdict: true, decision: true, document: { select: { path: true } } } });
+	const now = new Date();
+	for (const r of rows) {
+		const was = inSources(r.document.path, before);
+		const is = inSources(r.document.path, after);
+		const decision = !was && is && r.decision !== 'ADDED' ? 'ADDED' : was && !is && r.decision === 'ADDED' ? 'IGNORED' : null;
+		if (!decision) continue;
+		await prisma.$transaction([
+			prisma.mapFileSuggestion.update({ where: { documentId: r.documentId }, data: { decision, decidedById: actorId, decidedAt: now } }),
+			prisma.auditEvent.create({
+				data: { actorId, action: decision === 'ADDED' ? 'map_source_added' : 'map_source_ignored', resource: 'MapFileSuggestion', resourceId: r.documentId, metadata: { verdict: r.verdict } }
+			})
+		]);
+	}
+}
+
+const suggestionAction = z.object({ documentId: z.string().min(1).max(64) });
 
 /** One Dropbox path per line: a KMZ, or a folder holding them. */
 const mapSourcesInput = z
@@ -229,9 +293,47 @@ export const actions: Actions = {
 		const actingUserId = requireMapManagerApi(locals.user).id;
 		const parsed = mapSourcesInput.safeParse((await request.formData()).get('sources') ?? '');
 		if (!parsed.success) return fail(400, { screen: 'map', message: `List up to ${MAP_SOURCES_MAX} paths, one per line, each under 300 characters.` });
+		const before = await mapSources();
 		await setMapSources(parsed.data, actingUserId);
 		forgetLand();
+		await settleSuggestions(before, parsed.data, actingUserId);
 		return { screen: 'map', success: true };
+	},
+
+	/** Claude's suggestion set aside: not shown again unless the file changes. */
+	ignoreMapSuggestion: async ({ request, locals }) => {
+		const actingUserId = requireMapManagerApi(locals.user).id;
+		const parsed = suggestionAction.safeParse({ documentId: (await request.formData()).get('documentId') });
+		if (!parsed.success) return fail(400, { screen: 'map', message: 'That suggestion is no longer there.' });
+		const found = await prisma.mapFileSuggestion.findUnique({ where: { documentId: parsed.data.documentId }, select: { verdict: true } });
+		if (!found) return fail(404, { screen: 'map', message: 'That suggestion is no longer there.' });
+		await prisma.$transaction([
+			prisma.mapFileSuggestion.update({ where: { documentId: parsed.data.documentId }, data: { decision: 'IGNORED', decidedById: actingUserId, decidedAt: new Date() } }),
+			prisma.auditEvent.create({ data: { actorId: actingUserId, action: 'map_source_ignored', resource: 'MapFileSuggestion', resourceId: parsed.data.documentId, metadata: { verdict: found.verdict } } })
+		]);
+		return { screen: 'map' };
+	},
+
+	/** Undo an Ignore: the suggestion is shown again. */
+	undoMapSuggestion: async ({ request, locals }) => {
+		const actingUserId = requireMapManagerApi(locals.user).id;
+		const parsed = suggestionAction.safeParse({ documentId: (await request.formData()).get('documentId') });
+		if (!parsed.success) return fail(400, { screen: 'map', message: 'That suggestion is no longer there.' });
+		const found = await prisma.mapFileSuggestion.findUnique({ where: { documentId: parsed.data.documentId }, select: { decision: true } });
+		if (found?.decision !== 'IGNORED') return fail(409, { screen: 'map', message: 'Only an ignored suggestion can be undone here.' });
+		await prisma.$transaction([
+			prisma.mapFileSuggestion.update({ where: { documentId: parsed.data.documentId }, data: { decision: 'PENDING', decidedById: actingUserId, decidedAt: new Date() } }),
+			prisma.auditEvent.create({ data: { actorId: actingUserId, action: 'map_source_unignored', resource: 'MapFileSuggestion', resourceId: parsed.data.documentId } })
+		]);
+		return { screen: 'map' };
+	},
+
+	/** Run the suggester now instead of waiting for the 15-minute timer (at most 10 files). */
+	checkMapSuggestions: async ({ locals }) => {
+		requireMapManagerApi(locals.user);
+		if (!suggestionsConfigured()) return fail(400, { screen: 'map', message: 'Suggestions need ANTHROPIC_API_KEY on the web service.' });
+		const judged = await suggestMapFiles();
+		return { screen: 'map', checked: judged };
 	},
 
 	// --- Texting screen ---

@@ -293,13 +293,13 @@ enum DocumentIngestStatus {
 }
 
 model Document {
-  id             String           @id @default(cuid())
-  source         String           @default("dropbox")
+  id             String             @id @default(cuid())
+  source         String             @default("dropbox")
   /// Dropbox file id (`id:...`). Attachments use `<parent file id>#<n>`.
   sourceFileId   String
   parentId       String?
-  parent         Document?        @relation("DocumentAttachments", fields: [parentId], references: [id], onDelete: Cascade)
-  attachments    Document[]       @relation("DocumentAttachments")
+  parent         Document?          @relation("DocumentAttachments", fields: [parentId], references: [id], onDelete: Cascade)
+  attachments    Document[]         @relation("DocumentAttachments")
   /// Path relative to the configured root folder, e.g. `Daily Reports/2026-11-20.pdf`.
   path           String
   /// Folder part of `path` ("" for the root folder).
@@ -310,21 +310,22 @@ model Document {
   /// Dropbox content_hash; a change means the file content changed.
   contentHash    String?
   modifiedAt     DateTime?
-  status         DocumentStatus   @default(ACTIVE)
+  status         DocumentStatus     @default(ACTIVE)
   extraction     ExtractionStatus
   extractionNote String?
-  pageCount      Int              @default(0)
+  pageCount      Int                @default(0)
   /// When OCR (AWS Textract) last finished for this scanned PDF: text found, none found, or over
   /// the page cap. Null = never tried, or the last try failed; the sync then tries again.
   ocrAt          DateTime?
   /// Email headers for MSG files: { subject, from, to, cc, sentAt }.
   meta           Json?
-  firstSeenAt    DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  firstSeenAt    DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
   removedAt      DateTime?
   pages          DocumentPage[]
   places         DocumentPlace[]
   summary        DocumentSummary?
+  mapSuggestion  MapFileSuggestion?
 
   @@unique([source, sourceFileId])
   @@index([status, folder])
@@ -345,6 +346,43 @@ model DocumentSummary {
   pagesRead  Int
   model      String   @db.VarChar(40)
   createdAt  DateTime @default(now())
+}
+
+/// Claude's view of one map file (KMZ) not on the map, for Admin → Map's "Suggested" list:
+/// whether it holds LeaCo land. Judged once per file version (contentHash); an admin decides.
+model MapFileSuggestion {
+  documentId    String                @id
+  document      Document              @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// The file version judged; another value means judge it again.
+  contentHash   String                @db.VarChar(120)
+  verdict       MapSuggestionVerdict
+  /// The LeaCo property Claude named, if any (free text from its reply, e.g. "East Eumont").
+  property      String?               @db.VarChar(80)
+  /// One or two sentences, shown to the admin.
+  reason        String                @db.VarChar(600)
+  /// For OLDER_COPY: the file on the map that it is an older copy of.
+  olderCopyOfId String?
+  decision      MapSuggestionDecision @default(PENDING)
+  decidedById   String?
+  decidedAt     DateTime?
+  model         String                @db.VarChar(40)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@index([decision])
+}
+
+enum MapSuggestionVerdict {
+  LAND
+  NOT_LAND
+  OLDER_COPY
+  UNSURE
+}
+
+enum MapSuggestionDecision {
+  PENDING
+  ADDED
+  IGNORED
 }
 
 /// Text of one page (PDF) or one section (other kinds are a single page 1).
