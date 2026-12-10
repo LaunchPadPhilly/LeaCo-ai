@@ -7,6 +7,8 @@ import { byName, wellRows } from '$lib/leaco/wells/list';
 import { pumperNotes } from '$lib/leaco/wells/notes';
 import { GROUPS } from '$lib/leaco/documents/library';
 import { hasGrantedScope, isAdmin } from '$lib/server/auth/guards';
+import type { Brief } from '$lib/leaco/documents/brief';
+import { briefsFor } from '$lib/server/leaco/documentBriefs';
 import { documentsForWell } from '$lib/server/leaco/documentLibrary';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
 import { dormantNow, issuesForAsset, refreshIssues } from '$lib/server/leaco/issues';
@@ -130,6 +132,22 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	// recorded "since" only means something for producing wells.
 	const recordedStatus = live && kind === 'well' ? (live.status ?? 'None') : null;
 
+	const documents = files
+		? {
+				total: files.length,
+				// Each group's newest few; files that fit no group come last as "Other files".
+				groups: [...GROUPS.map((g) => ({ key: g.key as string | null, title: g.title })), { key: null, title: 'Other files' }]
+					.map((g) => {
+						const all = files.filter((f) => f.group === g.key);
+						return { ...g, count: all.length, files: all.slice(0, 4).map((f) => ({ id: f.id, name: f.name, modifiedAt: f.modifiedAt, extraction: f.extraction, group: f.group })) };
+					})
+					.filter((g) => g.count)
+			}
+		: null;
+	// What each listed file says, under its name.
+	const briefs = documents
+		? await briefsFor(documents.groups.flatMap((g) => g.files), documents.groups.map((g) => g.files.map((x) => x.id))).catch(() => ({}) as Record<string, Brief>)
+		: ({} as Record<string, Brief>);
 	return {
 		key,
 		now,
@@ -197,18 +215,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			notices: compliance.notices?.map((n) => ({ ...n, file: canReadDocs ? n.file : null })) ?? null
 		},
 		canReadDocs,
-		documents: files
-			? {
-					total: files.length,
-					// Each group's newest few; files that fit no group come last as "Other files".
-					groups: [...GROUPS.map((g) => ({ key: g.key as string | null, title: g.title })), { key: null, title: 'Other files' }]
-						.map((g) => {
-							const all = files.filter((f) => f.group === g.key);
-							return { ...g, count: all.length, files: all.slice(0, 4).map((f) => ({ id: f.id, name: f.name, modifiedAt: f.modifiedAt })) };
-						})
-						.filter((g) => g.count)
-				}
-			: null,
+		documents,
+		briefs,
 		map: { width: MAP_W, height: MAP_H, points }
 	};
 };

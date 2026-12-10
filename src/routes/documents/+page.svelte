@@ -42,6 +42,7 @@
 			<li>
 				<a href="/documents/{d.id}">{d.name}</a>
 				<span class="ops-num lbl">{dateText(d.modifiedAt)}</span>
+				{#if data.briefs[d.id]}<p class="brief" class:note={data.briefs[d.id].muted}>{data.briefs[d.id].text}</p>{/if}
 			</li>
 		{/each}
 	</ul>
@@ -164,7 +165,7 @@
 									<span class="main">
 										<a class="name" href="/documents/{d.id}">{d.name}</a>
 										<span class="lbl folder">{d.folder || 'Top folder'}{!f.group && d.group ? ` · ${groupTitle(d.group)}` : ''}</span>
-										{#if READ_NOTE[d.extraction]}<span class="lbl warn">{READ_NOTE[d.extraction]}</span>{/if}
+										{#if data.briefs[d.id]}<span class="brief" class:note={data.briefs[d.id].muted}>{data.briefs[d.id].text}</span>{:else if READ_NOTE[d.extraction]}<span class="lbl warn">{READ_NOTE[d.extraction]}</span>{/if}
 									</span>
 									<span class="wells">
 										{#each d.wells as k (k)}<a class="well" href="/wells/{encodeURIComponent(k)}">{data.wellNames[k] ?? k}</a>{/each}
@@ -446,11 +447,13 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 10px;
 	}
 
 	.flist li {
 		display: flex;
+		flex-wrap: wrap;
+		row-gap: 3px;
 		justify-content: space-between;
 		align-items: baseline;
 		gap: 12px;
@@ -464,6 +467,25 @@
 	}
 
 	.flist li .lbl {
+		flex: none;
+	}
+
+	/* What the file says, under its name. */
+	.brief {
+		flex: 1 0 100%;
+		margin: 0;
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--ops-ink-2);
+	}
+
+	.brief.note {
+		color: var(--ops-muted);
+		font-style: italic;
+	}
+
+	/* In a list row the name, folder and description stack in a column. */
+	.main .brief {
 		flex: none;
 	}
 

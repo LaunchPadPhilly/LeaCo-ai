@@ -565,7 +565,10 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 									<h3>{g.title} <span class="ops-num lbl">{g.count}</span></h3>
 									<ul>
 										{#each g.files as f (f.id)}
-											<li><a href="/documents/{f.id}">{f.name}</a><span class="ops-num lbl">{f.modifiedAt ? shortDate(f.modifiedAt) : 'No date'}</span></li>
+											<li>
+												<a href="/documents/{f.id}">{f.name}</a><span class="ops-num lbl">{f.modifiedAt ? shortDate(f.modifiedAt) : 'No date'}</span>
+												{#if data.briefs[f.id]}<p class="brief" class:note={data.briefs[f.id].muted}>{data.briefs[f.id].text}</p>{/if}
+											</li>
 										{/each}
 									</ul>
 									{#if g.count > g.files.length}
@@ -1319,11 +1322,13 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 10px;
 	}
 
 	.dgroup li {
 		display: flex;
+		flex-wrap: wrap;
+		row-gap: 3px;
 		justify-content: space-between;
 		align-items: baseline;
 		gap: 12px;
@@ -1338,6 +1343,20 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 
 	.dgroup li .lbl {
 		flex: none;
+	}
+
+	/* What the file says, under its name. */
+	.brief {
+		flex: 1 0 100%;
+		margin: 0;
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--ops-ink-2);
+	}
+
+	.brief.note {
+		color: var(--ops-muted);
+		font-style: italic;
 	}
 
 	.dgroup .all {

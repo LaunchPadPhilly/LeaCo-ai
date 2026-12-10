@@ -3,7 +3,9 @@ import { GROUPS, type DocGroup } from '$lib/leaco/documents/library';
 import { PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
 import reference from '$lib/leaco/reference/wells.json' with { type: 'json' };
 import { requireScopePage } from '$lib/server/auth/guards';
+import { briefsFor } from '$lib/server/leaco/documentBriefs';
 import { loadLibrary, newestFirst, type LibraryDoc } from '$lib/server/leaco/documentLibrary';
+import type { Brief } from '$lib/leaco/documents/brief';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -46,7 +48,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	try {
 		all = await loadLibrary();
 	} catch {
-		return { problem: 'The document list couldn’t be read just now. Try again in a minute.', groups: [], list: null, filters: { group, area, well, q, list: asList }, board: null, properties: [], wellNames: {} as Record<string, string> };
+		return { problem: 'The document list couldn’t be read just now. Try again in a minute.', groups: [], list: null, filters: { group, area, well, q, list: asList }, board: null, briefs: {} as Record<string, Brief>, properties: [], wellNames: {} as Record<string, string> };
 	}
 
 	const inArea = (d: LibraryDoc) => !area || (area === 'none' ? !d.properties.length : d.properties.includes(area));
@@ -96,6 +98,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		};
 	}
 
+	// What each shown file says, under its name, so nobody has to open it to know.
+	const lists = board
+		? board.flatMap((b) => [...b.wells.map((w) => w.files.map((d) => d.id)), b.general.files.map((d) => d.id)])
+		: [list?.docs.map((d) => d.id) ?? []];
+	const shownDocs = board
+		? board.flatMap((b) => [...b.wells.flatMap((w) => w.files), ...b.general.files]).map((d) => ({ id: d.id, extraction: d.extraction, group }))
+		: (list?.docs ?? []).map((d) => ({ id: d.id, extraction: d.extraction, group: d.group }));
+	const briefs = await briefsFor(shownDocs, lists).catch(() => ({}) as Record<string, Brief>);
+
 	const shownWells = new Set(list?.docs.flatMap((d) => d.wells) ?? []);
 	if (well) shownWells.add(well);
 	return {
@@ -104,6 +115,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		list,
 		filters: { group, area, well, q, list: asList },
 		board,
+		briefs,
 		properties: PROPERTY_KEYS.map((key) => ({ key, name: PROPERTIES[key].name })),
 		wellNames: Object.fromEntries([...shownWells].map((k) => [k, wellName.get(k) ?? k])) as Record<string, string>
 	};

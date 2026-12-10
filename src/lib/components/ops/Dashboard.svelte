@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { agoText, LIVE_STALE_MS, todayToShow, type LiveSnapshot, type LiveState } from '$lib/leaco/ops/live';
 	import { opsFromAmplified, referenceNotInAmplified } from '$lib/leaco/ops/fromAmplified';
 	import { withLand, type LandLayers } from '$lib/leaco/ops/landPlaces';
 	import { fetchLand } from './landRefresh';
 	import LivePanel from './LivePanel.svelte';
 	import ChartCard from './ChartCard.svelte';
-	import type { FeatureInfo } from '$lib/leaco/ops/feature';
 	import { fmt } from '$lib/leaco/ops/format';
 	import { clampPeriod, presetPeriod, shortDay, type Period } from '$lib/leaco/ops/period';
 	import { AREA_KEYS, PROPERTIES, PROPERTY_KEYS } from '$lib/leaco/ops/properties';
@@ -17,8 +17,6 @@
 	import RecentIssues from './RecentIssues.svelte';
 	import StatusKey from './StatusKey.svelte';
 	import PeriodPicker from './PeriodPicker.svelte';
-	import AssetDetail from './map/AssetDetail.svelte';
-	import FeatureDetail from './map/FeatureDetail.svelte';
 	import OpsMap from './map/OpsMap.svelte';
 
 	let {
@@ -65,9 +63,9 @@
 		const stale = !liveSnap || Date.now() - Date.parse(liveSnap.syncedAt) > LIVE_STALE_MS;
 		const keyMissing = live.status === 'none' && /not set/.test(live.reason);
 		if (stale && !keyMissing) void refreshLive();
-		// "Show on the map" from a well page: /?asset=<key> opens that asset on the map.
+		// Older "Show on the map" links (/?asset=<key>) open the well on the full map: the Overview's map shows properties only.
 		const focus = new URL(window.location.href).searchParams.get('asset');
-		if (focus && ops.assets.some((a) => a.key === focus)) setTimeout(() => pickAsset(focus, true), 300);
+		if (focus && ops.assets.some((a) => a.key === focus)) void showAsset(focus);
 		const tick = setInterval(() => (now = Date.now()), 30_000);
 		// The server pulls from Amplified every 15 min on its own timer; an open tab just picks up
 		// that copy each minute, so tabs add no Amplified calls.
@@ -98,9 +96,6 @@
 		});
 	});
 	let selectedProperty = $state<PropertyKey | null>(null);
-	let selectedAsset = $state<string | null>(null);
-	/** A clicked road, route or gap. Only one detail drawer is open at a time. */
-	let feature = $state<FeatureInfo | null>(null);
 	let map: OpsMap | undefined = $state();
 	let mapSection: HTMLElement | undefined = $state();
 
@@ -114,7 +109,6 @@
 	const needs = $derived(withoutSetAside(needsContractor(ops, period, liveSnap, now, (i) => shortDay(dates[i])), setAside));
 	/** Lesser flags (e.g. no volume reading) stay beside the property cards. */
 	const lesser = $derived(items.filter((i) => i.severity !== 'high'));
-	const asset = $derived(selectedAsset ? (ops.assets.find((a) => a.key === selectedAsset) ?? null) : null);
 	const check = $derived(ops.reconciliation[dates[period.e]] ?? null);
 
 	const wells = $derived(ops.totals.map((t) => t.wellsRunning?.[0] ?? null));
@@ -171,18 +165,16 @@
 	function showMap() {
 		mapSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
+	/** Picking a property (its card, or its outline on the map) flies the map to it; none goes back to all of them. */
 	function pickProperty(key: PropertyKey | null, scroll = false) {
 		selectedProperty = key;
 		if (key) map?.focusProperty(key);
+		else map?.showAll();
 		if (key && scroll) showMap();
 	}
-	function pickAsset(key: string | null, zoom = false) {
-		selectedAsset = key;
-		feature = null;
-		if (key && zoom) {
-			map?.focusAsset(key);
-			showMap();
-		}
+	/** The Overview's map shows properties only: a single well opens on the full map. */
+	function showAsset(key: string) {
+		return goto(`/map?asset=${encodeURIComponent(key)}`);
 	}
 </script>
 
@@ -304,7 +296,7 @@
 			{#if lesser.length}
 				<details class="more">
 					<summary>{lesser.length} smaller flag{lesser.length > 1 ? 's' : ''} worth a look</summary>
-					<AttentionList items={lesser} title={focusArea ? `Worth a look · ${PROPERTIES[focusArea].name}` : 'Worth a look'} onpick={(key) => pickAsset(key, true)} />
+					<AttentionList items={lesser} title={focusArea ? `Worth a look · ${PROPERTIES[focusArea].name}` : 'Worth a look'} onpick={(key) => void showAsset(key)} />
 				</details>
 			{/if}
 		</section>
@@ -312,37 +304,11 @@
 		<section class="map-card" aria-labelledby="map-title" bind:this={mapSection}>
 			<div class="map-head">
 				<h2 id="map-title">Map</h2>
-				<span class="map-note">USGS Topo · Wells and injectors located from NM OCD records (approximate)</span>
+				<span class="map-note">{selectedProperty ? PROPERTIES[selectedProperty].name : 'All of LeaCo’s properties'} · pick a property to zoom in</span>
 				<a class="map-link" href="/map">Open the full map</a>
 			</div>
 			<div class="map-frame">
-				<OpsMap
-					bind:this={map}
-					data={ops}
-					{period}
-					{selectedAsset}
-					{selectedProperty}
-					onasset={(key) => pickAsset(key)}
-					onproperty={(key) => pickProperty(key)}
-					onfeature={(info) => {
-						selectedAsset = null;
-						feature = info;
-					}}
-				/>
-				{#if asset}
-					<AssetDetail
-						{asset}
-						{dates}
-						{period}
-						live={liveSnap?.wells[asset.key] ?? null}
-						notLinked={liveSnap?.notLinked[asset.key] ?? null}
-						syncedAt={liveSnap?.syncedAt ?? null}
-						{now}
-						onclose={() => pickAsset(null)}
-					/>
-				{:else if feature}
-					<FeatureDetail info={feature} onclose={() => (feature = null)} />
-				{/if}
+				<OpsMap bind:this={map} data={ops} {period} {selectedProperty} overview onasset={() => {}} onproperty={(key) => pickProperty(key)} onfeature={() => {}} />
 			</div>
 		</section>
 

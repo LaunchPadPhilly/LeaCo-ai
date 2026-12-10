@@ -4,6 +4,7 @@ import type { Handle, ServerInit } from '@sveltejs/kit';
 import { sessionCookieName, getSessionUser } from '$lib/server/auth/session';
 import { LIVE_STALE_MS } from '$lib/leaco/ops/live';
 import { startAmplifiedSchedule } from '$lib/server/leaco/amplifiedSync';
+import { startDocumentBriefs } from '$lib/server/leaco/documentBriefs';
 import { refreshIssues } from '$lib/server/leaco/issues';
 import { startMapSuggestSchedule } from '$lib/server/leaco/mapSuggest';
 import { startWellTestReading } from '$lib/server/leaco/wellTests';
@@ -13,12 +14,14 @@ import { startWellTestReading } from '$lib/server/leaco/wellTests';
  * check issues on the same beat (a minute later, so it reads the fresh copy). Issue durations
  * ("idle for 24 h") count from these checks as well as from page loads. Pressure-test files are read
  * for the well page on the same beat, and Claude's map file suggestions for Admin → Map run every
- * 15 min (both only with ANTHROPIC_API_KEY).
+ * 15 min, as do the short file descriptions under each file name on the Documents pages (all
+ * three only with ANTHROPIC_API_KEY).
  */
 export const init: ServerInit = () => {
 	startAmplifiedSchedule();
 	startWellTestReading();
 	startMapSuggestSchedule();
+	startDocumentBriefs();
 	setTimeout(() => {
 		void refreshIssues();
 		setInterval(() => void refreshIssues(), LIVE_STALE_MS).unref?.();

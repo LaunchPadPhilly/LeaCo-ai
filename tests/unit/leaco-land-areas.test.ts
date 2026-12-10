@@ -139,4 +139,12 @@ describe('layers with map-file land', () => {
 		expect(withLand({ ...base, mode: 'amplified' }, fresh).winklerBoundary).toEqual([]);
 		expect(withLand(base, null)).toBe(base);
 	});
+	it('keeps the committed XRI supply area when Amplified-mode land is swapped in (no KMZ holds it)', () => {
+		const supply = [{ name: 'XRI dedicated supply area', note: '', points: [], lines: [], polygons: [] }];
+		const base = { mode: 'amplified', landAreas: [], winklerBoundary: [], landFeatures: { supply, road: [] } } as unknown as OpsData;
+		const road = [{ name: 'Road 1', note: '', points: [], lines: [], polygons: [] }];
+		const next = withLand(base, { ...NO_LAND, landFeatures: { road } });
+		expect(next.landFeatures.supply).toBe(supply);
+		expect(next.landFeatures.road).toBe(road);
+	});
 });

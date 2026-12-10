@@ -14,6 +14,7 @@
 		landLayerIds,
 		layerGroupsWith,
 		parseHoldingFilter,
+		allLayers,
 		parseLayerState,
 		viewState,
 		visibleLayers,
@@ -61,7 +62,8 @@
 		onasset,
 		onproperty,
 		onfeature,
-		layersOpen = false
+		layersOpen = false,
+		overview = false
 	}: {
 		data: OpsData;
 		period: Period;
@@ -72,7 +74,22 @@
 		onfeature: (info: FeatureInfo) => void;
 		/** Start with the Layers panel open. */
 		layersOpen?: boolean;
+		/**
+		 * The Overview's map: a fixed picture of LeaCo's properties (outlines and names only).
+		 * No zoom, pan, rotation, search or layers; picking a property (its outline here, or a
+		 * card on the page) flies to it, and a click on empty map goes back to all of them.
+		 */
+		overview?: boolean;
 	} = $props();
+
+	/** The overview draws LeaCo's properties: outlines and names, each lease's wells and injectors, and LeaCo's land from its map files. */
+	const OVERVIEW_ON: LayerState = (() => {
+		const s = allLayers(false);
+		for (const k of AREA_KEYS) for (const kind of ['area', 'wells', 'inj'] as const) s[areaLayer(k, kind)] = true;
+		s.crawford = true;
+		s.winkler = true;
+		return s;
+	})();
 
 	// ---------- layers (per-viewer choice, remembered in this browser only)
 	const LAYERS_KEY = `${storageKeyPrefix}ops-layers`;
@@ -86,11 +103,12 @@
 	const landIds = $derived(landLayerIds(data.landAreas));
 	const groups = $derived(layerGroupsWith(data.landAreas));
 	/** What the map draws: the chosen layers (map-file land at its default until switched), less any land the Show filter hides. */
-	const on = $derived(visibleLayers(layers, holding, (k) => PROPERTIES[k].holding, landIds));
+	const on = $derived(visibleLayers(overview ? OVERVIEW_ON : layers, overview ? 'all' : holding, (k) => PROPERTIES[k].holding, landIds));
 	$effect(() => {
 		const json = JSON.stringify(layers);
 		const h = holding;
-		if (!layersReady) return;
+		// The overview never changes the layers, and must not overwrite the full map's saved choice.
+		if (!layersReady || overview) return;
 		try {
 			localStorage.setItem(LAYERS_KEY, json);
 			localStorage.setItem(HOLDING_KEY, h);
@@ -459,9 +477,11 @@
 
 	onMount(() => {
 		try {
-			const saved = parseLayerState(localStorage.getItem(LAYERS_KEY));
-			if (saved) layers = saved;
-			holding = parseHoldingFilter(localStorage.getItem(HOLDING_KEY)) ?? 'all';
+			if (!overview) {
+				const saved = parseLayerState(localStorage.getItem(LAYERS_KEY));
+				if (saved) layers = saved;
+				holding = parseHoldingFilter(localStorage.getItem(HOLDING_KEY)) ?? 'all';
+			}
 			basemap = parseBasemap(localStorage.getItem(BASEMAP_KEY)) ?? DEFAULT_BASEMAP;
 		} catch {
 			/* storage unavailable: start from the Operations set */
@@ -476,6 +496,8 @@
 		zoomer = zoom<SVGSVGElement, unknown>()
 			.scaleExtent([0.05, 5000])
 			.filter((e: Event) => {
+				// The overview only moves when a property is picked (programmatic transforms skip this filter).
+				if (overview) return false;
 				if (e.type === 'wheel') return true;
 				if (e.type.startsWith('touch')) {
 					const te = e as TouchEvent;
@@ -499,9 +521,18 @@
 			if (first && w && h) {
 				showAll(false);
 				kFit = zoomTransform(svg).k;
+			} else if (overview && w && h) {
+				// The overview can't be moved by hand, so it keeps its picture fitted to the frame.
+				if (selectedProperty) fitBounds(propertyBounds(selectedProperty), 60, false);
+				else showAll(false);
 			}
 		});
 		if (host) ro.observe(host);
+		if (overview)
+			return () => {
+				ro.disconnect();
+				select(svg).on('.zoom', null);
+			};
 
 		// Right-drag rotates about the screen centre.
 		let drag: { a0: number; r0: number; id: number } | null = null;
@@ -574,6 +605,7 @@
 	// ---------- keyboard: map shortcuts work while the map has focus, so the arrow keys
 	// still scroll the page everywhere else. "/" (search) and Esc work page-wide.
 	function onWindowKey(e: KeyboardEvent) {
+		if (overview) return;
 		const target = e.target as HTMLElement;
 		if (/INPUT|SELECT|TEXTAREA/.test(target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
 		if (e.key === '/') {
@@ -668,12 +700,15 @@
 	<svg
 		bind:this={svgEl}
 		class="canvas"
-		role="application"
-		tabindex="0"
-		onkeydown={onKey}
-		aria-label="Map of LeaCo wells, injectors and land. While the map has focus: arrow keys pan, plus and minus zoom, 0 shows all areas, Q and E rotate, N resets north. Scroll, or two fingers, zoom."
+		class:fixed={overview}
+		role={overview ? 'img' : 'application'}
+		tabindex={overview ? undefined : 0}
+		onkeydown={overview ? undefined : onKey}
+		aria-label={overview
+			? 'Map of LeaCo’s properties. Pick a property above to zoom to it.'
+			: 'Map of LeaCo wells, injectors and land. While the map has focus: arrow keys pan, plus and minus zoom, 0 shows all areas, Q and E rotate, N resets north. Scroll, or two fingers, zoom.'}
 		class:pointing={overRecord}
-		onclick={() => onasset(null)}
+		onclick={() => (overview ? onproperty(null) : onasset(null))}
 		onclickcapture={onCanvasClickCapture}
 		onpointermove={onCanvasMove}
 	>
@@ -757,7 +792,7 @@
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<path
 							d={hull.d}
-							class="hit"
+							class="hit prop"
 							fill={HOLDING.operated.fill}
 							stroke={sel ? SELECTED.color : HOLDING.operated.color}
 							stroke-width={sel ? SELECTED.width : HOLDING.operated.width}
@@ -779,7 +814,7 @@
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<path
 						d={geom.crawford}
-						class="hit"
+						class="hit prop"
 						fill={HOLDING.sua.fill}
 						stroke={selectedProperty === 'crawford' ? SELECTED.color : HOLDING.sua.color}
 						stroke-width={selectedProperty === 'crawford' ? SELECTED.width : HOLDING.sua.width}
@@ -798,7 +833,7 @@
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<path
 						d={geom.winkler}
-						class="hit"
+						class="hit prop"
 						fill={HOLDING.owned.fill}
 						stroke={selectedProperty === 'winkler' ? SELECTED.color : HOLDING.owned.color}
 						stroke-width={selectedProperty === 'winkler' ? SELECTED.width : HOLDING.owned.width}
@@ -1052,6 +1087,7 @@
 		</g>
 	</svg>
 
+	{#if !overview}
 	<!-- Search and go-to -->
 	<div class="topbar">
 		<!-- method="dialog": an Enter pressed before the page has loaded its scripts does nothing,
@@ -1120,6 +1156,8 @@
 		</button>
 	</div>
 
+	{/if}
+
 	{#if BASEMAPS[basemap].credit}<p class="credit">{BASEMAPS[basemap].credit}</p>{/if}
 
 	<div class="scale" aria-hidden="true">
@@ -1160,6 +1198,17 @@
 
 	.canvas:active {
 		cursor: grabbing;
+	}
+
+	.canvas.fixed,
+	.canvas.fixed:active {
+		cursor: default;
+		touch-action: auto;
+	}
+
+	/* The overview: wells, injectors and land are shown but can't be picked; only a property's outline (zoom to it) responds. */
+	.canvas.fixed .hit:not(.prop) {
+		pointer-events: none;
 	}
 
 	.hit,
