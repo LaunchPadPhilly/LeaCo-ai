@@ -325,6 +325,7 @@ model Document {
   pages          DocumentPage[]
   places         DocumentPlace[]
   summary        DocumentSummary?
+  testRead       DocumentTest?
 
   @@unique([source, sourceFileId])
   @@index([status, folder])
@@ -343,6 +344,20 @@ model DocumentSummary {
   facts      String[]
   /// Pages read, when a long file was read only in part.
   pagesRead  Int
+  model      String   @db.VarChar(40)
+  createdAt  DateTime @default(now())
+}
+
+/// The pressure tests a stored file records (bradenhead tests, MITs), read once per file version by
+/// Claude for the well page (`src/lib/server/leaco/wellTests.ts`). An empty list means the file was read
+/// and records no test, or could not be read; either way it is read again only when it changes.
+model DocumentTest {
+  documentId String   @id
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// The file version it was read from (content hash, or last change time).
+  version    String   @db.VarChar(120)
+  /// [{ type, date, result, why, readings, well }] (ReadTest in `src/lib/leaco/wells/tests.ts`).
+  tests      Json
   model      String   @db.VarChar(40)
   createdAt  DateTime @default(now())
 }
