@@ -43,3 +43,9 @@ export function requireScopePage(user: App.Locals['user'], scope: McpScope, retu
 	}
 	return user;
 }
+
+/**
+ * Who may change the map's land files (Admin → Map) and preview a change. Today that is admins;
+ * this is the one place to change when a map-specific permission exists (docs/leaco/MAP-FILE-SUGGESTIONS.md).
+ */
+export const requireMapManagerApi = requireAdminApi;

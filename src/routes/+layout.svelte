@@ -25,6 +25,8 @@
 			// Everyone signed in sees issues; only admins change them (server-checked).
 			{ href: '/issues', label: 'Issues', show: true },
 			{ href: '/map', label: 'Map', show: true },
+			// Dropbox files: contracts and correspondence, so only with the documents:read grant.
+			{ href: '/documents', label: 'Documents', show: user.scopes.includes('DOCUMENTS_READ') },
 			{ href: '/admin', label: 'Admin', show: user.isAdmin },
 			{ href: '/settings', label: 'Settings', show: true }
 		].filter((link) => link.show);

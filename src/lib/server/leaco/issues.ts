@@ -1,11 +1,14 @@
 import { z } from 'zod';
-import { findConditions, isVisible, type IssueKind } from '$lib/leaco/issues/conditions';
+import { dormantWells, findConditions, isVisible, type IssueKind } from '$lib/leaco/issues/conditions';
 import { planReconcile, type StoredIssue } from '$lib/leaco/issues/reconcile';
+import { noticeConditions } from '$lib/leaco/issues/notices';
 import { mergeRules, RULE_DEFS, RULE_KEYS, type Rules } from '$lib/leaco/issues/rules';
-import type { DashboardLoad } from '$lib/leaco/ops/live';
+import type { DashboardLoad, LiveSnapshot } from '$lib/leaco/ops/live';
+import type { Dormant } from '$lib/leaco/wells/list';
 import { prisma } from '$lib/server/prisma';
 import { loadDashboard } from './dashboardLoad';
 import { recordStatuses } from './statusHistory';
+import { loadNotices } from './violationNotices';
 
 /**
  * Issues (direction A phase 2): the dashboard's problems, kept so people can act on them.
@@ -71,6 +74,7 @@ async function reconcile(dashboard: DashboardLoad): Promise<void> {
 	const rules = await loadRules();
 	const now = Date.now();
 	const run = findConditions(dashboard.ops, freshLive, rules, now);
+	await addNotices(run, rules, now);
 
 	const rows = await prisma.leacoIssue.findMany({ where: { status: { not: 'RESOLVED' } } });
 	const existing: StoredIssue[] = rows.map((r) => ({
@@ -102,6 +106,33 @@ async function reconcile(dashboard: DashboardLoad): Promise<void> {
 		...plan.resolve.map((id) => prisma.auditEvent.create({ data: { action: 'issue_resolved', resource: 'LeacoIssue', resourceId: id, metadata: { reason: 'condition cleared' } } })),
 		...plan.retire.map(({ id, days }) => prisma.auditEvent.create({ data: { action: 'issue_resolved', resource: 'LeacoIssue', resourceId: id, metadata: { reason: `not run for ${days} days; treated as off on purpose` } } }))
 	]);
+}
+
+/**
+ * State notices come from the stored documents, not the dashboard. They are observed only when
+ * the documents were read, so a database hiccup never closes them; the rule turned off closes them.
+ */
+async function addNotices(run: ReturnType<typeof findConditions>, rules: Rules, now: number): Promise<void> {
+	if (!rules.violation_notice.enabled) {
+		run.observed.push('VIOLATION');
+		return;
+	}
+	try {
+		const { found, answered } = await loadNotices();
+		run.conditions.push(...noticeConditions(found, answered, now));
+		run.observed.push('VIOLATION');
+	} catch (err) {
+		console.error('[issues] state notices not read:', err instanceof Error ? err.message : 'unknown error');
+	}
+}
+
+/** Wells off for the dormant rule's days, for the Wells list and well page (null when the rule is off). */
+export async function dormantNow(snap: LiveSnapshot | null, now: number): Promise<Dormant | null> {
+	if (!snap) return null;
+	const rule = (await loadRules()).well_dormant;
+	if (!rule.enabled) return null;
+	const days = rule.threshold ?? 30;
+	return { keys: dormantWells(snap, days, now), days };
 }
 
 export async function listIssues(): Promise<{ issues: IssueRow[]; rules: Rules }> {

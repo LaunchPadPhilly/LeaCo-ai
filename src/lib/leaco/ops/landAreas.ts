@@ -187,7 +187,7 @@ function placeOf(folderNames: string[], name: string, path: string) {
 }
 
 /** Same placemark in two files: same kind, same name (spacing and case aside), first vertex within ~1 km. */
-const sameShape = (a: LandArea, b: LandArea) => {
+export const sameShape = (a: LandArea, b: LandArea) => {
 	if (a.kind !== b.kind || a.name.replace(/\s+/g, '').toLowerCase() !== b.name.replace(/\s+/g, '').toLowerCase()) return false;
 	const p = a.polygons[0]?.[0]?.[0] ?? a.lines[0]?.[0] ?? a.points[0];
 	const q = b.polygons[0]?.[0]?.[0] ?? b.lines[0]?.[0] ?? b.points[0];

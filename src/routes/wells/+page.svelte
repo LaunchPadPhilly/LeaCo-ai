@@ -1,5 +1,6 @@
 <script lang="ts">
 	import '$lib/components/ops/ops.css';
+	import { onMount } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { appConfig } from '$lib/appConfig';
@@ -24,9 +25,12 @@
 	let show = $state<StateSet>(param('show', ['all', 'attention', 'stopped', 'offline', 'none', 'idle', 'running'], 'all'));
 	let sort = $state<Sort>(param('sort', ['attention', 'name'], 'attention'));
 	let q = $state(page.url.searchParams.get('q') ?? '');
+	/** One property on its own ("Show only"), or null for the board of all three. */
+	let loc = $state<string | null>(param<string>('loc', ['mlmu', 'eeu', 'rw'], '') || null);
 
 	$effect(() => {
 		const p = new URLSearchParams();
+		if (loc) p.set('loc', loc);
 		if (kind !== 'all') p.set('kind', kind);
 		if (show !== 'all') p.set('show', show);
 		if (sort !== 'attention') p.set('sort', sort);
@@ -38,7 +42,9 @@
 	const day = $derived(data.latestDay ? shortDay(data.latestDay) : 'Latest day');
 	const needle = $derived(q.trim().toLowerCase());
 	const pool = $derived(
-		data.rows.filter((r) => (kind === 'all' || r.kind === kind) && (!needle || `${r.name} ${r.lease ?? ''} ${r.key}`.toLowerCase().includes(needle)))
+		data.rows.filter(
+			(r) => (!loc || r.area === loc) && (kind === 'all' || r.kind === kind) && (!needle || `${r.name} ${r.lease ?? ''} ${r.key}`.toLowerCase().includes(needle))
+		)
 	);
 
 	const KINDS: { key: Kind; label: string }[] = [
@@ -67,22 +73,57 @@
 	});
 
 	const shown = $derived(pool.filter((r) => inSet(r.state, show)));
+	const NO_LEASE = 'Not in Amplified';
+	/*
+	 * One box per property, its wells under lease headings (as on Issues), so all three properties
+	 * sit side by side and each scrolls inside itself. Sorting by attention also brings the lease
+	 * with the worst well to the top of its box.
+	 */
 	const groups = $derived(
-		data.properties.map((p) => {
-			const all = data.rows.filter((r) => r.area === p.key);
-			const prod = all.filter((r) => r.kind === 'well');
-			const inj = all.filter((r) => r.kind === 'injector');
-			const rows = shown.filter((r) => r.area === p.key).sort(sort === 'name' ? byName : byAttention);
-			const bad = all.filter((r) => inSet(r.state, 'attention')).length;
-			return {
-				...p,
-				rows,
-				total: all.length,
-				bad,
-				summary: `${prod.filter((r) => r.state === 'run').length} / ${prod.length} wells running · ${inj.filter((r) => r.state === 'take').length} / ${inj.length} injectors taking water`
-			};
-		})
+		data.properties
+			.filter((p) => !loc || p.key === loc)
+			.map((p) => {
+				const all = data.rows.filter((r) => r.area === p.key);
+				const prod = all.filter((r) => r.kind === 'well');
+				const inj = all.filter((r) => r.kind === 'injector');
+				const rows = shown.filter((r) => r.area === p.key).sort(sort === 'name' ? byName : byAttention);
+				type Row = (typeof data.rows)[number];
+				const byLease = new Map<string, Row[]>();
+				for (const r of rows) byLease.set(r.lease ?? NO_LEASE, [...(byLease.get(r.lease ?? NO_LEASE) ?? []), r]);
+				const worst = (l: Row[]) => Math.min(...l.map((r) => STATE[r.state].rank));
+				const leases = [...byLease.entries()]
+					.map(([lease, rows]) => ({ lease, rows }))
+					.sort((a, b) =>
+						a.lease === NO_LEASE ? 1 : b.lease === NO_LEASE ? -1 : (sort === 'attention' ? worst(a.rows) - worst(b.rows) : 0) || byName({ name: a.lease }, { name: b.lease })
+					);
+				return {
+					...p,
+					rows,
+					leases,
+					total: all.length,
+					bad: all.filter((r) => inSet(r.state, 'attention')).length,
+					running: `${prod.filter((r) => r.state === 'run').length} / ${prod.length} wells running`,
+					taking: `${inj.filter((r) => r.state === 'take').length} / ${inj.length} injectors taking water`
+				};
+			})
 	);
+
+	/*
+	 * Which property boxes are open. Desktop shows all three side by side (each scrolls inside
+	 * itself); a phone starts them folded so the page is three headers, not ~100 rows, unless
+	 * one property is shown on its own.
+	 */
+	let unfolded = $state<Record<string, boolean>>({ mlmu: true, eeu: true, rw: true });
+	onMount(() => {
+		if (!loc && matchMedia('(max-width: 720px)').matches) unfolded = { mlmu: false, eeu: false, rw: false };
+	});
+	$effect(() => {
+		if (loc) unfolded[loc] = true;
+	});
+
+	/* Rows are compact; one with an issue or ticket opens to show it in full. */
+	let expanded = $state<string[]>([]);
+	const toggleRow = (key: string) => (expanded = expanded.includes(key) ? expanded.filter((e) => e !== key) : [...expanded, key]);
 
 	function valueText(r: Pick<WellRow, 'value' | 'kind'>): string {
 		if (r.value === null) return 'No data';
@@ -92,6 +133,7 @@
 	const hot = (s: WellState) => s === 'shut' || s === 'stuck';
 
 	function reset() {
+		loc = null;
 		kind = 'all';
 		show = 'all';
 		q = '';
@@ -164,61 +206,83 @@
 			</section>
 		{/if}
 
-		{#each groups as g (g.key)}
-			{#if g.rows.length}
-				<details class="card group" open>
-					<summary>
-						<span>
-							<h2>{g.name}</h2>
-							<span class="lbl">{g.summary}</span>
-						</span>
-						<span class="gright">
-							<span class="lbl wide">{g.rows.length === g.total ? `${g.total} wells and injectors` : `Showing ${g.rows.length} of ${g.total}`}</span>
-							{#if g.bad}<span class="ops-num badn">{g.bad} need a look</span>{/if}
-							<a href="/map" class="wide">Show on map</a>
-							<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-						</span>
-					</summary>
-					<div class="scroll">
-						<div class="table">
-							<div class="row head" aria-hidden="true">
-								<span>Status</span><span>Well</span><span>Lease</span><span class="r">{day}</span><span>Last check-in</span><span>Open issue or ticket</span>
+		{#if loc}
+			<p class="only">Showing <b>{groups[0]?.name}</b> only · <button type="button" class="link" onclick={() => (loc = null)}>All properties</button></p>
+		{/if}
+
+		{#if shown.length}
+			<div class="board" class:single={!!loc}>
+				{#each groups as g (g.key)}
+					{#if g.rows.length}
+						<details class="group" bind:open={unfolded[g.key]} aria-labelledby="g-{g.key}">
+							<summary class="ghead">
+								<span class="gname">
+									<h2 id="g-{g.key}">{g.name}</h2>
+									<span class="small">{g.running} · {g.taking}</span>
+								</span>
+								{#if g.bad}<span class="badn" title="Shut down, not taking water, offline or no reading">{g.bad} need a look</span>{/if}
+								<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+							</summary>
+							<div class="gtools">
+								<span class="small">{g.rows.length === g.total ? `${g.total} wells and injectors` : `Showing ${g.rows.length} of ${g.total}`}</span>
+								<span class="glinks">
+									{#if !loc}<button type="button" class="link" onclick={() => (loc = g.key)}>Show only</button> ·{/if}
+									<a href="/map">Map</a>
+								</span>
 							</div>
-							<ul>
-								{#each g.rows as r (r.key)}
-									{@const st = STATE[r.state]}
-									<li class="row" class:bad={bad(r.state)}>
-										<span class="st">
-											<WellSymbol kind={r.kind} state={r.state} />
-											<b class="tone-{st.tone}">{st.word}</b>
-										</span>
-										<span class="nm">
-											<a href="/wells/{encodeURIComponent(r.key)}">{r.name}</a>
-											<span class="lbl kw">{r.kind === 'injector' ? 'Injector' : 'Producing well'}</span>
-											<span class="lbl phone"><b class="tone-{st.tone}">{st.word}</b>{r.lease ? ` · ${r.lease}` : ''}</span>
-										</span>
-										<span class="lease">{r.lease ?? 'Not in Amplified'}</span>
-										<span class="r val">
-											<span class="ops-num" class:hot={hot(r.state) && r.value !== null} class:dim={r.value === null}>{valueText(r)}</span>
-											<span class="lbl">{r.kind === 'injector' ? 'water injected' : 'runtime'}</span>
-										</span>
-										<span class="ops-num seen" class:hot={r.state === 'off'} class:dim={!r.checkIn}>{checkInText(r.checkIn, data.now)}{#if r.checkIn && r.checkInSource && r.checkInSource !== 'device'}<span class="lbl src">{r.checkInSource}</span>{/if}</span>
-										<span class="note" class:issue={r.note?.kind === 'issue'} class:dim={!r.note}>{r.note?.text ?? '—'}</span>
-									</li>
+							<div class="gbody">
+								<div class="colhead" aria-hidden="true"><span>Well</span><span class="r">{day} · check-in</span></div>
+								{#each g.leases as l (l.lease)}
+									<h3 class="lhead">{l.lease} <span class="ops-num">{l.rows.length}</span></h3>
+									<ul>
+										{#each l.rows as r (r.key)}
+											{@const st = STATE[r.state]}
+											{@const isOpen = expanded.includes(r.key)}
+											<li class:bad={bad(r.state)}>
+												<WellSymbol kind={r.kind} state={r.state} />
+												<span class="main">
+													<a class="name" href="/wells/{encodeURIComponent(r.key)}">{r.name}</a>
+													<span class="what">
+														<b class="tone-{st.tone}">{st.word}</b>{#if r.note}<span class="note" class:issue={r.note.kind === 'issue'} class:dormant={r.note.kind === 'dormant'} class:clamp={!isOpen}>{' · '}{r.note.text}</span>{/if}
+													</span>
+												</span>
+												<span class="val">
+													<span class="ops-num" class:hot={hot(r.state) && r.value !== null} class:dim={r.value === null}>{valueText(r)}</span>
+													<span class="ops-num seen" class:hot={r.state === 'off'} class:dim={!r.checkIn}>
+														{r.checkIn ? checkInText(r.checkIn, data.now) : 'No check-in'}{#if r.checkIn && r.checkInSource && r.checkInSource !== 'device'}<span class="src">{' · '}{r.checkInSource}</span>{/if}
+													</span>
+												</span>
+												{#if r.note}
+													<button type="button" class="more" aria-expanded={isOpen} aria-label="{isOpen ? 'Shorten' : 'Show all of'} the note for {r.name}" onclick={() => toggleRow(r.key)}>
+														<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d={isOpen ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
+													</button>
+												{:else}
+													<span aria-hidden="true"></span>
+												{/if}
+											</li>
+										{/each}
+									</ul>
 								{/each}
-							</ul>
-						</div>
-					</div>
-				</details>
-			{/if}
-		{/each}
+							</div>
+						</details>
+					{:else}
+						<section class="group quiet" aria-label="{g.name}: no wells match">
+							{#if show === 'attention' || show === 'stopped'}
+								<span class="tick" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10" /></svg></span>
+							{/if}
+							<b>{g.name}</b>
+							<span class="small">{show === 'attention' ? 'Nothing needs a look' : show === 'stopped' ? 'Nothing stopped' : 'No wells match'}</span>
+						</section>
+					{/if}
+				{/each}
+			</div>
+		{/if}
 
 		<footer class="foot">
 			<p>
 				Circles are producing wells, triangles are injectors. Runtime is Amplified’s measured daily runtime; water is each injector’s daily injected volume. Both are complete UTC days, and check-in times are UTC. A value
 				Amplified didn’t send shows as “No data”, never estimated.
 			</p>
-			<p class="phone-only">Right column: {day} runtime or water injected, then last check-in (UTC).</p>
 			<p>Winkler Ranch and Crawford Ranch are land with no wells.</p>
 		</footer>
 	</main>
@@ -417,52 +481,68 @@
 		cursor: pointer;
 	}
 
-	.group {
-		overflow: hidden;
+	.only {
+		font-size: 14px;
+		color: var(--ops-ink-2);
 	}
 
-	summary {
+	/* One box per property, side by side (the Issues board), so every property is in view at once. */
+	.board {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+		gap: 16px;
+		align-items: start;
+	}
+
+	.board.single {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.group {
+		background: var(--ops-panel);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
+		overflow: hidden;
+		min-width: 0;
+	}
+
+	.ghead {
 		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 12px;
-		flex-wrap: wrap;
-		padding: 16px 18px 12px;
-		cursor: pointer;
+		align-items: center;
+		gap: 10px;
+		padding: 14px 16px 4px;
 		list-style: none;
 	}
 
-	summary::-webkit-details-marker {
+	.ghead::-webkit-details-marker {
 		display: none;
 	}
 
-	summary h2 {
-		font-size: 20px;
-		font-weight: 700;
+	.gname {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.ghead h2 {
+		font-size: 18px;
+		font-weight: 650;
 		letter-spacing: -0.01em;
 	}
 
-	.gright {
-		display: flex;
-		gap: 16px;
-		align-items: baseline;
-		font-size: 14px;
-	}
-
-	.gright a {
-		color: var(--ops-accent);
-		font-weight: 600;
-	}
-
 	.badn {
-		display: none;
+		flex: none;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--ops-danger-soft);
 		font-size: 13px;
-		font-weight: 600;
-		color: var(--ops-danger);
+		font-weight: 700;
+		color: var(--ops-danger-ink);
+		white-space: nowrap;
 	}
 
 	.chev {
 		display: none;
+		flex: none;
 		color: var(--ops-muted);
 		transition: transform 0.15s;
 	}
@@ -471,32 +551,51 @@
 		transform: rotate(180deg);
 	}
 
-	.lbl {
+	.gtools {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 10px;
+		padding: 0 16px 10px;
+	}
+
+	.glinks {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		color: var(--ops-muted);
+		white-space: nowrap;
+	}
+
+	.glinks a,
+	.glinks .link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 32px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-accent);
+		text-decoration: none;
+	}
+
+	.glinks a:hover,
+	.glinks .link:hover {
+		text-decoration: underline;
+	}
+
+	.small {
 		display: block;
 		font-size: 13px;
 		color: var(--ops-muted);
 	}
 
-	.scroll {
-		overflow-x: auto;
-	}
-
-	.table {
-		min-width: 980px;
-	}
-
-	.row {
-		display: grid;
-		grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1.3fr) 120px 130px minmax(0, 1.4fr);
-		gap: 14px;
-		align-items: center;
-		padding: 10px 18px;
+	.colhead {
+		display: flex;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 6px 16px;
 		border-top: 1px solid var(--ops-divider);
-	}
-
-	.row.head {
-		padding: 8px 18px;
-		background: var(--ops-sunken);
 		font-size: 12px;
 		font-weight: 600;
 		letter-spacing: 0.05em;
@@ -504,72 +603,163 @@
 		color: var(--ops-muted);
 	}
 
-	.row.bad {
+	/* A box with many wells scrolls inside itself rather than pushing the others down. */
+	@media (min-width: 721px) {
+		.board:not(.single) .gbody {
+			max-height: min(560px, calc(100vh - 300px));
+			min-height: 240px;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+			scrollbar-width: thin;
+			scrollbar-color: var(--ops-line) transparent;
+		}
+
+		/* On desktop the property header is a plain heading; only phones fold. */
+		summary {
+			pointer-events: none;
+		}
+	}
+
+	.lhead {
+		display: flex;
+		justify-content: space-between;
+		padding: 6px 16px;
+		background: var(--ops-bg);
+		border-top: 1px solid var(--ops-divider);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ops-ink-2);
+		position: sticky;
+		top: 0;
+		z-index: 1;
+	}
+
+	.lhead .ops-num {
+		color: var(--ops-muted);
+		font-weight: 500;
+	}
+
+	ul {
+		display: grid;
+	}
+
+	li {
+		display: grid;
+		grid-template-columns: 22px minmax(0, 1fr) auto 36px;
+		gap: 10px;
+		align-items: center;
+		padding: 8px 6px 8px 16px;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	li.bad {
 		background: var(--ops-row-danger);
 	}
 
-	.r {
-		text-align: right;
-	}
-
-	.st {
-		display: flex;
-		align-items: center;
-		gap: 10px;
+	.main {
+		display: grid;
+		gap: 1px;
 		min-width: 0;
 	}
 
-	.st b {
+	.name {
+		justify-self: start;
+		font-size: 15px;
 		font-weight: 600;
-	}
-
-	.nm {
-		min-width: 0;
-	}
-
-	.nm a {
-		font-weight: 600;
-		color: var(--ops-accent);
+		color: var(--ops-ink);
 		text-decoration: none;
 	}
 
-	.nm a:hover {
+	.name:hover {
+		color: var(--ops-accent);
 		text-decoration: underline;
 	}
 
-	.phone {
-		display: none;
-	}
-
-	.lease {
+	.what {
 		min-width: 0;
-		font-size: 14px;
+		font-size: 13.5px;
 		color: var(--ops-ink-2);
 	}
 
-	.val .ops-num,
-	.seen {
+	.what b {
+		font-weight: 600;
+	}
+
+	.note.issue {
+		color: var(--ops-danger-ink);
+	}
+
+	.note.dormant {
+		color: var(--ops-muted);
+		font-style: italic;
+	}
+
+	.what:has(.clamp) {
+		display: -webkit-box;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.val {
+		display: grid;
+		justify-items: end;
+		gap: 1px;
 		font-size: 14px;
+		white-space: nowrap;
 	}
 
 	.seen {
-		color: var(--ops-ink-2);
+		font-size: 12.5px;
+		color: var(--ops-muted);
 	}
 
 	/* Where an injector's check-in came from when its own device sends none. */
 	.seen .src {
 		font-family: var(--ops-font);
-		font-size: 12px;
 	}
 
-	.note {
-		min-width: 0;
-		font-size: 14px;
-		color: var(--ops-ink-2);
+	.more {
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		border: 0;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--ops-muted);
+		cursor: pointer;
 	}
 
-	.note.issue {
-		color: var(--ops-danger-ink);
+	.more:hover,
+	.more[aria-expanded='true'] {
+		background: var(--ops-bg);
+		color: var(--ops-ink);
+	}
+
+	.group.quiet {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px 8px;
+		padding: 12px 16px;
+		font-size: 15px;
+	}
+
+	.group.quiet .small {
+		display: inline;
+		margin-left: auto;
+	}
+
+	.tick {
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: 50%;
+		background: var(--ops-good-soft);
+		color: var(--ops-good);
 	}
 
 	.hot {
@@ -620,19 +810,7 @@
 		display: none;
 	}
 
-	/* On desktop the property header is a plain heading (the artboard's); only phones fold. */
-	@media (min-width: 721px) {
-		summary {
-			cursor: default;
-			pointer-events: none;
-		}
-
-		summary a {
-			pointer-events: auto;
-		}
-	}
-
-	/* Phones (the "Wells, phone" artboard): one line per well, properties fold. */
+	/* Phones: one column, each property folds from its header. */
 	@media (max-width: 720px) {
 		.body {
 			padding-top: 16px;
@@ -646,6 +824,10 @@
 		.sub {
 			margin-top: 2px;
 			font-size: 14px;
+		}
+
+		.wide {
+			display: none !important;
 		}
 
 		.phone-only {
@@ -668,8 +850,16 @@
 			white-space: nowrap;
 		}
 
+		.seg .ops-num {
+			display: none;
+		}
+
 		.chips {
+			flex-wrap: nowrap;
+			overflow-x: auto;
 			gap: 6px;
+			margin: 0 -16px;
+			padding: 0 16px 2px;
 		}
 
 		.chip {
@@ -680,17 +870,6 @@
 		.chip :global(svg.sym) {
 			width: 12px;
 			height: 12px;
-		}
-
-		.seg .ops-num {
-			display: none;
-		}
-
-		.chips {
-			flex-wrap: nowrap;
-			overflow-x: auto;
-			margin: 0 -16px;
-			padding: 0 16px 2px;
 		}
 
 		.tools,
@@ -707,83 +886,41 @@
 			display: none;
 		}
 
-		summary {
-			align-items: center;
-			flex-wrap: nowrap;
-			gap: 10px;
+		.ghead {
 			min-height: 56px;
 			padding: 10px 14px;
+			cursor: pointer;
 		}
 
-		.gright {
-			flex: none;
-			gap: 8px;
-			align-items: center;
-		}
-
-		summary h2 {
+		.ghead h2 {
 			font-size: 16px;
 		}
 
-		.wide {
-			display: none !important;
-		}
-
-		.badn,
 		.chev {
-			display: inline;
-		}
-
-		.table {
-			min-width: 0;
-		}
-
-		.row.head {
-			display: none;
-		}
-
-		.row {
-			grid-template-columns: 22px minmax(0, 1fr) auto;
-			grid-template-areas: 'st nm val' 'st nm seen';
-			gap: 0 10px;
-			padding: 10px 14px;
-		}
-
-		.st {
-			grid-area: st;
-		}
-
-		.st b,
-		.lease,
-		.note,
-		.val .lbl,
-		.nm .kw {
-			display: none;
-		}
-
-		.nm {
-			grid-area: nm;
-		}
-
-		.phone {
 			display: block;
-			white-space: nowrap;
-			overflow: hidden;
-			text-overflow: ellipsis;
 		}
 
-		.phone b {
-			font-weight: 600;
+		.gtools {
+			padding: 0 14px 8px;
 		}
 
-		.val {
-			grid-area: val;
+		.glinks a,
+		.glinks .link {
+			min-height: 44px;
 		}
 
-		.seen {
-			grid-area: seen;
-			text-align: right;
-			font-size: 12px;
+		.seen .src {
+			display: none;
+		}
+
+		li {
+			grid-template-columns: 22px minmax(0, 1fr) auto 44px;
+			padding: 8px 4px 8px 14px;
+		}
+
+		.more {
+			width: 44px;
+			height: 44px;
 		}
 	}
 </style>

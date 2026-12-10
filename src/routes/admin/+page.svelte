@@ -3,7 +3,8 @@
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
-	import { appConfig } from '$lib/appConfig';
+	import { appConfig, storageKeyPrefix } from '$lib/appConfig';
+	import MapPreviewPanel from './MapPreviewPanel.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -54,13 +55,35 @@
 		mapText = data.map.sources.join('\n');
 	});
 	let mapFilter = $state('');
+	let showPinOnly = $state(false);
 	const mapUsed = $derived(data.map.files.filter((f) => f.used));
-	const mapPick = $derived(
-		data.map.files.filter((f) => !f.used && (!mapFilter.trim() || f.path.toLowerCase().includes(mapFilter.trim().toLowerCase()))).slice(0, 60)
-	);
-	function addMapSource(path: string) {
-		mapText = mapText.trim() ? `${mapText.trim()}\n${path}` : path;
-	}
+	const unlisted = $derived(data.map.files.filter((f) => !f.used && (!mapFilter.trim() || f.path.toLowerCase().includes(mapFilter.trim().toLowerCase()))));
+	const pinOnly = $derived(unlisted.filter((f) => f.shapes === 0).length);
+	// Newest first (the loader's order); files of only pins hold no land outlines, so they wait behind a switch.
+	const mapPick = $derived(unlisted.filter((f) => showPinOnly || f.shapes > 0).slice(0, 60));
+	const mapUnsaved = $derived(mapText.trim() !== data.map.sources.join('\n').trim());
+
+	/* "New" = first synced since this browser last opened the Map screen. */
+	const SEEN_KEY = `${storageKeyPrefix}map-files-seen`;
+	let lastSeen = $state<number | null>(null);
+	let seenMarked = false;
+	$effect(() => {
+		if (activeScreen !== 'map' || seenMarked) return;
+		seenMarked = true;
+		const v = localStorage.getItem(SEEN_KEY);
+		lastSeen = v ? Date.parse(v) : null;
+		localStorage.setItem(SEEN_KEY, new Date().toISOString());
+	});
+	const isNew = (f: { firstSeenAt: string }) => lastSeen !== null && Date.parse(f.firstSeenAt) > lastSeen;
+	const newCount = $derived(data.map.files.filter((f) => !f.used && isNew(f)).length);
+
+	/* The preview panel: one file or listed entry, added or taken off. */
+	let previewing = $state<{ path: string; op: 'add' | 'remove' } | null>(null);
+	const fileAt = (path: string) => {
+		const f = data.map.files.find((x) => x.path === path);
+		return f ? { modifiedAt: f.modifiedAt, firstSeenAt: f.firstSeenAt, shapes: f.shapes, places: f.places } : null;
+	};
+	const shortDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'date not known');
 
 	/** What each scope lets a person (or agent) read in AI clients. */
 	const SCOPE_HELP: Record<string, string> = {
@@ -501,27 +524,49 @@
 				{#if mapUsed.length}
 					<ul class="files">
 						{#each mapUsed as f (f.path)}
-							<li><span class="path">{f.path}</span><span class="muted">{f.drawn} {f.drawn === 1 ? 'shape' : 'shapes'} on the map · {f.places} pins in the file</span></li>
+							<li>
+								<span class="path">{f.path}</span>
+								<span class="meta">
+									<span class="muted">{f.drawn} {f.drawn === 1 ? 'shape' : 'shapes'} on the map</span>
+									{#if f.listed}
+										<button type="button" class="btn" onclick={() => (previewing = { path: f.path, op: 'remove' })} aria-label="Preview taking {f.path} off the map">Preview removal</button>
+									{:else}
+										<span class="muted">in a listed folder</span>
+									{/if}
+								</span>
+							</li>
 						{/each}
 					</ul>
 				{:else}
 					<p class="muted">None yet, so the map shows no land from the map files.</p>
 				{/if}
 
-				<details>
-					<summary>All map files in Dropbox ({data.map.files.length})</summary>
+				<details open={newCount > 0}>
+					<summary>
+						Map files not on the map ({data.map.files.filter((f) => !f.used).length}){#if newCount}<span class="newtag">{newCount} new</span>{/if}
+					</summary>
+					<p class="muted">Newest first. Preview a file to see what it would add or replace before it goes on the map.</p>
 					<input type="search" bind:value={mapFilter} placeholder="Filter by name or folder" aria-label="Filter map files" />
 					<ul class="files">
 						{#each mapPick as f (f.path)}
 							<li>
-								<span class="path">{f.path}</span>
-								<button type="button" class="btn" onclick={() => addMapSource(f.path)} aria-label="Add {f.path}">Add</button>
+								<span class="path">
+									{f.path}{#if isNew(f)}<span class="newtag">New</span>{/if}
+									<span class="muted sub">Changed {shortDate(f.modifiedAt)} · {f.shapes ? `${f.shapes} outlines and lines` : 'pins only'}</span>
+								</span>
+								<button type="button" class="btn" onclick={() => (previewing = { path: f.path, op: 'add' })} aria-label="Preview adding {f.path}">Preview</button>
 							</li>
 						{/each}
 					</ul>
 					{#if mapPick.length === 60}<p class="muted">Showing the first 60; filter to find others.</p>{/if}
+					{#if pinOnly}
+						<label class="pinonly"><input type="checkbox" bind:checked={showPinOnly} /> Show {pinOnly} {pinOnly === 1 ? 'file' : 'files'} with only pins (no land outlines)</label>
+					{/if}
 				</details>
 			</section>
+			{#if previewing}
+				<MapPreviewPanel path={previewing.path} op={previewing.op} sources={data.map.sources} file={fileAt(previewing.path)} unsaved={mapUnsaved} onclose={() => (previewing = null)} />
+			{/if}
 		{/if}
 	</main>
 </div>
@@ -569,8 +614,53 @@
 		white-space: nowrap;
 	}
 
+	.mapsrc .files li {
+		flex-wrap: wrap;
+	}
+
 	.mapsrc .path {
+		flex: 1 1 260px;
+		min-width: 0;
 		overflow-wrap: anywhere;
+	}
+
+	.mapsrc .path .sub {
+		display: block;
+		font-size: 12.5px;
+	}
+
+	.mapsrc .meta {
+		display: inline-flex;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.mapsrc .files .btn {
+		min-height: 36px;
+		padding: 0 12px !important;
+		font-size: 13px;
+	}
+
+	.newtag {
+		display: inline-block;
+		margin-left: 8px;
+		padding: 0 7px;
+		border-radius: 999px;
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+		font-size: 12px;
+		font-weight: 700;
+		line-height: 20px;
+		vertical-align: 1px;
+	}
+
+	.pinonly {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 10px;
+		font-size: 13px;
+		color: var(--ops-ink-2);
 	}
 
 	.mapsrc input[type='search'] {

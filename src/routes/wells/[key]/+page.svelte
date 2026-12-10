@@ -76,7 +76,8 @@
 			...(data.asset?.controlMode ? [['timer', 'Timer']] : []),
 			...(data.production ? [['production', 'Lease production']] : []),
 			['issues', 'Issues and tickets'],
-			...(data.notes.length || data.asset?.pumperNote ? [['notes', 'Notes']] : []),
+			...(data.notes.length || data.pumper.notes.length ? [['notes', 'Notes']] : []),
+			...(data.documents ? [['documents', 'Documents']] : []),
 			['readings', 'Readings'],
 			['location', 'Location'],
 			['records', 'State records'],
@@ -84,6 +85,17 @@
 		] as [string, string][]
 	);
 
+	const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+	// Pumper notes: the newest few, the rest behind "Show all".
+	const NOTES_SHOWN = 5;
+	let allNotes = $state(false);
+	const pumperShown = $derived(allNotes ? data.pumper.notes : data.pumper.notes.slice(0, NOTES_SHOWN));
+	const notesSub = $derived.by(() => {
+		const n = data.pumper.notes;
+		if (!n.length) return 'Daily report';
+		const latest = n[0].at ? ` · latest ${shortDate(n[0].at)}` : '';
+		return data.pumper.complete ? `${n.length} pumper note${n.length === 1 ? '' : 's'}${latest}` : `Latest pumper note${latest}`;
+	});
 	const maxOf = (vals: (number | null)[]) => Math.max(1, ...vals.filter((v): v is number => v !== null));
 	const oil = $derived(data.production?.days.slice(-14).map((d) => d.oil) ?? []);
 	const water = $derived(data.production?.days.slice(-14).map((d) => d.water) ?? []);
@@ -110,6 +122,7 @@
 		production: true,
 		issues: true,
 		notes: true,
+		documents: true,
 		readings: true,
 		location: true,
 		records: true,
@@ -181,6 +194,11 @@
 			</div>
 		</header>
 
+		{#if row.dormantDays !== null}
+			<p class="banner dormant" role="status">
+				<b>Off for more than {row.dormantDays} days.</b> {isInjector ? 'It hasn’t taken water' : 'It hasn’t run'} in that time, so it’s treated as off on purpose: its issues are kept off the Issues page until it {isInjector ? 'takes water' : 'runs'} again.
+			</p>
+		{/if}
 		{#if offline}
 			<p class="banner warn" role="status"><b>The device hasn’t checked in for over a day.</b> The status above may be out of date.</p>
 		{/if}
@@ -403,13 +421,61 @@
 					</div>
 				</section>
 
-				{#if data.notes.length || data.asset?.pumperNote}
+				{#if data.notes.length || data.pumper.notes.length}
 					<section id="notes" class="card" class:folded={folded.notes} aria-labelledby="notes-h">
-						<div class="chead">{@render title('notes', 'Notes', 'Pumper and daily report')}<span class="lbl">Pumper notes from Amplified and daily report mentions</span></div>
-						{#if data.asset?.pumperNote}<blockquote>{data.asset.pumperNote}<span class="lbl">Latest pumper note · Amplified</span></blockquote>{/if}
+						<div class="chead">
+							{@render title('notes', 'Notes', notesSub)}
+							<span class="lbl">{data.pumper.complete ? 'Every pumper note in Amplified, newest first' : 'Amplified’s note history couldn’t be read just now; this is the latest note'}</span>
+						</div>
+						{#if data.pumper.notes.length}
+							<ol class="pnotes">
+								{#each pumperShown as n, i (i)}
+									<li>
+										<blockquote>
+											{n.text}
+											<span class="lbl">
+												{n.at ? shortDate(n.at) : 'Date not given'}{#if n.author} · {n.author}{/if}
+												{#if n.shutIn}<b class="shutin" title="The note says to keep the well off">Says shut in</b>{/if}
+											</span>
+										</blockquote>
+									</li>
+								{/each}
+							</ol>
+							{#if data.pumper.notes.length > NOTES_SHOWN}
+								<button type="button" class="morenotes" aria-expanded={allNotes} onclick={() => (allNotes = !allNotes)}>
+									{allNotes ? 'Show fewer' : 'Show all ' + data.pumper.notes.length + ' notes'}
+								</button>
+							{/if}
+						{/if}
 						{#each data.notes as n (n.date)}
 							{#each n.notes as t, j (j)}<blockquote>{t}<span class="lbl">Daily report · {shortDay(n.date)}</span></blockquote>{/each}
 						{/each}
+					</section>
+				{/if}
+
+				{#if data.documents}
+					<section id="documents" class="card" class:folded={folded.documents} aria-labelledby="documents-h">
+						<div class="chead">
+							{@render title('documents', 'Documents', data.documents.total === 1 ? '1 file' : `${data.documents.total} files`)}
+							<span class="lbl">From LeaCo’s Dropbox, newest first</span>
+						</div>
+						{#if data.documents.total === 0}
+							<p class="lbl">No Dropbox files name this well or its API number.</p>
+						{:else}
+							{#each data.documents.groups as g (g.key ?? 'other')}
+								<div class="dgroup">
+									<h3>{g.title} <span class="ops-num lbl">{g.count}</span></h3>
+									<ul>
+										{#each g.files as f (f.id)}
+											<li><a href="/documents/{f.id}">{f.name}</a><span class="ops-num lbl">{f.modifiedAt ? shortDate(f.modifiedAt) : 'No date'}</span></li>
+										{/each}
+									</ul>
+									{#if g.count > g.files.length}
+										<a class="all" href="/documents?well={encodeURIComponent(data.key)}{g.key ? `&g=${g.key}` : ''}">See all {g.count}</a>
+									{/if}
+								</div>
+							{/each}
+						{/if}
 					</section>
 				{/if}
 
@@ -662,6 +728,11 @@
 		padding: 12px 16px;
 		border-radius: 10px;
 		font-size: 14px;
+	}
+
+	.banner.dormant {
+		background: var(--ops-sunken);
+		color: var(--ops-ink-2);
 	}
 
 	.banner.warn {
@@ -1131,6 +1202,52 @@
 		text-align: right;
 	}
 
+	.dgroup {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding-top: 10px;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.dgroup h3 {
+		font-size: 14px;
+		font-weight: 600;
+	}
+
+	.dgroup ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.dgroup li {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		font-size: 14px;
+	}
+
+	.dgroup li a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: var(--ops-accent);
+	}
+
+	.dgroup li .lbl {
+		flex: none;
+	}
+
+	.dgroup .all {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ops-accent);
+	}
+
 	blockquote {
 		margin: 0;
 		padding: 10px 14px;
@@ -1141,6 +1258,36 @@
 
 	blockquote .lbl {
 		margin-top: 4px;
+	}
+
+	.pnotes {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 8px;
+	}
+
+	.shutin {
+		margin-left: 6px;
+		padding: 1px 6px;
+		border-radius: 4px;
+		font-size: 11px;
+		font-weight: 600;
+		color: var(--ops-danger);
+		background: var(--ops-danger-soft);
+	}
+
+	.morenotes {
+		margin-top: 8px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ops-accent);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
 	}
 
 	.mini {
