@@ -165,4 +165,21 @@ describe('noticeConditions', () => {
 		const unread = planReconcile(stored, { conditions: [], observed: [] }, rules, now);
 		expect(unread.resolve).toEqual([]);
 	});
+
+	it('keeps the notice on a dormant well: the dormant rule never closes a state notice', () => {
+		const rules = defaultRules();
+		const stored = [{ id: 'i1', assetKey: 'EX-17', kind: 'VIOLATION' as const, status: 'OPEN' as const, firstSeenAt: new Date(now - 86_400_000), returnOn: null }];
+		const dormant = [{ assetKey: 'EX-17', days: 30 }];
+		// Notices not read this run: neither retired as off on purpose nor resolved.
+		const unread = planReconcile(stored, { conditions: [], observed: [], dormant }, rules, now);
+		expect(unread.retire).toEqual([]);
+		expect(unread.resolve).toEqual([]);
+		// Still unanswered: kept open.
+		const open = planReconcile(stored, { conditions: noticeConditions(found, new Set(), now), observed: ['VIOLATION'], dormant }, rules, now);
+		expect(open.update.map((u) => u.id)).toEqual(['i1']);
+		// Answered: resolved as answered, not retired.
+		const answered = planReconcile(stored, { conditions: [], observed: ['VIOLATION'], dormant }, rules, now);
+		expect(answered.resolve).toEqual(['i1']);
+		expect(answered.retire).toEqual([]);
+	});
 });

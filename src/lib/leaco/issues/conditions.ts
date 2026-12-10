@@ -45,9 +45,6 @@ export type Condition = {
  */
 export type ConditionRun = { conditions: Condition[]; observed: IssueKind[]; dormant?: { assetKey: string; days: number }[] };
 
-/** The kinds a dormant well no longer raises: they only say it is off, which is expected by now. */
-export const DORMANT_KINDS: ReadonlySet<IssueKind> = new Set<IssueKind>(['SHUTDOWN', 'IDLE', 'STUCK', 'UNDER_CAPACITY']);
-
 const HOUR = 3_600_000;
 
 export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, rules: Rules, now: number): ConditionRun {
@@ -55,8 +52,11 @@ export function findConditions(ops: OpsData | null, live: LiveSnapshot | null, r
 	const observed = new Set<IssueKind>();
 	const dormantDays = rules.well_dormant.threshold ?? 30;
 	const dormant = live && rules.well_dormant.enabled ? dormantWells(live, dormantDays, now) : new Set<string>();
+	// A dormant well or injector raises no issue of any kind: being off (and its device going quiet,
+	// its old tickets and notes) is expected by now, so it leaves the Issues page entirely until it
+	// runs again. Dormant keys are well keys only, so lease, tank and fleet issues are unaffected.
 	const add = (c: Condition) => {
-		if (DORMANT_KINDS.has(c.kind) && dormant.has(c.assetKey)) return;
+		if (dormant.has(c.assetKey)) return;
 		const id = `${c.assetKey}|${c.kind}`;
 		if (!out.has(id)) out.set(id, c);
 	};
@@ -205,9 +205,18 @@ const utcMidnight = (now: number) => {
 
 /**
  * Wells and injectors that haven't run for `days` complete UTC days: no runtime above zero
- * (producers, and not running right now) or no water taken (injectors) on any day of the
- * window, with at least one reading in it. Only when the snapshot's daily series reach back to
- * the window's first day, so a short history never makes a well look dormant.
+ * (producers, and not running now or yesterday) or no water taken (injectors) on any day of
+ * the window. A window with no reading at all counts as not running only when the device has
+ * not checked in since before the window started: a well shut in for months often has a silent
+ * device too, and Amplified then sends nothing rather than 0 (EU-013, silent since Nov 7). A
+ * device that checked in recently but sent no daily readings (a failed or partial reply) is not
+ * dormant, so one bad sync never retires a well's issues. Only when the snapshot's daily series
+ * reach back to the window's first day, so a short history never makes a well look dormant, and
+ * only for wells whose snapshot carries a daily series at all (the sync leaves it out when the
+ * well's reply failed). One exception: an
+ * injector with no volume reading at all but real injection pressure (NO_VOLUME_MIN_PSI) may be
+ * taking water its meter doesn't record (Greg, East Eumont #25 and #28), so it is not dormant
+ * and its no-volume issue stays. A reading of 0 bbl does count as off.
  */
 export function dormantWells(live: Pick<LiveSnapshot, 'wells'>, days: number, now: number): Set<string> {
 	const today = utcMidnight(now);
@@ -217,9 +226,14 @@ export function dormantWells(live: Pick<LiveSnapshot, 'wells'>, days: number, no
 	const out = new Set<string>();
 	if (!wells.some((w) => (w.daily ?? []).some((d) => d.day <= start))) return out;
 	for (const w of wells) {
-		const window = (w.daily ?? []).filter((d) => d.day >= start && d.day < end);
-		if (!window.some((d) => d.value !== null)) continue;
+		if (!w.daily) continue;
+		const window = w.daily.filter((d) => d.day >= start && d.day < end);
 		if (window.some((d) => (d.value ?? 0) > 0)) continue;
+		const readings = window.some((d) => d.value !== null);
+		const seen = parseAmplifiedTime(w.lastConnection);
+		// No readings: off only if the device itself has been silent since before the window.
+		if (!readings && (seen === null || seen >= Date.parse(`${start}T00:00:00Z`))) continue;
+		if (isInjector(w) && !window.some((d) => d.value !== null) && (w.injectionPressure ?? 0) >= NO_VOLUME_MIN_PSI) continue;
 		if (!isInjector(w) && (w.status === 'Running' || (w.runtimeYesterday ?? 0) > 0)) continue;
 		out.add(w.key);
 	}
