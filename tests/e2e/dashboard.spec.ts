@@ -1,4 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+/** The full map opens its Layers panel on wide screens; close it so it doesn't cover the drawer or buttons. */
+async function closeLayers(page: Page) {
+	if (await page.getByRole('region', { name: 'Map layers' }).isVisible()) await page.getByRole('button', { name: /^Layers/ }).click();
+}
 
 /**
  * Renders /dashboard signed in (local test session), fails on any console error, and saves
@@ -33,14 +38,26 @@ test('home page shows the dashboard under the app header, without console errors
 	await expect(page.getByRole('heading', { name: 'Recent issues' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: /^Latest day · / })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Water injected' })).toBeVisible();
-	await expect(page.getByRole('application')).toBeVisible();
+	// The Overview's map is a fixed picture of the properties: no search, layers or zoom buttons.
+	const overviewMap = page.getByRole('img', { name: /Map of LeaCo’s properties/ });
+	await expect(overviewMap).toBeVisible();
+	await expect(page.getByRole('application')).toHaveCount(0);
+	await expect(page.getByLabel('Find a well or injector')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Layers/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Zoom in' })).toHaveCount(0);
 	await page.waitForTimeout(800); // let the initial fit settle
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-01-overview.png` });
 
-	// Select a property, then check the rows in "Recent issues".
+	// Picking a property card flies the map to it; picking it again goes back to all of them.
+	const transform = () => page.locator('svg.canvas > g').first().getAttribute('transform');
+	const all = await transform();
 	await page.getByRole('button', { name: 'Show Myers Langlie Mattix on the map' }).click();
 	await page.waitForTimeout(900);
+	expect(await transform()).not.toBe(all);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-02-mlmu.png` });
+	await page.getByRole('button', { name: 'Show Myers Langlie Mattix on the map' }).click();
+	await page.waitForTimeout(900);
+	expect(await transform()).toBe(all);
 
 	await page.getByRole('button', { name: '30 days' }).click();
 	// A row's name opens that well's page; "Working yesterday" narrows the list.
@@ -63,7 +80,7 @@ test('home page shows the dashboard under the app header, without console errors
 	expect(errors.filter((e) => !/favicon/i.test(e))).toEqual([]);
 });
 
-test('needs and numbers on top, map below; period control; wheel scrolls the page', async ({ page }, info) => {
+test('needs and numbers on top, map below; period control; the map does not zoom', async ({ page }, info) => {
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	await page.goto('/');
@@ -87,19 +104,23 @@ test('needs and numbers on top, map below; period control; wheel scrolls the pag
 	await expect(page.getByLabel('From', { exact: true })).toBeVisible();
 
 	if (info.project.name === 'desktop') {
-		// A plain wheel over the map zooms it and leaves the page where it is.
-		const mapEl = page.getByRole('application');
+		// The Overview's map can't be zoomed or dragged: a wheel over it scrolls the page.
+		const mapEl = page.getByRole('img', { name: /Map of LeaCo’s properties/ });
 		await mapEl.scrollIntoViewIfNeeded();
 		const transform = () => page.locator('svg.canvas > g').first().getAttribute('transform');
 		const before = await transform();
 		const y0 = await page.evaluate(() => window.scrollY);
 		const mb = (await mapEl.boundingBox())!;
 		await page.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2);
-		await page.mouse.wheel(0, -300);
+		await page.mouse.wheel(0, -300); // up: the map sits at the foot of the page
 		await page.waitForTimeout(400);
-		expect(await transform()).not.toBe(before);
-		expect(await page.evaluate(() => window.scrollY)).toBe(y0);
-		await expect(page.getByText(/Hold Ctrl/)).toHaveCount(0);
+		expect(await transform()).toBe(before);
+		expect(await page.evaluate(() => window.scrollY)).toBeLessThan(y0);
+		await page.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(mb.x + mb.width / 2 + 120, mb.y + mb.height / 2 + 40);
+		await page.mouse.up();
+		expect(await transform()).toBe(before);
 	}
 	expect(errors).toEqual([]);
 });
@@ -108,7 +129,7 @@ test('layers panel turns routes, wells and other layers on and off', async ({ pa
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	await page.addInitScript(() => localStorage.removeItem('leaco:ops-layers')); // start from the Operations set
-	await page.goto('/');
+	await page.goto('/map');
 	await page.waitForLoadState('networkidle');
 
 	// The old Census street layer is gone; the background map shows roads now.
@@ -118,8 +139,8 @@ test('layers panel turns routes, wells and other layers on and off', async ({ pa
 	await expect(routes).toHaveCount(4);
 	await expect.poll(() => wells.count()).toBeGreaterThan(50);
 
-	await page.getByRole('button', { name: /Layers/ }).click();
 	const panel = page.getByRole('region', { name: 'Map layers' });
+	if (!(await panel.isVisible())) await page.getByRole('button', { name: /^Layers/ }).click(); // wide screens start with it open
 	await expect(panel).toBeVisible();
 	await expect(panel.getByRole('checkbox', { name: /Public roads/ })).toHaveCount(0);
 
@@ -170,10 +191,11 @@ test('detail drawer sends someone to an injector with Google and Apple Maps', as
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
-	await page.goto('/');
+	await page.goto('/map');
 	// Wait for the page to finish loading its scripts before typing; an Enter
 	// pressed earlier is a plain form submit that reloads the page.
 	await page.waitForLoadState('networkidle');
+	await closeLayers(page);
 
 	const search = page.getByLabel('Find a well or injector');
 	await search.scrollIntoViewIfNeeded();
@@ -213,8 +235,9 @@ test('background map fills the view at any zoom and can be switched', async ({ p
 		localStorage.removeItem('leaco:ops-basemap');
 		localStorage.removeItem('leaco:ops-layers');
 	});
-	await page.goto('/');
+	await page.goto('/map');
 	await page.waitForLoadState('networkidle');
+	await closeLayers(page);
 
 	const map = page.getByRole('application');
 	await map.scrollIntoViewIfNeeded();
@@ -235,7 +258,9 @@ test('background map fills the view at any zoom and can be switched', async ({ p
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('tab', { name: 'Topo', exact: true })).toHaveAttribute('aria-selected', 'true');
 	await page.getByRole('tab', { name: 'Aerial photo' }).click();
-	await page.goto('/');
+	await page.goto('/map');
+	await page.waitForLoadState('networkidle');
+	await closeLayers(page);
 	await page.getByRole('application').scrollIntoViewIfNeeded();
 	await expect.poll(async () => (await tiles.first().getAttribute('href')) ?? '').toContain('USGSImageryOnly');
 	await page.getByRole('button', { name: 'Show all areas' }).click();
@@ -249,7 +274,7 @@ test('background map fills the view at any zoom and can be switched', async ({ p
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-12-settings-map.png`, fullPage: true });
 
 	// The choice is remembered on the map.
-	await page.goto('/');
+	await page.goto('/map');
 	await page.waitForLoadState('networkidle');
 	await expect(page.locator('svg.canvas image')).toHaveCount(0);
 
@@ -278,7 +303,10 @@ test('live Amplified panel shows current well status, and a linked well shows it
 	await expect(panel.getByRole('alert')).toHaveCount(0); // no sync error
 	await panel.screenshot({ path: `.playwright/screenshots/${info.project.name}-13-live-panel.png` });
 
-	// East Eumont 21 is linked: its drawer shows live readings.
+	// East Eumont 21 is linked: its drawer (on the full map) shows live readings.
+	await page.goto('/map');
+	await page.waitForLoadState('networkidle');
+	await closeLayers(page);
 	const search = page.getByLabel('Find a well or injector');
 	await search.scrollIntoViewIfNeeded();
 	await search.fill('East Eumont Unit 21');
