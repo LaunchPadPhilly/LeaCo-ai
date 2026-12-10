@@ -26,7 +26,8 @@ export type IssueKind =
 	| 'BAD_GAUGE'
 	| 'NOTE_CONFLICT'
 	| 'OIL_SPIKE'
-	| 'TANK_OVERFULL';
+	| 'TANK_OVERFULL'
+	| 'VIOLATION';
 
 export type Condition = {
 	assetKey: string;
