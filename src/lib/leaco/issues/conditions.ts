@@ -26,7 +26,8 @@ export type IssueKind =
 	| 'BAD_GAUGE'
 	| 'NOTE_CONFLICT'
 	| 'OIL_SPIKE'
-	| 'TANK_OVERFULL';
+	| 'TANK_OVERFULL'
+	| 'VIOLATION';
 
 export type Condition = {
 	assetKey: string;
@@ -277,6 +278,11 @@ export const UNDER_CAPACITY_SHARE = 0.1;
 /** Below this, an injection pressure reading is noise, not a sign of water moving. */
 export const NO_VOLUME_MIN_PSI = 100;
 
+/** Does a pumper note say to keep the well off (and not that it is back on)? */
+export function saysShutIn(text: string): boolean {
+	return SHUT_IN.test(text) && !BACK_ON.test(text);
+}
+
 /**
  * Greg: "#244 took almost nothing (1.2 bbl at 808 psi). Thirty-first report in a row under 140
  * bbl/day (it took 1,844 bbl on Oct 22)." Days with no reading neither extend nor break the run.
@@ -320,7 +326,7 @@ const BACK_ON = /\b(back\s+(on|online|up)|turned\s+(back\s+)?on|restart(ed)?|ret
  */
 export function runsAgainstNote(w: Pick<LiveWell, 'latestNote' | 'runtimeYesterday' | 'status'>): string | null {
 	const note = w.latestNote;
-	if (!note || !SHUT_IN.test(note.text) || BACK_ON.test(note.text)) return null;
+	if (!note || !saysShutIn(note.text)) return null;
 	const ran = w.runtimeYesterday !== null && w.runtimeYesterday > 0;
 	if (!ran && w.status !== 'Running') return null;
 	const how = ran ? `ran ${Math.round(w.runtimeYesterday!)}% yesterday` : 'running right now';

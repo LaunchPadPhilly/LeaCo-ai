@@ -26,22 +26,24 @@
 	);
 
 	/* Filters, kept in the URL so a filtered list can be shared: kind of issue, then location. */
-	type KindFilter = 'all' | 'wells' | 'injectors' | 'production' | 'tickets';
+	type KindFilter = 'all' | 'wells' | 'injectors' | 'production' | 'tickets' | 'notices';
 	const KINDS: { key: KindFilter; label: string }[] = [
 		{ key: 'all', label: 'All kinds' },
 		{ key: 'wells', label: 'Wells' },
 		{ key: 'injectors', label: 'Injectors' },
 		{ key: 'production', label: 'Production and tanks' },
-		{ key: 'tickets', label: 'Tickets' }
+		{ key: 'tickets', label: 'Tickets' },
+		{ key: 'notices', label: 'State notices' }
 	];
 	const kindSel = $derived<KindFilter>(KINDS.find((k) => k.key === page.url.searchParams.get('kind'))?.key ?? 'all');
 	const locSel = $derived(page.url.searchParams.get('loc'));
 	const ofKind = (r: (typeof data.issues)[number]) => {
 		if (kindSel === 'all') return true;
 		if (kindSel === 'tickets') return r.kind === 'TICKET';
+		if (kindSel === 'notices') return r.kind === 'VIOLATION';
 		if (kindSel === 'injectors') return INJECTOR_KINDS.has(r.kind);
 		if (kindSel === 'production') return PRODUCTION_KINDS.has(r.kind);
-		return r.kind !== 'TICKET' && !INJECTOR_KINDS.has(r.kind) && !PRODUCTION_KINDS.has(r.kind) && isWellKey(r.assetKey);
+		return r.kind !== 'TICKET' && r.kind !== 'VIOLATION' && !INJECTOR_KINDS.has(r.kind) && !PRODUCTION_KINDS.has(r.kind) && isWellKey(r.assetKey);
 	};
 	const kindRows = $derived(tabRows.filter(ofKind));
 	const rows = $derived(kindRows.filter((r) => !locSel || propertyOf(r) === locSel));
@@ -229,7 +231,7 @@
 			<span class="small">
 				{#if tab === 'archived' && r.archiveReason}{REASON_LABEL[r.archiveReason]}{r.returnOn ? ` · back ${dayText(r.returnOn)}` : ''} · {/if}
 				{#if r.note}“{r.note}” · {/if}
-				{r.source} · {#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
+				{r.source}{#if r.kind === 'VIOLATION' && data.canReadDocs} (<a href={isWellKey(r.assetKey) ? `/documents?g=violations&well=${encodeURIComponent(r.assetKey)}` : '/documents?g=violations'}>see the notices</a>){/if} · {#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
 			</span>
 			{#if picks}
 				<span class="acts">
@@ -323,7 +325,7 @@
 			<div class="steps">
 				<div class="step open"><b>Open</b><p>Opened automatically when a rule matches: a well shuts down, an injector stops taking water, a ticket opens.</p></div>
 				<div class="step sent"><b>Contractor sent</b><p>Someone is on it. Off the urgent list but kept here.</p></div>
-				<div class="step res"><b>Resolved</b><p>Closes by itself when the data shows it fixed: the well running again, water going in.</p></div>
+				<div class="step res"><b>Resolved</b><p>Closes by itself when the data shows it fixed: the well running again, water going in, a response to a state notice filed in Dropbox.</p></div>
 				<div class="step arch"><b>Archived</b><p>Doesn’t need a truck now. Comes back if it gets worse, or on its return date.</p></div>
 			</div>
 		</section>
