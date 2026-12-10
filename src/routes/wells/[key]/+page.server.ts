@@ -7,13 +7,14 @@ import { byName, wellRows } from '$lib/leaco/wells/list';
 import { pumperNotes } from '$lib/leaco/wells/notes';
 import { GROUPS } from '$lib/leaco/documents/library';
 import { hasGrantedScope, isAdmin } from '$lib/server/auth/guards';
+import type { Brief } from '$lib/leaco/documents/brief';
+import { briefsFor } from '$lib/server/leaco/documentBriefs';
 import { documentsForWell } from '$lib/server/leaco/documentLibrary';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
 import { dormantNow, issuesForAsset, refreshIssues } from '$lib/server/leaco/issues';
 import { statusHistory } from '$lib/server/leaco/statusHistory';
 import { notesForWell } from '$lib/server/leaco/wellNotes';
 import { complianceForWell } from '$lib/server/leaco/wellTests';
-import { describe, storedDescriptions } from '$lib/server/leaco/topicSummaries';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -46,16 +47,14 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const since30 = now - 30 * 86_400_000;
 	// Dropbox files about this well, only for people granted documents:read (as on /documents).
 	const canReadDocs = hasGrantedScope(locals.user, 'DOCUMENTS_READ');
-	const [events, issues, files, noteHistory, compliance, described] = await Promise.all([
+	const [events, issues, files, noteHistory, compliance] = await Promise.all([
 		statusHistory(key, new Date(Math.min(Date.parse(`${days[0]}T00:00:00Z`), since30))).catch(() => []),
 		issuesForAsset(key).catch(() => []),
 		canReadDocs ? documentsForWell(key).catch(() => null) : Promise.resolve(null),
 		// Every pumper note Amplified holds for the well (it keeps the history; nothing is stored here).
 		live ? notesForWell(live.customerAssetId) : Promise.resolve(null),
 		// Last pressure tests (read from the test files in the background) and state notices.
-		complianceForWell(key, now),
-		// What this well's files say, group by group (written in the background; see topicSummaries.ts).
-		canReadDocs ? storedDescriptions({ subject: key }).catch(() => new Map<string, { summary: string; points: string[] }>()) : Promise.resolve(null)
+		complianceForWell(key, now)
 	]);
 	const pumper = pumperNotes(
 		noteHistory,
@@ -133,6 +132,22 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	// recorded "since" only means something for producing wells.
 	const recordedStatus = live && kind === 'well' ? (live.status ?? 'None') : null;
 
+	const documents = files
+		? {
+				total: files.length,
+				// Each group's newest few; files that fit no group come last as "Other files".
+				groups: [...GROUPS.map((g) => ({ key: g.key as string | null, title: g.title })), { key: null, title: 'Other files' }]
+					.map((g) => {
+						const all = files.filter((f) => f.group === g.key);
+						return { ...g, count: all.length, files: all.slice(0, 4).map((f) => ({ id: f.id, name: f.name, modifiedAt: f.modifiedAt, extraction: f.extraction, group: f.group })) };
+					})
+					.filter((g) => g.count)
+			}
+		: null;
+	// What each listed file says, under its name.
+	const briefs = documents
+		? await briefsFor(documents.groups.flatMap((g) => g.files), documents.groups.map((g) => g.files.map((x) => x.id))).catch(() => ({}) as Record<string, Brief>)
+		: ({} as Record<string, Brief>);
 	return {
 		key,
 		now,
@@ -200,27 +215,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			notices: compliance.notices?.map((n) => ({ ...n, file: canReadDocs ? n.file : null })) ?? null
 		},
 		canReadDocs,
-		documents: files
-			? {
-					total: files.length,
-					// One description per group in place of the files; files that fit no group come last.
-					// Tests and (when the state's notices were parsed) violations point to the card above.
-					groups: [...GROUPS.map((g) => ({ key: g.key as string | null, title: g.title })), { key: null, title: 'Other files' }]
-						.map((g) => {
-							const all = files.filter((f) => f.group === g.key);
-							const group = g.key ?? 'other';
-							const above = g.key === 'tests' || (g.key === 'violations' && Boolean(compliance.notices?.length));
-							return {
-								key: g.key,
-								title: g.title,
-								count: all.length,
-								above,
-								description: above ? null : describe(described ?? new Map(), key, group, all.some((f) => f.extraction === 'OK'))
-							};
-						})
-						.filter((g) => g.count)
-				}
-			: null,
+		documents,
+		briefs,
 		map: { width: MAP_W, height: MAP_H, points }
 	};
 };
