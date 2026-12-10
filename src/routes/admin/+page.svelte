@@ -77,11 +77,28 @@
 	const isNew = (f: { firstSeenAt: string }) => lastSeen !== null && Date.parse(f.firstSeenAt) > lastSeen;
 	const newCount = $derived(data.map.files.filter((f) => !f.used && isNew(f)).length);
 
+	/* Claude's suggestions: files not on the map, judged at their current version. */
+	type MapFile = (typeof data.map.files)[number];
+	const VERDICT_LABEL = { LAND: 'LeaCo land', UNSURE: 'Not sure', NOT_LAND: 'Not LeaCo land', OLDER_COPY: 'Older copy' } as const;
+	const current = (f: MapFile) => !f.used && !!f.suggestion && !f.suggestion.stale;
+	const withSuggestion = (decision: string, verdicts: string[]) =>
+		data.map.files.filter((f) => current(f) && f.suggestion!.decision === decision && verdicts.includes(f.suggestion!.verdict));
+	const suggested = $derived(withSuggestion('PENDING', ['LAND', 'UNSURE']));
+	const setAside = $derived(withSuggestion('PENDING', ['NOT_LAND', 'OLDER_COPY']));
+	const ignored = $derived(withSuggestion('IGNORED', ['LAND', 'UNSURE', 'NOT_LAND', 'OLDER_COPY']));
+	const fileName = (path: string) => path.split('/').pop() ?? path;
+	const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+	let checking = $state(false);
+
 	/* The preview panel: one file or listed entry, added or taken off. */
 	let previewing = $state<{ path: string; op: 'add' | 'remove' } | null>(null);
 	const fileAt = (path: string) => {
 		const f = data.map.files.find((x) => x.path === path);
 		return f ? { modifiedAt: f.modifiedAt, firstSeenAt: f.firstSeenAt, shapes: f.shapes, places: f.places } : null;
+	};
+	const suggestionAt = (path: string) => {
+		const s = data.map.files.find((x) => x.path === path)?.suggestion;
+		return s && !s.stale ? { label: VERDICT_LABEL[s.verdict], property: s.property, reason: s.reason } : null;
 	};
 	const shortDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'date not known');
 
@@ -514,6 +531,103 @@
 				</p>
 				{#if form?.screen === 'map' && 'message' in form && form.message}<div class="banner bad" role="alert">{form.message}</div>{/if}
 				{#if form?.screen === 'map' && 'success' in form && form.success}<div class="banner ok" role="status">Saved. The map reads these files from now on.</div>{/if}
+				{#if form?.screen === 'map' && 'checked' in form}
+					<div class="banner ok" role="status">
+						{form.checked ? `Claude looked at ${form.checked} more ${form.checked === 1 ? 'file' : 'files'}.` : 'Nothing new for Claude to look at.'}
+					</div>
+				{/if}
+
+				<section class="suggest" aria-labelledby="sug-title">
+					<div class="shead">
+						<h3 id="sug-title">Suggested by Claude ({suggested.length})</h3>
+						{#if data.map.suggest.configured}
+							<form
+								method="POST"
+								action="?/checkMapSuggestions"
+								use:enhance={() => {
+									checking = true;
+									return async ({ update }) => {
+										await update({ reset: false });
+										checking = false;
+									};
+								}}
+							>
+								<button type="submit" class="btn" disabled={checking}>{checking ? 'Checking…' : 'Check now'}</button>
+							</form>
+						{/if}
+					</div>
+					{#if !data.map.suggest.configured}
+						<p class="muted">Suggestions aren’t switched on: the web service has no Claude key (ANTHROPIC_API_KEY). Pick files from the list below instead.</p>
+					{:else}
+						<p class="muted">
+							Claude reads the names, folders and descriptions in each map file that isn’t on the map (never its coordinates) and says whether it looks like LeaCo
+							land. You decide: preview a file, then add it or ignore it.
+							{#if data.map.suggest.judged < data.map.suggest.candidates}
+								It has looked at {data.map.suggest.judged} of {data.map.suggest.candidates} files so far, and reads up to 10 more every 15 minutes.
+							{/if}
+						</p>
+						{#if suggested.length}
+							<ul class="files">
+								{#each suggested as f (f.path)}
+									{@const s = f.suggestion!}
+									<li>
+										<span class="path">
+											<span class="name"><b>{fileName(f.path)}</b><span class="verdict" class:unsure={s.verdict === 'UNSURE'}>{VERDICT_LABEL[s.verdict]}{s.property ? ` · ${s.property}` : ''}</span></span>
+											<span class="reason">{s.reason}</span>
+											<span class="muted sub">{folderOf(f.path) || 'Top folder'} · changed {shortDate(f.modifiedAt)}</span>
+										</span>
+										<span class="meta">
+											<button type="button" class="btn primary" onclick={() => (previewing = { path: f.path, op: 'add' })} aria-label="Preview adding {f.path}">Preview</button>
+											<form method="POST" action="?/ignoreMapSuggestion" use:enhance={() => async ({ update }) => update({ reset: false })}>
+												<input type="hidden" name="documentId" value={f.id} />
+												<button type="submit" class="btn" aria-label="Ignore {f.path}">Ignore</button>
+											</form>
+										</span>
+									</li>
+								{/each}
+							</ul>
+						{:else if data.map.suggest.judged}
+							<p class="muted">Nothing to add right now. New map files in Dropbox show up here after the next document sync.</p>
+						{/if}
+						{#if setAside.length}
+							<details>
+								<summary>Claude set these aside ({setAside.length})</summary>
+								<p class="muted">Not LeaCo land, or an older copy of a file already on the map. You can still preview and add any of them.</p>
+								<ul class="files">
+									{#each setAside as f (f.path)}
+										{@const s = f.suggestion!}
+										<li>
+											<span class="path">
+												<span class="name"><b>{fileName(f.path)}</b><span class="verdict quiet">{VERDICT_LABEL[s.verdict]}</span></span>
+												<span class="reason">{s.reason}{s.olderCopyOf ? ` Newer copy: ${fileName(s.olderCopyOf)}.` : ''}</span>
+												<span class="muted sub">{folderOf(f.path) || 'Top folder'} · changed {shortDate(f.modifiedAt)}</span>
+											</span>
+											<button type="button" class="btn" onclick={() => (previewing = { path: f.path, op: 'add' })} aria-label="Preview adding {f.path}">Preview</button>
+										</li>
+									{/each}
+								</ul>
+							</details>
+						{/if}
+						{#if ignored.length}
+							<details>
+								<summary>Ignored ({ignored.length})</summary>
+								<p class="muted">Not suggested again unless the file changes in Dropbox.</p>
+								<ul class="files">
+									{#each ignored as f (f.path)}
+										<li>
+											<span class="path"><b>{fileName(f.path)}</b><span class="muted sub">{folderOf(f.path) || 'Top folder'}</span></span>
+											<form method="POST" action="?/undoMapSuggestion" use:enhance={() => async ({ update }) => update({ reset: false })}>
+												<input type="hidden" name="documentId" value={f.id} />
+												<button type="submit" class="btn" aria-label="Undo ignoring {f.path}">Undo</button>
+											</form>
+										</li>
+									{/each}
+								</ul>
+							</details>
+						{/if}
+					{/if}
+				</section>
+
 				<form method="POST" action="?/setMapSources" use:enhance={() => async ({ update }) => update({ reset: false })} class="mapform">
 					<label for="map-sources"><b>Files and folders</b> <span class="muted">One Dropbox path per line. A folder includes every map file inside it.</span></label>
 					<textarea id="map-sources" name="sources" rows="5" bind:value={mapText} spellcheck="false"></textarea>
@@ -552,7 +666,7 @@
 							<li>
 								<span class="path">
 									{f.path}{#if isNew(f)}<span class="newtag">New</span>{/if}
-									<span class="muted sub">Changed {shortDate(f.modifiedAt)} · {f.shapes ? `${f.shapes} outlines and lines` : 'pins only'}</span>
+									<span class="muted sub">Changed {shortDate(f.modifiedAt)} · {f.shapes ? `${f.shapes} outlines and lines` : 'pins only'}{#if f.suggestion && !f.suggestion.stale} · Claude: {VERDICT_LABEL[f.suggestion.verdict].toLowerCase()}{/if}</span>
 								</span>
 								<button type="button" class="btn" onclick={() => (previewing = { path: f.path, op: 'add' })} aria-label="Preview adding {f.path}">Preview</button>
 							</li>
@@ -565,7 +679,15 @@
 				</details>
 			</section>
 			{#if previewing}
-				<MapPreviewPanel path={previewing.path} op={previewing.op} sources={data.map.sources} file={fileAt(previewing.path)} unsaved={mapUnsaved} onclose={() => (previewing = null)} />
+				<MapPreviewPanel
+					path={previewing.path}
+					op={previewing.op}
+					sources={data.map.sources}
+					file={fileAt(previewing.path)}
+					suggestion={previewing.op === 'add' ? suggestionAt(previewing.path) : null}
+					unsaved={mapUnsaved}
+					onclose={() => (previewing = null)}
+				/>
 			{/if}
 		{/if}
 	</main>
@@ -652,6 +774,80 @@
 		font-weight: 700;
 		line-height: 20px;
 		vertical-align: 1px;
+	}
+
+	.suggest {
+		display: grid;
+		gap: 8px;
+		padding-bottom: 16px;
+		border-bottom: 1px solid var(--ops-line);
+	}
+
+	.suggest .shead {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+
+	.suggest h3 {
+		margin: 0;
+		font-size: 15px;
+		font-weight: 700;
+	}
+
+	.suggest .name {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+	}
+
+	.suggest p {
+		margin: 0;
+	}
+
+	.suggest .files li {
+		align-items: flex-start;
+	}
+
+	.suggest .reason {
+		display: block;
+		margin-top: 2px;
+		max-width: 75ch;
+		color: var(--ops-ink-2);
+		line-height: 1.45;
+	}
+
+	.verdict {
+		display: inline-block;
+		padding: 0 7px;
+		border-radius: 999px;
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+		font-size: 12px;
+		font-weight: 700;
+		line-height: 20px;
+		vertical-align: 1px;
+	}
+
+	.verdict.unsure {
+		background: var(--ops-warn-soft);
+		color: var(--ops-warn);
+	}
+
+	.verdict.quiet {
+		border: 1px solid var(--ops-line);
+		background: transparent;
+		color: var(--ops-ink-2);
+		font-weight: 600;
+	}
+
+	.suggest summary {
+		margin-top: 4px;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
 	}
 
 	.pinonly {
