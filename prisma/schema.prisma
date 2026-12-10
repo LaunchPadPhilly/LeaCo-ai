@@ -636,3 +636,23 @@ model AppSetting {
   updatedById String?
   updatedAt   DateTime @updatedAt
 }
+
+/// What a group of stored files (workovers, permits, daily reports…) says about one subject, in
+/// plain words, for the well page and the Documents board in place of file lists. Subject: a well
+/// key, `property:<key>` or `none`; group: a Documents group or `other`. Written by Claude in the
+/// background (`src/lib/server/leaco/topicSummaries.ts`) and again only when a file in it changes.
+model TopicSummary {
+  subject   String   @db.VarChar(80)
+  group     String   @db.VarChar(30)
+  /// sha256 of the prompt version and each file's version; another value means rewrite.
+  version   String   @db.VarChar(64)
+  summary   String
+  /// Short dated points, newest first.
+  points    String[]
+  /// Files read for it (long or unreadable ones may be left out).
+  filesRead Int
+  model     String   @db.VarChar(40)
+  createdAt DateTime @default(now())
+
+  @@id([subject, group])
+}

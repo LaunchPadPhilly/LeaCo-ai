@@ -20,10 +20,12 @@ export type Box = {
 	land: boolean;
 	/** Files in the box (a file about two of its wells counts once). */
 	count: number;
-	wells: { key: string; name: string; count: number; files: Shown[] }[];
+	wells: { key: string; name: string; count: number; readable: boolean; files: Shown[] }[];
 	/** Files about the property that name none of its wells. */
-	general: { count: number; files: Shown[] };
+	general: { count: number; readable: boolean; files: Shown[] };
 };
+
+const readable = (list: BoardDoc[]) => list.some((d) => d.extraction === 'OK');
 
 const newest = (a: BoardDoc, b: BoardDoc) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '');
 const shown = ({ id, name, kind, modifiedAt, extraction }: BoardDoc): Shown => ({ id, name, kind, modifiedAt, extraction });
@@ -46,13 +48,13 @@ export function documentBoard(docs: BoardDoc[], properties: BoardProperty[], wel
 			land: p.land,
 			count: here.length,
 			wells: [...byWell.entries()]
-				.map(([key, list]) => ({ key, name: wells.get(key)?.name ?? key, count: list.length, files: list.slice(0, PER_WELL).map(shown) }))
+				.map(([key, list]) => ({ key, name: wells.get(key)?.name ?? key, count: list.length, readable: readable(list), files: list.slice(0, PER_WELL).map(shown) }))
 				.sort((a, b) => byWellName.compare(a.name, b.name)),
-			general: { count: general.length, files: general.slice(0, PER_PROPERTY).map(shown) }
+			general: { count: general.length, readable: readable(general), files: general.slice(0, PER_PROPERTY).map(shown) }
 		};
 	});
 	const loose = docs.filter((d) => !d.properties.length).sort(newest);
-	if (loose.length) boxes.push({ key: null, name: 'Not tied to a property', land: false, count: loose.length, wells: [], general: { count: loose.length, files: loose.slice(0, PER_PROPERTY).map(shown) } });
+	if (loose.length) boxes.push({ key: null, name: 'Not tied to a property', land: false, count: loose.length, wells: [], general: { count: loose.length, readable: readable(loose), files: loose.slice(0, PER_PROPERTY).map(shown) } });
 	return boxes;
 }
 

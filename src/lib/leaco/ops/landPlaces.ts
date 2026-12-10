@@ -86,11 +86,14 @@ export function landFromPlaces(rows: PlaceRow[], sources: string[] = []): LandLa
 }
 
 /**
- * A page's data with fresher land from the server (/dashboard/land). In Amplified mode all the land
- * comes from the synced KMZs, so all of it is replaced; in report mode the Winkler layers come from
- * the local files and only the map-file land areas are replaced.
+ * A page's data with fresher land from the server (/dashboard/land). In Amplified mode the land
+ * comes from the synced KMZs, so it is replaced, except the XRI supply area, which no KMZ holds
+ * (committed, fromAmplified.ts) and is kept; in report mode the Winkler layers come from the
+ * local files and only the map-file land areas are replaced.
  */
 export function withLand(ops: OpsData, land: LandLayers | null): OpsData {
 	if (!land) return ops;
-	return ops.mode === 'amplified' ? { ...ops, ...land } : { ...ops, landAreas: land.landAreas };
+	if (ops.mode !== 'amplified') return { ...ops, landAreas: land.landAreas };
+	const supply = ops.landFeatures.supply;
+	return { ...ops, ...land, landFeatures: supply ? { ...land.landFeatures, supply } : land.landFeatures };
 }

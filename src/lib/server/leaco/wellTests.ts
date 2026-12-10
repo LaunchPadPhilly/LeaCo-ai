@@ -189,23 +189,37 @@ export async function complianceForWell(key: string, now: number): Promise<WellC
 }
 
 async function testsFor(key: string): Promise<{ tests: WellTests; unread: number; files: number }> {
-	const docs = (await loadLibrary()).filter((d) => d.group === 'tests' && d.extraction === 'OK' && d.wells.includes(key));
-	if (!docs.length) return { tests: wellTests([]), unread: 0, files: 0 };
+	return (await testsForWells([key])).get(key) ?? { tests: wellTests([]), unread: 0, files: 0 };
+}
+
+/** Several wells' tests from one read of the stored results (the Documents board's pressure-test boxes). */
+export async function testsForWells(keys: string[]): Promise<Map<string, { tests: WellTests; unread: number; files: number }>> {
+	const wanted = new Set(keys);
+	const docs = (await loadLibrary()).filter((d) => d.group === 'tests' && d.extraction === 'OK' && d.wells.some((k) => wanted.has(k)));
+	const out = new Map<string, { tests: WellTests; unread: number; files: number }>();
+	if (!docs.length) return out;
 	const rows = await prisma.document.findMany({
 		where: { id: { in: docs.map((d) => d.id) } },
 		select: { id: true, name: true, contentHash: true, updatedAt: true, testRead: { select: { version: true, tests: true } } }
 	});
 	const wellsOf = new Map(docs.map((d) => [d.id, d.wells]));
-	const found: FileTest[] = [];
-	let unread = 0;
+	const found = new Map<string, FileTest[]>();
+	const unread = new Map<string, number>();
+	const files = new Map<string, number>();
 	for (const r of rows) {
+		const mine = (wellsOf.get(r.id) ?? []).filter((k) => wanted.has(k));
+		for (const k of mine) files.set(k, (files.get(k) ?? 0) + 1);
 		if (!r.testRead || r.testRead.version !== summaryVersion(r)) {
-			unread++;
+			for (const k of mine) unread.set(k, (unread.get(k) ?? 0) + 1);
 			continue;
 		}
 		for (const t of r.testRead.tests as ReadTest[]) {
-			if (testIsFor(t, key, wellsOf.get(r.id) ?? [], names)) found.push({ ...t, file: { id: r.id, name: r.name } });
+			for (const k of mine) {
+				if (testIsFor(t, k, wellsOf.get(r.id) ?? [], names)) found.set(k, [...(found.get(k) ?? []), { ...t, file: { id: r.id, name: r.name } }]);
+			}
 		}
 	}
-	return { tests: wellTests(found), unread, files: docs.length };
+	for (const k of files.keys()) out.set(k, { tests: wellTests(found.get(k) ?? []), unread: unread.get(k) ?? 0, files: files.get(k) ?? 0 });
+	return out;
 }
+
