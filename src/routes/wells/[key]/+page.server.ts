@@ -12,6 +12,7 @@ import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
 import { dormantNow, issuesForAsset, refreshIssues } from '$lib/server/leaco/issues';
 import { statusHistory } from '$lib/server/leaco/statusHistory';
 import { notesForWell } from '$lib/server/leaco/wellNotes';
+import { complianceForWell } from '$lib/server/leaco/wellTests';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -44,12 +45,14 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const since30 = now - 30 * 86_400_000;
 	// Dropbox files about this well, only for people granted documents:read (as on /documents).
 	const canReadDocs = hasGrantedScope(locals.user, 'DOCUMENTS_READ');
-	const [events, issues, files, noteHistory] = await Promise.all([
+	const [events, issues, files, noteHistory, compliance] = await Promise.all([
 		statusHistory(key, new Date(Math.min(Date.parse(`${days[0]}T00:00:00Z`), since30))).catch(() => []),
 		issuesForAsset(key).catch(() => []),
 		canReadDocs ? documentsForWell(key).catch(() => null) : Promise.resolve(null),
 		// Every pumper note Amplified holds for the well (it keeps the history; nothing is stored here).
-		live ? notesForWell(live.customerAssetId) : Promise.resolve(null)
+		live ? notesForWell(live.customerAssetId) : Promise.resolve(null),
+		// Last pressure tests (read from the test files in the background) and state notices.
+		complianceForWell(key, now)
 	]);
 	const pumper = pumperNotes(
 		noteHistory,
@@ -183,6 +186,17 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		notes,
 		pumper,
 		issues,
+		// What the tests and notices say is shown to everyone signed in, like issue text; the files
+		// they were read from are named and linked only with documents:read.
+		compliance: {
+			...compliance,
+			tests: {
+				latest: compliance.tests.latest.map((t) => ({ ...t, file: canReadDocs ? t.file : null })),
+				history: compliance.tests.history.map((t) => ({ ...t, file: canReadDocs ? t.file : null, files: canReadDocs ? t.files : [] }))
+			},
+			notices: compliance.notices?.map((n) => ({ ...n, file: canReadDocs ? n.file : null })) ?? null
+		},
+		canReadDocs,
 		documents: files
 			? {
 					total: files.length,
