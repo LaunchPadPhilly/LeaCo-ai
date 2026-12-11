@@ -136,13 +136,10 @@
 		color: var(--ops-ink);
 	}
 
+	/* Desktop: a card docked beside the file list (Admin → Map's side column), so the list
+	   stays in view. Narrow screens: a bottom sheet over the page. */
 	.panel {
-		position: fixed;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		z-index: 50;
-		width: min(560px, 100vw);
+		max-height: calc(100vh - 32px);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		display: grid;
@@ -150,8 +147,8 @@
 		gap: 14px;
 		padding: 18px 20px 0;
 		background: var(--ops-panel);
-		border-left: 1px solid var(--ops-line);
-		box-shadow: var(--ops-shadow-float);
+		border: 1px solid var(--ops-line);
+		border-radius: var(--ops-radius);
 	}
 
 	.phead {
@@ -274,13 +271,16 @@
 
 	@media (max-width: 1000px) {
 		.panel {
-			top: auto;
+			position: fixed;
+			right: 0;
+			bottom: 0;
 			left: 0;
-			width: auto;
+			z-index: 50;
 			max-height: 90vh;
-			border-left: 0;
+			border: 0;
 			border-top: 1px solid var(--ops-line);
 			border-radius: 16px 16px 0 0;
+			box-shadow: var(--ops-shadow-float);
 		}
 	}
 </style>

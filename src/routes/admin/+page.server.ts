@@ -86,7 +86,11 @@ export const load: PageServerLoad = async ({ url }) => {
 			where: { revokedAt: null, expiresAt: { gt: new Date() } },
 			_count: { _all: true }
 		}),
+		// Removed people (src/lib/server/userRemoval.ts) leave the list. Their row is kept, DISABLED,
+		// only so they can't sign straight back in with an allowed address; inviting them again
+		// brings them back.
 		prisma.user.findMany({
+			where: { status: { not: 'DISABLED' } },
 			orderBy: { createdAt: 'asc' },
 			include: { roles: { include: { role: true } }, mcpScopes: { where: { revokedAt: null } } }
 		}),
