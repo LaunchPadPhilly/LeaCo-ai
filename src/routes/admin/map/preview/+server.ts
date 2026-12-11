@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { inSources, landAreasFromPlaces, type LandArea } from '$lib/leaco/ops/landAreas';
-import { acresOf, boundsOfAreas, changedSources, landDiff, noChange, summarize, type MapPreview, type PreviewShape } from '$lib/leaco/ops/landDiff';
+import { acresOf, boundsOfAreas, changedSourcesMany, landDiff, noChange, summarize, type MapPreview, type PreviewShape } from '$lib/leaco/ops/landDiff';
 import type { LonLat } from '$lib/leaco/ops/types';
 import { requireMapManagerApi } from '$lib/server/auth/guards';
 import { readPlaceRows } from '$lib/server/leaco/landLayers';
@@ -9,17 +9,25 @@ import { mapSources } from '$lib/server/settings';
 import type { RequestHandler } from './$types';
 
 /**
- * Admin → Map preview: what adding one file (or folder) to the map's sources, or taking one
- * listed entry out, would change on the map, before anything is saved. Read-only. Computed with
- * the same function the map uses (landDiff → landAreasFromPlaces), against the saved list.
+ * Admin → Map preview: what adding files (or folders) to the map's sources, or taking listed
+ * entries out, would change on the map, before anything is saved. One `path` or several (the
+ * screen's ticked files), all added or all taken out together. Read-only. Computed with the same
+ * function the map uses (landDiff → landAreasFromPlaces), against the saved list.
  */
+const PREVIEW_MAX = 100;
 const Query = z.object({
-	path: z
-		.string()
-		.trim()
+	paths: z
+		.array(
+			z
+				.string()
+				.trim()
+				.min(1)
+				.max(300)
+				.transform((p) => p.replace(/^\/+|\/+$/g, ''))
+		)
 		.min(1)
-		.max(300)
-		.transform((p) => p.replace(/^\/+|\/+$/g, '')),
+		.max(PREVIEW_MAX)
+		.transform((ps) => [...new Set(ps)]),
 	op: z.enum(['add', 'remove'])
 });
 
@@ -53,26 +61,27 @@ const overlaps = (a: LandArea, [[w, s], [e, n]]: [LonLat, LonLat]) => {
 
 export const GET: RequestHandler = async ({ locals, url }) => {
 	requireMapManagerApi(locals.user);
-	const parsed = Query.safeParse({ path: url.searchParams.get('path') ?? '', op: url.searchParams.get('op') ?? '' });
-	if (!parsed.success) return json({ message: 'Give one Dropbox path and add or remove.' }, { status: 400 });
-	const { path, op } = parsed.data;
+	const parsed = Query.safeParse({ paths: url.searchParams.getAll('path'), op: url.searchParams.get('op') ?? '' });
+	if (!parsed.success) return json({ message: `Give 1 to ${PREVIEW_MAX} Dropbox paths and add or remove.` }, { status: 400 });
+	const { paths, op } = parsed.data;
 
 	const [rows, sources] = await Promise.all([readPlaceRows(), mapSources()]);
-	if (op === 'add' && !rows.some((r) => inSources(r.path, [path]))) {
-		return json({ message: 'No map file with shapes is stored at that path.' }, { status: 404 });
+	const one = paths.length === 1;
+	if (op === 'add' && paths.some((path) => !rows.some((r) => inSources(r.path, [path])))) {
+		return json({ message: one ? 'No map file with shapes is stored at that path.' : 'One of these files is no longer stored.' }, { status: 404 });
 	}
-	if (op === 'remove' && !sources.some((s) => s.toLowerCase() === path.toLowerCase())) {
-		return json({ message: 'That path isn’t in the map’s list.' }, { status: 404 });
+	if (op === 'remove' && paths.some((path) => !sources.some((s) => s.toLowerCase() === path.toLowerCase()))) {
+		return json({ message: one ? 'That path isn’t in the map’s list.' : 'One of these isn’t in the map’s list any more.' }, { status: 404 });
 	}
 
-	const diff = landDiff(rows, sources, changedSources(sources, path, op));
-	const own = noChange(diff) ? landAreasFromPlaces(rows, [path]) : [];
+	const diff = landDiff(rows, sources, changedSourcesMany(sources, paths, op));
+	const own = noChange(diff) ? landAreasFromPlaces(rows, paths) : [];
 	const bounds = diff.bounds ?? boundsOfAreas(own);
 	const near = bounds ? grow(bounds) : null;
 
 	const preview: MapPreview = {
 		op,
-		path,
+		paths,
 		summary: summarize(diff),
 		noChange: noChange(diff),
 		added: diff.added.map(shape),
