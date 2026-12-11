@@ -159,7 +159,7 @@
 			{#if data.user.status === 'disabled'}
 				<p class="muted">Removed. They can't sign in, and their AI apps are disconnected. To let them back in, invite {data.user.email} again from the Users screen, then grant their access.</p>
 			{:else}
-				<p class="muted">Signs {data.user.email} out everywhere, disconnects their AI apps, and takes away their admin role and all data access. They can't sign in again, even from an allowed domain, until they're invited again.</p>
+				<p class="muted">Signs {data.user.email} out everywhere, disconnects their AI apps, and takes away their admin role and all data access. They can't sign in again, even from an allowed domain, until they're invited again. They leave the Users list.</p>
 				{#if confirmingRemove}
 					<form method="POST" action="?/removeUser" use:enhance class="remove-actions">
 						<button class="button--danger" use:pressable type="submit">Yes, remove {data.user.displayName ?? data.user.email}</button>
