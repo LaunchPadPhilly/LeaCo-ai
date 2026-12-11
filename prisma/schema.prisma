@@ -327,6 +327,7 @@ model Document {
   summary        DocumentSummary?
   mapSuggestion  MapFileSuggestion?
   testRead       DocumentTest?
+  permitRead     DocumentPermit?
   brief          DocumentBrief?
 
   @@unique([source, sourceFileId])
@@ -397,6 +398,19 @@ model DocumentTest {
   version    String   @db.VarChar(120)
   /// [{ type, date, result, why, readings, well }] (ReadTest in `src/lib/leaco/wells/tests.ts`).
   tests      Json
+  model      String   @db.VarChar(40)
+  createdAt  DateTime @default(now())
+}
+
+/// Injection pressure limits read from stored permit files (injection orders) for the well page
+/// and the over-permit issue rule.
+model DocumentPermit {
+  documentId String   @id
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// The file version it was read from (content hash, or last change time).
+  version    String   @db.VarChar(120)
+  /// [{ well, maxPsi, basis, order, date }] (ReadLimit in `src/lib/leaco/wells/permits.ts`).
+  limits     Json
   model      String   @db.VarChar(40)
   createdAt  DateTime @default(now())
 }
@@ -477,6 +491,10 @@ enum LeacoIssueKind {
   TANK_OVERFULL
   /// A state notice of violation (NM OCD) with no response on file yet.
   VIOLATION
+  /// An injector's five-year MIT is due soon, overdue, or its latest MIT failed (19.15.26.11 NMAC).
+  MIT_DUE
+  /// An injector's injection pressure is near or above its permitted maximum.
+  OVER_PERMIT
 }
 
 enum LeacoIssueStatus {
