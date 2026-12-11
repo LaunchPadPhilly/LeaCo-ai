@@ -73,6 +73,11 @@ export function changedSources(sources: string[], path: string, op: 'add' | 'rem
 	return sources.filter((s) => s.replace(/^\/+|\/+$/g, '').toLowerCase() !== clean.toLowerCase());
 }
 
+/** The source list with several paths added, or several listed entries taken out (Admin → Map's selection). */
+export function changedSourcesMany(sources: string[], paths: string[], op: 'add' | 'remove'): string[] {
+	return paths.reduce((list, path) => changedSources(list, path, op), sources);
+}
+
 export function boundsOfAreas(areas: LandArea[]): [LonLat, LonLat] | null {
 	const pts = areas.flatMap((a) => [...a.points, ...a.lines.flat(), ...a.polygons.flat(2)]);
 	if (!pts.length) return null;
@@ -163,7 +168,7 @@ export type PreviewShape = {
 
 export type MapPreview = {
 	op: 'add' | 'remove';
-	path: string;
+	paths: string[];
 	summary: string[];
 	noChange: boolean;
 	added: PreviewShape[];

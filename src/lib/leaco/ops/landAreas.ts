@@ -71,7 +71,7 @@ const PROPERTY_NAMES: [PropertyKey, RegExp][] = [
 	['winkler', /\bwinkler\b/i],
 	['crawford', /\bcrawford\b/i]
 ];
-const PROPERTY_TITLES: Record<PropertyKey, string> = {
+export const PROPERTY_TITLES: Record<PropertyKey, string> = {
 	mlmu: 'Myers Langlie Mattix',
 	eeu: 'East Eumont',
 	rw: 'Rhodes & Wills',
@@ -166,7 +166,7 @@ const plain = (html: string | null) =>
 const MULTI_LAYER_FILE = /master|layers/i;
 
 /** Where a shape goes: its kind, layer name and group. The file name counts as the outermost folder. */
-function placeOf(folderNames: string[], name: string, path: string) {
+export function placeOf(folderNames: string[], name: string, path: string) {
 	const stem = fileStem(path);
 	const segments = MULTI_LAYER_FILE.test(stem) ? folderNames : [stem, ...folderNames];
 	const found = kindOf(segments);

@@ -4,6 +4,19 @@
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import { appConfig, storageKeyPrefix } from '$lib/appConfig';
+	import { SvelteSet } from 'svelte/reactivity';
+	import {
+		KIND_LABEL,
+		KIND_ORDER,
+		NO_FILTER,
+		PROPERTY_LABEL,
+		PROPERTY_ORDER,
+		groupFiles,
+		kindSwatch,
+		passes,
+		type GroupBy,
+		type MapFileFilter
+	} from '$lib/leaco/ops/mapFileLand';
 	import MapPreviewPanel from './MapPreviewPanel.svelte';
 	import type { PageProps } from './$types';
 
@@ -54,15 +67,21 @@
 	$effect(() => {
 		mapText = data.map.sources.join('\n');
 	});
-	let mapFilter = $state('');
+	/* Filters (name, property, kind of land, when it changed) and grouping; the kinds and properties
+	   come from the map's own sorting rules (mapFileLand.ts), so they match the layers a file draws. */
+	let mapFilter = $state<MapFileFilter>({ ...NO_FILTER });
+	let groupBy = $state<GroupBy>('kind');
+	const loadedAt = Date.now();
+	const filtering = $derived(!!(mapFilter.text.trim() || mapFilter.property || mapFilter.kind || mapFilter.changed));
 	let showPinOnly = $state(false);
 	const mapUsed = $derived(data.map.files.filter((f) => f.used));
 	const offMap = $derived(data.map.files.filter((f) => !f.used));
-	const matches = (f: { path: string }) => !mapFilter.trim() || f.path.toLowerCase().includes(mapFilter.trim().toLowerCase());
+	const matches = (f: MapFile) => passes(f, mapFilter, loadedAt);
 	const unlisted = $derived(offMap.filter(matches));
 	const pinOnly = $derived(unlisted.filter((f) => f.shapes === 0).length);
+	const OFF_MAX = 60;
 	// Newest first (the loader's order); files of only pins hold no land outlines, so they wait behind a switch.
-	const offPick = $derived(unlisted.filter((f) => showPinOnly || f.shapes > 0).slice(0, 60));
+	const offPick = $derived(unlisted.filter((f) => showPinOnly || f.shapes > 0).slice(0, OFF_MAX));
 	const mapUnsaved = $derived(mapText.trim() !== data.map.sources.join('\n').trim());
 	let howOpen = $state(false);
 	const pathsOpen = $derived(mapUnsaved || (form?.screen === 'map' && 'message' in form && !!form.message));
@@ -110,15 +129,55 @@
 		aside: setAside.length,
 		ignored: ignored.length
 	});
-	const rows = $derived(
-		{ suggested, used: mapUsed, off: offPick, aside: setAside, ignored }[mapTab].filter(matches)
-	);
+	const tabFiles = $derived({ suggested, used: mapUsed, off: offMap.filter((f) => showPinOnly || f.shapes > 0), aside: setAside, ignored }[mapTab]);
+	const rows = $derived(mapTab === 'off' ? offPick : tabFiles.filter(matches));
+	const groups = $derived(groupFiles(rows, groupBy));
+	// Only choices the tab's files have, so no filter leads to an empty list.
+	const propertyChoices = $derived(PROPERTY_ORDER.filter((p) => tabFiles.some((f) => f.land.properties.includes(p))));
+	const kindChoices = $derived(KIND_ORDER.filter((k) => tabFiles.some((f) => f.land.kinds.includes(k))));
+	const CHANGED_LABEL = { '7': 'Changed in the last 7 days', '30': 'Changed in the last 30 days', older: 'Changed over 30 days ago' } as const;
+	const clearFilters = () => (mapFilter = { ...NO_FILTER });
+
+	/* Ticking files: one change for all of them (preview and add, take off, ignore, undo). A ticked
+	   file stays ticked while filters hide it, but only the ones in view count. A file that comes in
+	   through a listed folder can't be taken off alone, so it has no box on "On the map". */
+	const picked = new SvelteSet<string>();
+	const tickable = (f: MapFile) => mapTab !== 'used' || f.listed;
+	const pickedRows = $derived(rows.filter((f) => tickable(f) && picked.has(f.path)));
+	const tickableRows = $derived(rows.filter(tickable));
+	const allPicked = $derived(tickableRows.length > 0 && tickableRows.every((f) => picked.has(f.path)));
+	const somePicked = $derived(pickedRows.length > 0 && !allPicked);
+	function tickAll(files: MapFile[], on: boolean) {
+		for (const f of files) if (tickable(f)) (on ? picked.add(f.path) : picked.delete(f.path));
+	}
+	function pickTab(key: MapTab) {
+		pickedTab = key;
+		picked.clear();
+		bulkPreview = false;
+	}
+	let bulkPreview = $state(false);
+	let bulkBusy = $state(false);
 	const fileName = (path: string) => path.split('/').pop() ?? path;
 	const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 	let checking = $state(false);
 
-	/* The preview panel: one file or listed entry, added or taken off. */
+	/* The preview panel: one file or listed entry, or the ticked files together, added or taken off. */
 	let previewing = $state<{ path: string; op: 'add' | 'remove' } | null>(null);
+	const panel = $derived<{ paths: string[]; op: 'add' | 'remove' } | null>(
+		bulkPreview && pickedRows.length && mapTab !== 'ignored'
+			? { paths: pickedRows.map((f) => f.path), op: mapTab === 'used' ? 'remove' : 'add' }
+			: previewing
+				? { paths: [previewing.path], op: previewing.op }
+				: null
+	);
+	function previewOne(path: string, op: 'add' | 'remove') {
+		bulkPreview = false;
+		previewing = { path, op };
+	}
+	function closePanel() {
+		previewing = null;
+		bulkPreview = false;
+	}
 	const fileAt = (path: string) => {
 		const f = data.map.files.find((x) => x.path === path);
 		return f ? { modifiedAt: f.modifiedAt, firstSeenAt: f.firstSeenAt, shapes: f.shapes, places: f.places } : null;
@@ -564,6 +623,8 @@
 
 			{#if form?.screen === 'map' && 'message' in form && form.message}<div class="banner bad" role="alert">{form.message}</div>{/if}
 			{#if form?.screen === 'map' && 'success' in form && form.success}<div class="banner ok" role="status">Saved. The map reads these files from now on.</div>{/if}
+			{#if form?.screen === 'map' && 'ignored' in form && form.ignored}<div class="banner ok" role="status">Ignored {form.ignored} {form.ignored === 1 ? 'file' : 'files'}. Undo from the Ignored tab.</div>{/if}
+			{#if form?.screen === 'map' && 'unignored' in form && form.unignored}<div class="banner ok" role="status">{form.unignored} {form.unignored === 1 ? 'file is' : 'files are'} back in the suggestions.</div>{/if}
 			{#if form?.screen === 'map' && 'checked' in form}
 				<div class="banner ok" role="status">
 					{form.checked ? `Claude looked at ${form.checked} more ${form.checked === 1 ? 'file' : 'files'}.` : 'Nothing new for Claude to look at.'}
@@ -575,115 +636,233 @@
 					<div class="mbar">
 						<div class="mtabs" role="group" aria-label="Show">
 							{#each MAP_TABS as t (t.key)}
-								<button type="button" class="mtab" aria-pressed={mapTab === t.key} onclick={() => (pickedTab = t.key)}>
+								<button type="button" class="mtab" aria-pressed={mapTab === t.key} onclick={() => pickTab(t.key)}>
 									{t.label}<span class="ops-num cnt">{tabCount[t.key]}</span>
 								</button>
 							{/each}
 						</div>
-						<div class="mtools">
-							<input type="search" bind:value={mapFilter} placeholder="Filter by name or folder" aria-label="Filter map files" />
-							{#if mapTab === 'suggested' && data.map.suggest.configured}
-								<form
-									method="POST"
-									action="?/checkMapSuggestions"
-									use:enhance={() => {
-										checking = true;
-										return async ({ update }) => {
-											await update({ reset: false });
-											checking = false;
-										};
-									}}
-								>
-									<button type="submit" class="btn" disabled={checking}>{checking ? 'Checking…' : 'Check now'}</button>
-								</form>
-							{/if}
-						</div>
+						{#if mapTab === 'suggested' && data.map.suggest.configured}
+							<form
+								method="POST"
+								action="?/checkMapSuggestions"
+								class="mcheck"
+								use:enhance={() => {
+									checking = true;
+									return async ({ update }) => {
+										await update({ reset: false });
+										checking = false;
+									};
+								}}
+							>
+								<span id="check-hint" class="muted">Claude checks up to 10 new files every 15 minutes. This checks now.</span>
+								<button type="submit" class="btn" disabled={checking} aria-describedby="check-hint">{checking ? 'Checking…' : 'Check now'}</button>
+							</form>
+						{/if}
 					</div>
 
-					<p class="mnote">
-						{#if mapTab === 'suggested'}
-							{#if data.map.suggest.configured}
-								Claude reads the names, folders and descriptions in each map file that isn’t on the map (never its coordinates) and says whether it looks like LeaCo land. You decide: preview a file, then add it or ignore it.
-								{#if data.map.suggest.judged < data.map.suggest.candidates}It reads up to 10 more every 15 minutes.{/if}
+					<div class="mfilters">
+						<input type="search" class="msearch" bind:value={mapFilter.text} placeholder="Search name or folder" aria-label="Search map files by name or folder" />
+						<select bind:value={mapFilter.property} class:set={!!mapFilter.property} aria-label="Property">
+							<option value="">All properties</option>
+							{#each propertyChoices as p (p)}<option value={p}>{PROPERTY_LABEL[p]}</option>{/each}
+						</select>
+						<select bind:value={mapFilter.kind} class:set={!!mapFilter.kind} aria-label="Kind of land">
+							<option value="">All kinds of land</option>
+							{#each kindChoices as k (k)}<option value={k}>{KIND_LABEL[k]}</option>{/each}
+						</select>
+						<select bind:value={mapFilter.changed} class:set={!!mapFilter.changed} aria-label="Changed">
+							<option value="">Changed any time</option>
+							<option value="7">{CHANGED_LABEL['7']}</option>
+							<option value="30">{CHANGED_LABEL['30']}</option>
+							<option value="older">{CHANGED_LABEL.older}</option>
+						</select>
+						<label class="mgroup">Group by
+							<select bind:value={groupBy} aria-label="Group by">
+								<option value="kind">Kind of land</option>
+								<option value="property">Property</option>
+								<option value="none">Nothing</option>
+							</select>
+						</label>
+					</div>
+					{#if filtering}
+						<div class="mchips">
+							<span>Showing {rows.length} of {tabFiles.length}</span>
+							{#if mapFilter.text.trim()}<button type="button" class="fchip" onclick={() => (mapFilter.text = '')} aria-label="Remove search {mapFilter.text.trim()}">“{mapFilter.text.trim()}” <span aria-hidden="true">×</span></button>{/if}
+							{#if mapFilter.property}<button type="button" class="fchip" onclick={() => (mapFilter.property = '')} aria-label="Remove filter {PROPERTY_LABEL[mapFilter.property]}">{PROPERTY_LABEL[mapFilter.property]} <span aria-hidden="true">×</span></button>{/if}
+							{#if mapFilter.kind}<button type="button" class="fchip" onclick={() => (mapFilter.kind = '')} aria-label="Remove filter {KIND_LABEL[mapFilter.kind]}">{KIND_LABEL[mapFilter.kind]} <span aria-hidden="true">×</span></button>{/if}
+							{#if mapFilter.changed}<button type="button" class="fchip" onclick={() => (mapFilter.changed = '')} aria-label="Remove filter {CHANGED_LABEL[mapFilter.changed]}">{CHANGED_LABEL[mapFilter.changed]} <span aria-hidden="true">×</span></button>{/if}
+							<button type="button" class="linkbtn" onclick={clearFilters}>Clear filters</button>
+						</div>
+					{/if}
+
+					{#if pickedRows.length}
+						<div class="msel" role="region" aria-label="Selected files">
+							<b>{pickedRows.length} {pickedRows.length === 1 ? 'file' : 'files'} selected</b>
+							<span class="mselacts">
+								{#if mapTab === 'ignored'}
+									<form
+										method="POST"
+										action="?/undoMapSuggestion"
+										use:enhance={() => {
+											bulkBusy = true;
+											return async ({ result, update }) => {
+												await update({ reset: false });
+												bulkBusy = false;
+												if (result.type === 'success') picked.clear();
+											};
+										}}
+									>
+										{#each pickedRows as f (f.id)}<input type="hidden" name="documentId" value={f.id} />{/each}
+										<button type="submit" class="btn primary" disabled={bulkBusy}>Undo {pickedRows.length}</button>
+									</form>
+								{:else}
+									<button type="button" class="btn primary" onclick={() => ((bulkPreview = true), (previewing = null))}>
+										{mapTab === 'used' ? `Preview taking ${pickedRows.length} off` : `Preview adding ${pickedRows.length}`}
+									</button>
+									{#if mapTab === 'suggested'}
+										<form
+											method="POST"
+											action="?/ignoreMapSuggestion"
+											use:enhance={() => {
+												bulkBusy = true;
+												return async ({ result, update }) => {
+													await update({ reset: false });
+													bulkBusy = false;
+													if (result.type === 'success') (picked.clear(), (bulkPreview = false));
+												};
+											}}
+										>
+											{#each pickedRows as f (f.id)}<input type="hidden" name="documentId" value={f.id} />{/each}
+											<button type="submit" class="btn" disabled={bulkBusy}>Ignore {pickedRows.length}</button>
+										</form>
+									{/if}
+								{/if}
+								<button type="button" class="linkbtn" onclick={() => (picked.clear(), (bulkPreview = false))}>Clear selection</button>
+							</span>
+						</div>
+					{:else}
+						<p class="mnote">
+							{#if mapTab === 'suggested'}
+								{#if data.map.suggest.configured}
+									Claude reads the names, folders and descriptions in each map file that isn’t on the map (never its coordinates) and says whether it looks like LeaCo land. You decide: preview a file, then add it or ignore it. Tick several to do them together.
+								{:else}
+									Suggestions aren’t switched on: the web service has no Claude key (ANTHROPIC_API_KEY). Pick files from “Not on the map” instead.
+								{/if}
+							{:else if mapTab === 'used'}
+								Files the map reads now. Preview a removal to see what it takes off before you save it.
+							{:else if mapTab === 'off'}
+								Newest first. Preview a file to see what it would add or replace before it goes on the map.
+							{:else if mapTab === 'aside'}
+								Claude set these aside: not LeaCo land, or an older copy of a file already on the map. You can still preview and add any of them.
 							{:else}
-								Suggestions aren’t switched on: the web service has no Claude key (ANTHROPIC_API_KEY). Pick files from “Not on the map” instead.
+								Not suggested again unless the file changes in Dropbox.
 							{/if}
-						{:else if mapTab === 'used'}
-							Files the map reads now. Preview a removal to see what it takes off before you save it.
-						{:else if mapTab === 'off'}
-							Newest first. Preview a file to see what it would add or replace before it goes on the map.
-						{:else if mapTab === 'aside'}
-							Claude set these aside: not LeaCo land, or an older copy of a file already on the map. You can still preview and add any of them.
-						{:else}
-							Not suggested again unless the file changes in Dropbox.
-						{/if}
-					</p>
+						</p>
+					{/if}
 
 					{#if rows.length}
 						<div class="mscroll">
 							<table class="mtable">
 								<thead>
 									<tr>
+										<th scope="col" class="ck">
+											{#if tickableRows.length}
+												<input type="checkbox" checked={allPicked} indeterminate={somePicked} onchange={() => tickAll(tickableRows, !allPicked)} aria-label="Select all {tickableRows.length} files shown" />
+											{/if}
+										</th>
 										<th scope="col">File</th>
 										<th scope="col">{COL2[mapTab]}</th>
 										<th scope="col">Changed</th>
 										<th scope="col"><span class="ops-sr">Actions</span></th>
 									</tr>
 								</thead>
-								<tbody>
-									{#each rows as f (f.path)}
-										{@const s = f.suggestion && !f.suggestion.stale ? f.suggestion : null}
-										<tr class:picked={previewing?.path === f.path}>
-											<th scope="row">
-												<span class="fname">{fileName(f.path)}{#if !f.used && isNew(f)}<span class="newtag">New</span>{/if}</span>
-												<span class="sub">{folderOf(f.path) || 'Top folder'}</span>
-											</th>
-											<td>
-												{#if mapTab === 'used'}
-													{f.drawn} {f.drawn === 1 ? 'shape' : 'shapes'} on the map
-													{#if !f.listed}<span class="sub">In a listed folder</span>{/if}
-												{:else if mapTab === 'off'}
-													{f.shapes ? `${f.shapes} outlines and lines` : 'Pins only'}
-													{#if s}<span class="sub">Claude: {VERDICT_LABEL[s.verdict].toLowerCase()}{s.decision === 'IGNORED' ? ' (ignored)' : ''}</span>{/if}
-												{:else if s}
-													<span class="verdict" class:unsure={s.verdict === 'UNSURE'} class:quiet={mapTab !== 'suggested'}>{VERDICT_LABEL[s.verdict]}{s.property ? ` · ${s.property}` : ''}</span>
-													{#if mapTab !== 'ignored'}
-														<span class="reason">{s.reason}{s.olderCopyOf ? ` Newer copy: ${fileName(s.olderCopyOf)}.` : ''}</span>
+								{#each groups as g (g.key)}
+									{@const gTick = g.files.filter(tickable)}
+									{@const gAll = gTick.length > 0 && gTick.every((f) => picked.has(f.path))}
+									<tbody>
+										{#if groupBy !== 'none'}
+											{@const sw = g.kind ? kindSwatch(g.kind) : null}
+											<tr class="ghead">
+												<td class="ck">
+													{#if gTick.length}
+														<input type="checkbox" checked={gAll} onchange={() => tickAll(gTick, !gAll)} aria-label="Select every file in {g.label}" />
 													{/if}
-												{/if}
-											</td>
-											<td class="muted nowrap">{shortDate(f.modifiedAt)}</td>
-											<td>
-												<span class="racts">
+												</td>
+												<th scope="rowgroup" colspan="4">
+													{#if sw}<span class="swatch" class:dashed={sw.dashed} style:border-color={sw.color} style:background={sw.fill} aria-hidden="true"></span>{/if}
+													{g.label}<span class="ops-num gcount">{g.files.length}</span>
+												</th>
+											</tr>
+										{/if}
+										{#each g.files as f (f.path)}
+											{@const s = f.suggestion && !f.suggestion.stale ? f.suggestion : null}
+											<tr class:picked={panel?.paths.includes(f.path) || picked.has(f.path)}>
+												<td class="ck">
+													{#if tickable(f)}
+														<input type="checkbox" checked={picked.has(f.path)} onchange={() => (picked.has(f.path) ? picked.delete(f.path) : picked.add(f.path))} aria-label="Select {fileName(f.path)}" />
+													{/if}
+												</td>
+												<th scope="row">
+													<span class="fname">{fileName(f.path)}{#if !f.used && isNew(f)}<span class="newtag">New</span>{/if}</span>
+													<span class="sub">{folderOf(f.path) || 'Top folder'}</span>
+													{#if f.land.kinds.length || f.land.properties.length}
+														<span class="tags">
+															{#each f.land.kinds.slice(0, 2) as k (k)}
+																{@const sw = kindSwatch(k)}
+																<span class="tag"><span class="swatch" class:dashed={sw.dashed} style:border-color={sw.color} style:background={sw.fill} aria-hidden="true"></span>{KIND_LABEL[k]}</span>
+															{/each}
+															{#if f.land.kinds.length > 2}<span class="tag" title={f.land.kinds.slice(2).map((k) => KIND_LABEL[k]).join(', ')}>+{f.land.kinds.length - 2} more</span>{/if}
+															{#each f.land.properties as p (p)}<span class="tag">{PROPERTY_LABEL[p]}</span>{/each}
+														</span>
+													{/if}
+												</th>
+												<td>
 													{#if mapTab === 'used'}
-														{#if f.listed}
-															<button type="button" class="btn" onclick={() => (previewing = { path: f.path, op: 'remove' })} aria-label="Preview taking {f.path} off the map">Preview removal</button>
-														{/if}
-													{:else if mapTab === 'ignored'}
-														<form method="POST" action="?/undoMapSuggestion" use:enhance={() => async ({ update }) => update({ reset: false })}>
-															<input type="hidden" name="documentId" value={f.id} />
-															<button type="submit" class="btn" aria-label="Undo ignoring {f.path}">Undo</button>
-														</form>
-													{:else}
-														<button type="button" class="btn" class:primary={mapTab === 'suggested'} onclick={() => (previewing = { path: f.path, op: 'add' })} aria-label="Preview adding {f.path}">Preview</button>
-														{#if mapTab === 'suggested'}
-															<form method="POST" action="?/ignoreMapSuggestion" use:enhance={() => async ({ update }) => update({ reset: false })}>
-																<input type="hidden" name="documentId" value={f.id} />
-																<button type="submit" class="btn" aria-label="Ignore {f.path}">Ignore</button>
-															</form>
+														{f.drawn} {f.drawn === 1 ? 'shape' : 'shapes'} on the map
+														{#if !f.listed}<span class="sub">In a listed folder</span>{/if}
+													{:else if mapTab === 'off'}
+														{f.shapes ? `${f.shapes} outlines and lines` : 'Pins only'}
+														{#if s}<span class="sub">Claude: {VERDICT_LABEL[s.verdict].toLowerCase()}{s.decision === 'IGNORED' ? ' (ignored)' : ''}</span>{/if}
+													{:else if s}
+														<span class="verdict" class:unsure={s.verdict === 'UNSURE'} class:quiet={mapTab !== 'suggested'}>{VERDICT_LABEL[s.verdict]}{s.property ? ` · ${s.property}` : ''}</span>
+														{#if mapTab !== 'ignored'}
+															<span class="reason">{s.reason}{s.olderCopyOf ? ` Newer copy: ${fileName(s.olderCopyOf)}.` : ''}</span>
 														{/if}
 													{/if}
-												</span>
-											</td>
-										</tr>
-									{/each}
-								</tbody>
+												</td>
+												<td class="muted nowrap">{shortDate(f.modifiedAt)}</td>
+												<td>
+													<span class="racts">
+														{#if mapTab === 'used'}
+															{#if f.listed}
+																<button type="button" class="btn" onclick={() => previewOne(f.path, 'remove')} aria-label="Preview taking {f.path} off the map">Preview removal</button>
+															{/if}
+														{:else if mapTab === 'ignored'}
+															<form method="POST" action="?/undoMapSuggestion" use:enhance={() => async ({ update }) => update({ reset: false })}>
+																<input type="hidden" name="documentId" value={f.id} />
+																<button type="submit" class="btn" aria-label="Undo ignoring {f.path}">Undo</button>
+															</form>
+														{:else}
+															<button type="button" class="btn" class:primary={mapTab === 'suggested'} onclick={() => previewOne(f.path, 'add')} aria-label="Preview adding {f.path}">Preview</button>
+															{#if mapTab === 'suggested'}
+																<form method="POST" action="?/ignoreMapSuggestion" use:enhance={() => async ({ update }) => update({ reset: false })}>
+																	<input type="hidden" name="documentId" value={f.id} />
+																	<button type="submit" class="btn" aria-label="Ignore {f.path}">Ignore</button>
+																</form>
+															{/if}
+														{/if}
+													</span>
+												</td>
+											</tr>
+										{/each}
+									</tbody>
+								{/each}
 							</table>
 						</div>
 					{:else}
 						<p class="mempty muted">
-							{#if mapFilter.trim()}
-								No files match “{mapFilter.trim()}”.
+							{#if filtering}
+								No files here match these filters. <button type="button" class="linkbtn" onclick={clearFilters}>Clear filters</button>
 							{:else if mapTab === 'suggested'}
 								{data.map.suggest.judged ? 'Nothing to add right now. New map files in Dropbox show up here after the next document sync.' : 'Claude hasn’t looked at any files yet.'}
 							{:else if mapTab === 'used'}
@@ -694,9 +873,9 @@
 						</p>
 					{/if}
 
-					{#if mapTab === 'off' && (offPick.length === 60 || pinOnly)}
+					{#if mapTab === 'off' && (offPick.length === OFF_MAX || pinOnly)}
 						<div class="mfoot">
-							{#if offPick.length === 60}<span class="muted">Showing the first 60; filter to find others.</span>{/if}
+							{#if offPick.length === OFF_MAX}<span class="muted">Showing the first {OFF_MAX}; filter to find others.</span>{/if}
 							{#if pinOnly}
 								<label class="pinonly"><input type="checkbox" bind:checked={showPinOnly} /> Show {pinOnly} {pinOnly === 1 ? 'file' : 'files'} with only pins (no land outlines)</label>
 							{/if}
@@ -705,20 +884,20 @@
 				</section>
 
 				<aside class="mside">
-					{#if previewing}
+					{#if panel}
 						<MapPreviewPanel
-							path={previewing.path}
-							op={previewing.op}
+							paths={panel.paths}
+							op={panel.op}
 							sources={data.map.sources}
-							file={fileAt(previewing.path)}
-							suggestion={previewing.op === 'add' ? suggestionAt(previewing.path) : null}
+							file={panel.paths.length === 1 ? fileAt(panel.paths[0]) : null}
+							suggestion={panel.op === 'add' && panel.paths.length === 1 ? suggestionAt(panel.paths[0]) : null}
 							unsaved={mapUnsaved}
-							onclose={() => (previewing = null)}
+							onclose={closePanel}
 						/>
 					{:else}
 						<section class="card mwait" aria-label="Preview">
 							<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z" /><path d="M9 4v14M15 6v14" /></svg>
-							<p>Choose <b>Preview</b> on a file to see what it would add, replace or take off the map. Nothing changes until you save.</p>
+							<p>Choose <b>Preview</b> on a file, or tick several, to see what they would add, replace or take off the map. Nothing changes until you save.</p>
 						</section>
 					{/if}
 
@@ -865,24 +1044,201 @@
 		font-size: 12px;
 	}
 
-	.mtools {
+	.mcheck {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 6px 10px;
+		padding-bottom: 8px;
+	}
+
+	.mcheck .muted {
+		max-width: 300px;
+		font-size: 13px;
+	}
+
+	.mfilters {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-		padding-bottom: 8px;
+		padding: 12px 16px;
+		border-bottom: 1px solid var(--ops-divider);
 	}
 
-	.mtools input[type='search'] {
+	.mfilters input[type='search'],
+	.mfilters select {
 		min-height: 40px;
-		width: 240px;
-		max-width: 100%;
 		padding: 0 10px;
 		border: 1px solid var(--ops-line);
 		border-radius: 8px;
-		background: var(--ops-sunken);
+		background: var(--ops-panel);
 		font: inherit;
 		font-size: 14px;
+		color: var(--ops-ink);
+	}
+
+	.mfilters .msearch {
+		flex: 1 1 200px;
+		min-width: 0;
+		background: var(--ops-sunken);
+	}
+
+	.mfilters select.set {
+		border-color: var(--ops-accent);
+		background: var(--ops-accent-soft);
+	}
+
+	.mgroup {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		color: var(--ops-muted);
+	}
+
+	.mchips {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 8px;
+		padding: 8px 16px;
+		border-bottom: 1px solid var(--ops-divider);
+		font-size: 13px;
+		color: var(--ops-muted);
+	}
+
+	.fchip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 10px;
+		border: 0;
+		border-radius: 999px;
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.linkbtn {
+		min-height: 32px;
+		padding: 0 6px;
+		border: 0;
+		background: none;
+		color: var(--ops-accent);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.linkbtn:hover {
+		text-decoration: underline;
+	}
+
+	.msel {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 12px;
+		padding: 8px 16px;
+		background: var(--ops-accent-soft);
+		border-bottom: 1px solid var(--ops-divider);
+		font-size: 14px;
+		color: var(--ops-accent-hover);
+	}
+
+	.mselacts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.msel .btn {
+		min-height: 36px;
+		font-size: 13px;
+	}
+
+	.mtable .ck {
+		width: 36px;
+		padding-right: 0;
+		text-align: center;
+	}
+
+	.mtable input[type='checkbox'] {
+		width: 18px;
+		height: 18px;
+		margin: 2px 0 0;
+		accent-color: var(--ops-accent);
+		cursor: pointer;
+	}
+
+	.mtable tr.ghead > * {
+		padding-top: 12px;
+		padding-bottom: 8px;
+		background: var(--ops-sunken);
+		font-size: 13.5px;
+		font-weight: 650;
+		color: var(--ops-ink);
+	}
+
+	.mtable tr.ghead th {
+		display: table-cell;
+		width: auto;
+	}
+
+	.gcount {
+		margin-left: 8px;
+		font-family: var(--ops-mono);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ops-muted);
+	}
+
+	.swatch {
+		display: inline-block;
+		flex: none;
+		width: 10px;
+		height: 10px;
+		margin-right: 6px;
+		border: 2px solid;
+		border-radius: 3px;
+		vertical-align: -1px;
+	}
+
+	.swatch.dashed {
+		border-style: dashed;
+	}
+
+	.tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 6px;
+		margin-top: 6px;
+	}
+
+	.tag {
+		display: inline-flex;
+		align-items: center;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--ops-bg);
+		color: var(--ops-ink-2);
+		font-size: 12px;
+		font-weight: 500;
+	}
+
+	.tag .swatch {
+		width: 8px;
+		height: 8px;
+		margin-right: 5px;
 	}
 
 	.mnote {
