@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { dormantWells, findConditions, isVisible, type IssueKind } from '$lib/leaco/issues/conditions';
 import { planReconcile, type StoredIssue } from '$lib/leaco/issues/reconcile';
 import { noticeConditions } from '$lib/leaco/issues/notices';
+import { mitConditions, permitConditions, type InjectorRef } from '$lib/leaco/issues/stateTests';
+import { isInjector } from '$lib/leaco/ops/fromAmplified';
+import { PROPERTIES } from '$lib/leaco/ops/properties';
+import reference from '$lib/leaco/reference/wells.json' with { type: 'json' };
 import { mergeRules, RULE_DEFS, RULE_KEYS, type Rules } from '$lib/leaco/issues/rules';
 import type { DashboardLoad, LiveSnapshot } from '$lib/leaco/ops/live';
 import type { Dormant } from '$lib/leaco/wells/list';
@@ -9,6 +13,8 @@ import { prisma } from '$lib/server/prisma';
 import { loadDashboard } from './dashboardLoad';
 import { recordStatuses } from './statusHistory';
 import { loadNotices } from './violationNotices';
+import { permitLimits } from './wellPermits';
+import { mitDueAll } from './wellTests';
 
 /**
  * Issues (direction A phase 2): the dashboard's problems, kept so people can act on them.
@@ -75,6 +81,7 @@ async function reconcile(dashboard: DashboardLoad): Promise<void> {
 	const now = Date.now();
 	const run = findConditions(dashboard.ops, freshLive, rules, now);
 	await addNotices(run, rules, now);
+	await addStateTests(run, freshLive, rules, now);
 
 	const rows = await prisma.leacoIssue.findMany({ where: { status: { not: 'RESOLVED' } } });
 	const existing: StoredIssue[] = rows.map((r) => ({
@@ -123,6 +130,46 @@ async function addNotices(run: ReturnType<typeof findConditions>, rules: Rules, 
 		run.observed.push('VIOLATION');
 	} catch (err) {
 		console.error('[issues] state notices not read:', err instanceof Error ? err.message : 'unknown error');
+	}
+}
+
+const refInjectors: InjectorRef[] = (reference as { wells: { key: string; name: string; kind: string; area: string }[] }).wells
+	.filter((w) => w.kind === 'injector')
+	.map((w) => ({ key: w.key, name: w.name, property: (PROPERTIES as Record<string, { name: string } | undefined>)[w.area]?.name ?? null }));
+
+/**
+ * The five-year MIT and the permitted injection pressure, from the tests and limits read from
+ * the stored files. Each kind is observed only when its files were read, so a database hiccup
+ * never closes one; the rule turned off closes them. Pressure is compared only with a fresh
+ * Amplified snapshot.
+ */
+async function addStateTests(run: ReturnType<typeof findConditions>, live: LiveSnapshot | null, rules: Rules, now: number): Promise<void> {
+	const mit = rules.mit_due;
+	if (!mit.enabled) run.observed.push('MIT_DUE');
+	else {
+		try {
+			const due = await mitDueAll(now, mit.threshold ?? 30);
+			run.conditions.push(...mitConditions(refInjectors, due, mit.threshold ?? 30));
+			run.observed.push('MIT_DUE');
+		} catch (err) {
+			console.error('[issues] MIT dates not read:', err instanceof Error ? err.message : 'unknown error');
+		}
+	}
+	const permit = rules.injector_over_permit;
+	if (!permit.enabled) run.observed.push('OVER_PERMIT');
+	else if (live) {
+		try {
+			const { byWell } = await permitLimits();
+			const dormant = new Set((run.dormant ?? []).map((d) => d.assetKey));
+			const byKey = new Map(refInjectors.map((w) => [w.key, w]));
+			const injectors = Object.values(live.wells)
+				.filter((w) => isInjector(w) && !dormant.has(w.key))
+				.map((w) => ({ ...(byKey.get(w.key) ?? { key: w.key, name: w.name, property: null }), injectionPressure: w.injectionPressure, pressureDaily: w.pressureDaily }));
+			run.conditions.push(...permitConditions(injectors, byWell, permit.threshold ?? 95));
+			run.observed.push('OVER_PERMIT');
+		} catch (err) {
+			console.error('[issues] permit limits not read:', err instanceof Error ? err.message : 'unknown error');
+		}
 	}
 }
 

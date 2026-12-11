@@ -13,11 +13,13 @@ export const RULE_KEYS = [
 	'injector_under_capacity',
 	'injector_no_volume',
 	'injector_bad_gauge',
+	'injector_over_permit',
 	'water_drop',
 	'report_late',
 	'oil_spike',
 	'tank_overfull',
-	'violation_notice'
+	'violation_notice',
+	'mit_due'
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
 
@@ -196,6 +198,17 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		help: 'Above 100% is not physically possible: it means a bad gauge or a wrong tank setup in Amplified, and the lease’s oil figures are suspect until it is fixed. Set it lower to hear about tanks that need hauling.',
 		default: { enabled: true, threshold: 100, option: null }
 	},
+	injector_over_permit: {
+		key: 'injector_over_permit',
+		group: 'injectors',
+		title: 'An injector nears its permitted pressure',
+		sentence: 'Open an issue when its injection pressure reaches {n}% of its permitted maximum',
+		unit: 'percent',
+		min: 50,
+		max: 100,
+		help: 'The permitted maximum is read from the injection orders in LeaCo’s Dropbox (the newest order for the well wins). The pressure is the latest complete day’s average from Amplified. Injectors with no order on file are not checked.',
+		default: { enabled: true, threshold: 95, option: null }
+	},
 	violation_notice: {
 		key: 'violation_notice',
 		group: 'state',
@@ -206,6 +219,17 @@ export const RULE_DEFS: Record<RuleKey, RuleDef> = {
 		max: 0,
 		help: 'Read from the NMOCD Pre Enforcement Notification emails the Dropbox sync stores. It closes by itself once a response names the notice: a file with “response” in its name (like the response decks with a photo per notice) or a reply email. Answered some other way? Archive it.',
 		default: { enabled: true, threshold: null, option: null }
+	},
+	mit_due: {
+		key: 'mit_due',
+		group: 'state',
+		title: 'An injector’s five-year MIT comes due',
+		sentence: 'Open an issue {n} days before an injector’s MIT is due',
+		unit: 'days',
+		min: 7,
+		max: 180,
+		help: 'State rule 19.15.26.11 NMAC: every injection well is retested for mechanical integrity at least once every five years. The due date counts from the newest MIT read from the test files. Also opens when the latest MIT failed: the well needs repair and a retest before it injects again. Injectors with no MIT on file are not flagged.',
+		default: { enabled: true, threshold: 30, option: null }
 	}
 };
 

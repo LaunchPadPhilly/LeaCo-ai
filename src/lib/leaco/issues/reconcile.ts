@@ -50,8 +50,8 @@ export function planReconcile(existing: StoredIssue[], run: ConditionRun, rules:
 	for (const ex of existing) {
 		if (seen.has(`${ex.assetKey}|${ex.kind}`)) continue;
 		// Dormancy was itself read this run, so it retires every kind on the well, observed or not,
-		// except a state notice: the state still expects an answer from a well that is off.
-		const days = ex.kind === 'VIOLATION' ? undefined : dormant.get(ex.assetKey);
+		// except a state notice or a due MIT: the state still expects them from a well that is off.
+		const days = ex.kind === 'VIOLATION' || ex.kind === 'MIT_DUE' ? undefined : dormant.get(ex.assetKey);
 		if (days !== undefined) {
 			if (ex.status === 'OPEN' && !isVisible(ex, rules, now)) plan.drop.push(ex.id);
 			else plan.retire.push({ id: ex.id, days });

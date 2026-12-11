@@ -200,3 +200,51 @@ export function wellNotices(found: FoundNotice[], answered: Set<string>, key: st
 	}
 	return out.sort((a, b) => (b.inspected ?? '').localeCompare(a.inspected ?? ''));
 }
+
+// --- When the next MIT is due ---------------------------------------------------------
+
+/**
+ * 19.15.26.11 A(2) NMAC: "At least once every five years thereafter, the operator shall test an
+ * injection well to assure its continued mechanical integrity." A special test the division
+ * orders restarts the five years (A(4)). The rule is about injection wells; producers have no
+ * recurring test in it. Bradenhead tests have no interval in the rule, so none is computed.
+ */
+export const MIT_YEARS = 5;
+/** Default warning window: flag an MIT this many days before it is due. */
+export const MIT_SOON_DAYS = 30;
+
+export type MitDue =
+	/** No dated MIT on file: nothing to count from. */
+	| { state: 'none' }
+	/**
+	 * The latest MIT failed: the well can't keep injecting without OCD approval and must be
+	 * repaired and retested (OCD notice of July 12, 2024), so there is no five-year date.
+	 */
+	| { state: 'failed'; last: string; file: { id: string; name: string } | null }
+	| { state: 'ok' | 'soon' | 'overdue'; last: string; result: TestResult; due: string; days: number; file: { id: string; name: string } | null };
+
+const addYears = (iso: string, years: number) => {
+	const d = new Date(`${iso}T00:00:00Z`);
+	const day = d.getUTCDate();
+	d.setUTCFullYear(d.getUTCFullYear() + years);
+	// Feb 29 + 5 years lands on Mar 1; keep it in February.
+	if (d.getUTCDate() !== day) d.setUTCDate(0);
+	return d.toISOString().slice(0, 10);
+};
+
+/**
+ * When the injector's next MIT is due, from the newest dated MIT on file. A test whose result
+ * the file doesn't show still counts as done (the state usually writes to the operator about a
+ * failed one, and that letter shows up as a notice).
+ */
+export function mitDue(tests: Pick<WellTests, 'latest'>, now: number, soonDays = MIT_SOON_DAYS): MitDue {
+	const last = tests.latest.find((t) => t.type === 'mit' && t.date);
+	if (!last?.date) return { state: 'none' };
+	const file = (last as { file?: { id: string; name: string } | null }).file ?? null;
+	if (last.result === 'failed') return { state: 'failed', last: last.date, file };
+	const due = addYears(last.date, MIT_YEARS);
+	const today = new Date(now).toISOString().slice(0, 10);
+	const days = Math.round((Date.parse(due) - Date.parse(today)) / 86_400_000);
+	const state = days < 0 ? 'overdue' : days <= soonDays ? 'soon' : 'ok';
+	return { state, last: last.date, result: last.result, due, days, file };
+}
