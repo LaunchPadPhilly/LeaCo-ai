@@ -10,8 +10,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const dashboard = await loadDashboard();
 	// Issues people archived or sent a contractor to stay off "Recent issues". If the issue
 	// tables can't be read, the Overview still works and simply hides nothing.
-	const setAside = await refreshIssues(dashboard)
-		.then(setAsideIssues)
+	// The issue check runs in the background (it also runs every 15 min from `init`): the page
+	// shows the stored issues straight away instead of waiting for it.
+	void refreshIssues(dashboard);
+	const setAside = await setAsideIssues()
 		.catch(() => ({ keys: [] as string[], archived: 0, contractorSent: 0 }));
 	return { signedIn: true as const, dashboard, setAside };
 };

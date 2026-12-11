@@ -18,7 +18,9 @@ import type { Actions, PageServerLoad } from './$types';
  */
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (!locals.user) throw redirect(303, `/api/auth/google/login?redirectTo=${encodeURIComponent(url.pathname + url.search)}`);
-	await refreshIssues();
+	// The issue check runs in the background (it also runs every 15 min from `init`): the page
+	// lists the stored issues straight away instead of waiting for it.
+	void refreshIssues();
 	const { issues: rows, rules } = await listIssues();
 	// Each issue's lease comes from Amplified's current copy (no extra API call); without one,
 	// issues still group by property and the lease reads "not known".
