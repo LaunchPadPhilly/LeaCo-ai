@@ -156,28 +156,29 @@ test('Admin → Map lists Claude’s suggestions; Ignore and Undo move one aside
 
 	await page.goto('/admin?screen=map');
 	await page.waitForLoadState('networkidle');
-	const section = page.getByRole('region', { name: /^Suggested by Claude \(\d+\)$/ });
-	await expect(section).toBeVisible();
-	await section.scrollIntoViewIfNeeded();
+	const tabs = page.getByRole('group', { name: 'Show' });
+	const list = page.getByRole('region', { name: 'Map files' });
+	await tabs.getByRole('button', { name: /^Suggested/ }).click();
+	await expect(tabs.getByRole('button', { name: /^Suggested/ })).toHaveAttribute('aria-pressed', 'true');
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-54-admin-map-suggested.png`, fullPage: false });
 
 	// Whatever this database holds: with a pending suggestion, ignore it and undo. Desktop only: both
 	// sizes run at once against one database, and would ignore the same suggestion under each other.
 	test.skip(info.project.name !== 'desktop', 'Ignore and Undo run once, on desktop.');
-	const ignore = section.getByRole('button', { name: /^Ignore / }).first();
+	const ignore = list.getByRole('button', { name: /^Ignore / }).first();
 	test.skip(!(await ignore.count()), 'No pending suggestions in this local database.');
 	const file = (await ignore.getAttribute('aria-label'))!.replace(/^Ignore /, '');
 	await ignore.click();
-	await expect(section.getByRole('heading', { name: /^Suggested by Claude/ })).toBeVisible();
-	await section.getByText(/^Ignored \(\d+\)$/).click();
-	const undo = section.getByRole('button', { name: `Undo ignoring ${file}` });
+	await expect(list.getByRole('button', { name: `Ignore ${file}` })).toHaveCount(0);
+	await tabs.getByRole('button', { name: /^Ignored/ }).click();
+	const undo = list.getByRole('button', { name: `Undo ignoring ${file}` });
 	await expect(undo).toBeVisible();
-	await expect(section.getByRole('button', { name: `Ignore ${file}` })).toHaveCount(0);
 	await undo.click();
-	await expect(section.getByRole('button', { name: `Ignore ${file}` })).toBeVisible();
+	await tabs.getByRole('button', { name: /^Suggested/ }).click();
+	await expect(list.getByRole('button', { name: `Ignore ${file}` })).toBeVisible();
 
-	// Preview shows Claude's reason above the map.
-	await section.getByRole('button', { name: `Preview adding ${file}` }).click();
+	// Preview, docked beside the list, shows Claude's reason above the map.
+	await list.getByRole('button', { name: `Preview adding ${file}` }).click();
 	const panel = page.getByRole('complementary', { name: 'Add to the map?' });
 	await expect(panel.getByText(/^Claude: /)).toBeVisible();
 	await expect(panel.getByRole('heading', { name: 'What changes' })).toBeVisible({ timeout: 15_000 });
