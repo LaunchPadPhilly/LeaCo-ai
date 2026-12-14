@@ -47,7 +47,7 @@
 		type PublicRecords
 	} from '$lib/leaco/ops/mapFeatures';
 	import publicRecordsUrl from '$lib/leaco/reference/public-records.json?url';
-	import { BASEMAPS, BASEMAP_STORAGE_SUFFIX, DEFAULT_BASEMAP, parseBasemap, tileBounds, tilesFor, zoomFor, type BasemapId } from '$lib/leaco/ops/basemap';
+	import { BASEMAPS, BASEMAP_STORAGE_SUFFIX, DEFAULT_BASEMAP, parseBasemap, tileBounds, tilesFor, zoomFor, type BasemapId, type Tile } from '$lib/leaco/ops/basemap';
 	import type { AreaKey, LonLat, OpsAsset, OpsData, PropertyKey, Route } from '$lib/leaco/ops/types';
 	import { storageKeyPrefix } from '$lib/appConfig';
 	import AssetGlyph from './AssetGlyph.svelte';
@@ -121,8 +121,12 @@
 	const BASEMAP_KEY = `${storageKeyPrefix}${BASEMAP_STORAGE_SUFFIX}`;
 	let basemap = $state<BasemapId>(DEFAULT_BASEMAP);
 
-	/** Tiles for the visible screen (rotation included), plus the level below as a no-flash fallback. */
-	const basemapTiles = $derived.by(() => {
+	type View = { x: number; y: number; k: number };
+	/**
+	 * Tiles covering the screen at transform `v` (rotation included): `top` at the level whose
+	 * tiles show at about 256 px, `under` the level below as a no-flash fallback.
+	 */
+	function viewTiles(v: View): { top: Tile[]; under: Tile[] } {
 		const bm = BASEMAPS[basemap];
 		if (!bm.url || !w || !h || !proj.invert) return { top: [], under: [] };
 		const corners = (
@@ -133,7 +137,7 @@
 				[w, h]
 			] as const
 		).map(([sx, sy]) => {
-			const [vx, vy] = rotatePoint((sx - t.x) / t.k, (sy - t.y) / t.k, -rot.a, rot.px, rot.py);
+			const [vx, vy] = rotatePoint((sx - v.x) / v.k, (sy - v.y) / v.k, -rot.a, rot.px, rot.py);
 			return proj.invert!([vx, vy]) as LonLat;
 		});
 		const lons = corners.map((c) => c[0]);
@@ -142,19 +146,103 @@
 			[Math.max(-180, Math.min(...lons)), Math.max(-85, Math.min(...lats))],
 			[Math.min(180, Math.max(...lons)), Math.min(85, Math.max(...lats))]
 		];
-		let z = Math.min(bm.maxZoom, Math.max(3, zoomFor(proj.scale() * t.k)));
+		let z = Math.min(bm.maxZoom, Math.max(3, zoomFor(proj.scale() * v.k)));
 		let list = tilesFor(box, z);
 		while (!list && z > 3) list = tilesFor(box, --z);
-		const place = (tiles: { z: number; x: number; y: number }[]) =>
-			tiles.map((tl) => {
+		return { top: list ?? [], under: z > 3 ? (tilesFor(box, z - 1, 60) ?? []) : [] };
+	}
+	const tileHref = (tl: Tile) => BASEMAPS[basemap].url!(tl.z, tl.x, tl.y);
+
+	/**
+	 * While fitBounds animates, the tile set is fixed: the tiles in view when the flight began
+	 * (stretched as the map moves) plus the destination's. Working it out every frame instead
+	 * asked the USGS server for a whole screen of tiles at each zoom level the flight passed
+	 * through, and the destination's tiles queued behind them (it allows ~6 at a time).
+	 */
+	let flight = $state.raw<{ held: Tile[]; dest: Tile[] } | null>(null);
+	let flightId = 0;
+
+	/** Tiles to draw, coarse levels first so sharper tiles sit on top; keyed so a tile kept across a flight is not reloaded. */
+	const basemapTiles = $derived.by(() => {
+		if (!BASEMAPS[basemap].url) return [];
+		let tiles: Tile[];
+		if (flight) tiles = [...flight.held, ...flight.dest];
+		else {
+			const v = viewTiles(t);
+			tiles = [...v.under, ...v.top];
+		}
+		const seen = new Set<string>();
+		const seam = 1 / t.k; // ~1 screen pixel of overlap hides hairline seams
+		return tiles
+			.filter((tl) => {
+				const key = `${tl.z}/${tl.x}/${tl.y}`;
+				if (seen.has(key)) return false;
+				seen.add(key);
+				return true;
+			})
+			.sort((a, b) => a.z - b.z)
+			.map((tl) => {
 				const { nw, se } = tileBounds(tl.z, tl.x, tl.y);
 				const a = P(nw);
 				const b = P(se);
-				const seam = 1 / t.k; // ~1 screen pixel of overlap hides hairline seams
-				return { key: `${tl.z}/${tl.x}/${tl.y}`, href: bm.url!(tl.z, tl.x, tl.y), x: a[0], y: a[1], w: b[0] - a[0] + seam, h: b[1] - a[1] + seam };
+				return { key: `${tl.z}/${tl.x}/${tl.y}`, z: tl.z, tx: tl.x, ty: tl.y, href: tileHref(tl), x: a[0], y: a[1], w: b[0] - a[0] + seam, h: b[1] - a[1] + seam };
 			});
-		return { top: place(list ?? []), under: z > 3 ? place(tilesFor(box, z - 1, 60) ?? []) : [] };
 	});
+
+	// ---------- tile prefetch: fetch a property's tiles before it is picked, so the flight lands on cached tiles
+	/** Hrefs already asked for (the browser keeps USGS tiles for a day). */
+	const prefetched = new Set<string>();
+	let prefetchQueue: string[] = [];
+	let prefetchActive = 0;
+	/** Below the browser's ~6 connections to the tile server, so tiles on screen still get through. */
+	const PREFETCH_PARALLEL = 3;
+	function pumpPrefetch() {
+		while (prefetchActive < PREFETCH_PARALLEL && prefetchQueue.length) {
+			const href = prefetchQueue.shift()!;
+			if (prefetched.has(href)) continue;
+			prefetched.add(href);
+			prefetchActive++;
+			const img = new Image();
+			img.decoding = 'async';
+			img.onload = img.onerror = () => {
+				prefetchActive--;
+				pumpPrefetch();
+			};
+			img.src = href;
+		}
+	}
+	function queuePrefetch(tiles: Tile[], urgent: boolean) {
+		const fresh = tiles.map(tileHref).filter((href) => !prefetched.has(href));
+		if (!fresh.length) return;
+		const rest = prefetchQueue.filter((href) => !fresh.includes(href));
+		prefetchQueue = urgent ? [...fresh, ...rest] : [...rest, ...fresh];
+		pumpPrefetch();
+	}
+	/** Start fetching the tiles a property's view needs (its card is hovered or focused). */
+	export function prefetchProperty(key: PropertyKey, urgent = true) {
+		if (!BASEMAPS[basemap].url) return;
+		const target = viewFor(propertyBounds(key), 60);
+		if (!target) return;
+		const v = viewTiles(target);
+		queuePrefetch([...v.top, ...v.under], urgent);
+	}
+	/** The overview, once settled, quietly fetches every property's tiles (and "all" again), so most picks land on cached tiles. */
+	let idlePrefetch: ReturnType<typeof setTimeout> | null = null;
+	function scheduleIdlePrefetch(delay = 2000) {
+		if (!overview) return;
+		if (idlePrefetch) clearTimeout(idlePrefetch);
+		idlePrefetch = setTimeout(() => {
+			idlePrefetch = null;
+			const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+			if (conn?.saveData) return;
+			for (const key of PROPERTY_KEYS) prefetchProperty(key, false);
+			const all = viewFor(ALL_AREAS, 40);
+			if (all) {
+				const v = viewTiles(all);
+				queuePrefetch([...v.top, ...v.under], false);
+			}
+		}, delay);
+	}
 
 	function openFeature(e: Event, info: FeatureInfo) {
 		e.stopPropagation();
@@ -402,8 +490,9 @@
 		w ? scaleBar(proj, [(w / 2 - t.x) / t.k, (h / 2 - t.y) / t.k], [(w / 2 + 100 - t.x) / t.k, (h / 2 - t.y) / t.k]) : { px: 0, label: '' }
 	);
 
-	function fitBounds([[x0, y0], [x1, y1]]: [LonLat, LonLat], pad = 60, animate = true) {
-		if (!svgEl || !zoomer || !w || !h) return;
+	/** The transform that fits a lon/lat box on screen with `pad` pixels to spare, at the current rotation. */
+	function viewFor([[x0, y0], [x1, y1]]: [LonLat, LonLat], pad: number): View | null {
+		if (!w || !h) return null;
 		const a = P([x0, y1]);
 		const b = P([x1, y0]);
 		const r = (rot.a * Math.PI) / 180;
@@ -413,10 +502,36 @@
 		const rh = Math.abs(bw * Math.sin(r)) + Math.abs(bh * Math.cos(r));
 		const k = Math.min((w - 2 * pad) / Math.max(rw, 1e-6), (h - 2 * pad) / Math.max(rh, 1e-6));
 		const c = rotatePoint((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, rot.a, rot.px, rot.py);
-		const target = zoomIdentity.translate(w / 2 - k * c[0], h / 2 - k * c[1]).scale(k);
+		return { x: w / 2 - k * c[0], y: h / 2 - k * c[1], k };
+	}
+
+	function fitBounds(bounds: [LonLat, LonLat], pad = 60, animate = true) {
+		if (!svgEl || !zoomer) return;
+		const v = viewFor(bounds, pad);
+		if (!v) return;
+		const target = zoomIdentity.translate(v.x, v.y).scale(v.k);
 		const sel = select(svgEl);
-		if (animate) sel.transition().duration(650).call(zoomer.transform, target);
-		else sel.call(zoomer.transform, target);
+		if (!animate) {
+			sel.call(zoomer.transform, target);
+			return;
+		}
+		if (BASEMAPS[basemap].url) {
+			const dest = viewTiles(v);
+			const held = basemapTiles.map((tl) => ({ z: tl.z, x: tl.tx, y: tl.ty }));
+			flight = { held, dest: [...dest.under, ...dest.top] };
+			// The destination's tiles go first; background prefetching waits until the flight is over.
+			prefetchQueue = [];
+			if (idlePrefetch) clearTimeout(idlePrefetch);
+		}
+		const id = ++flightId;
+		sel.transition()
+			.duration(650)
+			.call(zoomer.transform, target)
+			.on('end interrupt', () => {
+				if (id !== flightId) return;
+				flight = null;
+				scheduleIdlePrefetch(1500);
+			});
 	}
 
 	function propertyBounds(key: PropertyKey): [LonLat, LonLat] {
@@ -521,6 +636,7 @@
 			if (first && w && h) {
 				showAll(false);
 				kFit = zoomTransform(svg).k;
+				scheduleIdlePrefetch();
 			} else if (overview && w && h) {
 				// The overview can't be moved by hand, so it keeps its picture fitted to the frame.
 				if (selectedProperty) fitBounds(propertyBounds(selectedProperty), 60, false);
@@ -530,6 +646,8 @@
 		if (host) ro.observe(host);
 		if (overview)
 			return () => {
+				if (idlePrefetch) clearTimeout(idlePrefetch);
+				prefetchQueue = [];
 				ro.disconnect();
 				select(svg).on('.zoom', null);
 			};
@@ -726,10 +844,9 @@
 		<g transform="translate({t.x},{t.y}) scale({t.k})">
 			<g transform="rotate({rot.a},{rot.px},{rot.py})">
 				<!-- Background map (USGS The National Map), washed back so LeaCo layers stay on top -->
-				{#if basemapTiles.top.length}
+				{#if basemapTiles.length}
 					<g opacity={BASEMAPS[basemap].opacity} pointer-events="none" aria-hidden="true">
-						{#each basemapTiles.under as tl (tl.key)}<image href={tl.href} x={tl.x} y={tl.y} width={tl.w} height={tl.h} preserveAspectRatio="none" />{/each}
-						{#each basemapTiles.top as tl (tl.key)}<image href={tl.href} x={tl.x} y={tl.y} width={tl.w} height={tl.h} preserveAspectRatio="none" />{/each}
+						{#each basemapTiles as tl (tl.key)}<image href={tl.href} x={tl.x} y={tl.y} width={tl.w} height={tl.h} preserveAspectRatio="none" />{/each}
 					</g>
 				{/if}
 

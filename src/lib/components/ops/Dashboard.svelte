@@ -272,6 +272,8 @@
 						aria-pressed={selectedProperty === key}
 						aria-label="Show {p.name} on the map"
 						onclick={() => pickProperty(selectedProperty === key ? null : key, true)}
+						onpointerenter={() => map?.prefetchProperty(key)}
+						onfocus={() => map?.prefetchProperty(key)}
 					>
 						<span class="prop-top">
 							<b>{p.name}</b>
