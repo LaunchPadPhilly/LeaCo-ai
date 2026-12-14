@@ -10,6 +10,7 @@ import { loginDecision } from '$lib/server/auth/loginPolicy';
 import { createSession, sessionCookieName } from '$lib/server/auth/session';
 import { prisma } from '$lib/server/prisma';
 import { allScopes, defaultScope } from '$lib/server/mcp/scopes';
+import { ensureBootstrapAdmin } from '$lib/server/auth/groups';
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
 	const redirectTo = cookies.get(googleRedirectCookie.name) ?? '/';
@@ -84,12 +85,17 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		data: { actorId: user.id, action: 'login', resource: 'User', resourceId: user.id }
 	});
 
+	// INITIAL_ADMIN_EMAIL is a standing break-glass (ADR 0002): on every sign-in it rejoins the
+	// Admin group if that group has nobody in it. Compared case-insensitively.
+	const isInitialAdmin = identity.email.toLowerCase() === config.initialAdminEmail.trim().toLowerCase();
 	if (isFirstEverLogin) {
-		if (identity.email === config.initialAdminEmail) {
+		if (isInitialAdmin) {
 			await bootstrapInitialAdmin(user.id);
 		} else {
 			await grantDefaultScope(user.id);
 		}
+	} else if (isInitialAdmin) {
+		await ensureBootstrapAdmin(user.id);
 	}
 
 	const { token } = await createSession(user.id);
@@ -107,7 +113,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 /**
  * Every new user (other than the initial admin, who gets every scope via
  * bootstrapInitialAdmin) starts with `defaultScope` and nothing else. Every other
- * scope and the admin role require an explicit grant from an existing admin. Runs
+ * scope needs an explicit grant, and every site permission a group. Runs
  * only on isFirstEverLogin, so there's no prior grant row to conflict with — a plain
  * create, not an upsert.
  */
@@ -127,18 +133,9 @@ async function grantDefaultScope(userId: string) {
 	});
 }
 
+/** The initial admin's first sign-in: the Admin group and every data scope. */
 async function bootstrapInitialAdmin(userId: string) {
-	const adminRole = await prisma.role.upsert({
-		where: { name: 'ADMIN' },
-		create: { name: 'ADMIN' },
-		update: {}
-	});
-
-	await prisma.userRole.upsert({
-		where: { userId_roleId: { userId, roleId: adminRole.id } },
-		create: { userId, roleId: adminRole.id, assignedBy: 'system:bootstrap' },
-		update: {}
-	});
+	await ensureBootstrapAdmin(userId, true);
 
 	await prisma.$transaction(
 		allScopes.map((scope) =>

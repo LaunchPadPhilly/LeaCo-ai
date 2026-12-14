@@ -13,10 +13,16 @@ export const NO_LOCATION_LINE = 'Location: not on record. Ask LeaCo for directio
 /** Longest description an admin can send; the whole text stays within a few SMS segments. */
 export const MAX_DESCRIPTION = 600;
 
-/** Lines added after the description, in order. */
-export function fixedLines(location: Located | null): string[] {
+/** When an assigned job is needed (WorkOrderNeed), as the text and the Assign panel say it. */
+export const NEEDS = ['TODAY', 'TOMORROW', 'THIS_WEEK'] as const;
+export type Need = (typeof NEEDS)[number];
+export const NEED_LABEL: Record<Need, string> = { TODAY: 'Today', TOMORROW: 'Tomorrow', THIS_WEEK: 'This week' };
+export const needLine = (need: Need) => `Needed: ${NEED_LABEL[need].toLowerCase()}`;
+
+/** Lines added after the description, in order: when it's needed, where, reply, opt-out. */
+export function fixedLines(location: Located | null, need?: Need | null): string[] {
 	const where = location ? [`Location (approximate): ${coordinates(location)}`, `Map: ${googleDirectionsUrl(location)}`] : [NO_LOCATION_LINE];
-	return [...where, REPLY_LINE, STOP_LINE];
+	return [...(need ? [needLine(need)] : []), ...where, REPLY_LINE, STOP_LINE];
 }
 
 /**
@@ -33,9 +39,9 @@ export function plainText(s: string): string {
 }
 
 /** The full text as sent. The description is trimmed and given the "LeaCo:" prefix once. */
-export function composeText(description: string, location: Located | null): string {
+export function composeText(description: string, location: Located | null, need?: Need | null): string {
 	const body = description.trim().replace(/^LeaCo:\s*/i, '');
-	return plainText([`LeaCo: ${body}`, ...fixedLines(location)].join('\n'));
+	return plainText([`LeaCo: ${body}`, ...fixedLines(location, need)].join('\n'));
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -60,4 +66,23 @@ export function templateDescription(f: DispatchFacts): string {
 	const problem = detail.toLowerCase().startsWith(label) ? detail : `${label}, ${detail}`;
 	const why = f.whyFlagged ? ` ${f.whyFlagged}.` : '';
 	return `${what}: ${problem}. First seen ${shortDate(f.firstSeen)}.${why}`;
+}
+
+/**
+ * The fixed wording for a trip of several issues (one text): each issue's template sentence,
+ * as many as fit in MAX_DESCRIPTION, then how many more there are.
+ */
+export function tripTemplate(facts: DispatchFacts[]): string {
+	const parts = facts.map(templateDescription);
+	let text = parts[0] ?? '';
+	let used = 1;
+	for (const p of parts.slice(1)) {
+		const next = `${text} Also ${p}`;
+		const rest = parts.length - used - 1;
+		if (next.length + (rest ? ` And ${rest} more on this trip.`.length : 0) > MAX_DESCRIPTION) break;
+		text = next;
+		used++;
+	}
+	if (used < parts.length) text = `${text} And ${parts.length - used} more on this trip.`;
+	return text.slice(0, MAX_DESCRIPTION);
 }

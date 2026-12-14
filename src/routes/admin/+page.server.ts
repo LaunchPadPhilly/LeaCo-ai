@@ -1,6 +1,8 @@
 import { error, fail } from '@sveltejs/kit';
 import { prisma } from '$lib/server/prisma';
-import { requireAdminApi, requireMapManagerApi } from '$lib/server/auth/guards';
+import { hasPermission, requireMapManagerApi, requirePermissionApi } from '$lib/server/auth/guards';
+import { SCREEN_PERMISSION, allPermissions, isSitePermission, permissionInfo, sectionLabel } from '$lib/server/auth/permissions';
+import { addGroupMember, createGroup, deleteGroup, removeGroupMember, setGroupPermission, updateGroup } from '$lib/server/auth/groups';
 import { createAgentToken } from '$lib/server/mcp/agentTokens';
 import { allScopes, isMcpScope, scopeToWireFormat } from '$lib/server/mcp/scopes';
 import { sendInviteEmail } from '$lib/server/email';
@@ -19,7 +21,9 @@ const securityActions = [
 	'admin_access_denied',
 	'mcp_token_rejected',
 	'mcp_agent_token_rejected',
-	'login_rejected_domain'
+	'login_rejected_domain',
+	'protected_group_guard_blocked',
+	'bootstrap_admin_self_heal'
 ];
 
 const ranges = {
@@ -49,16 +53,18 @@ function serializeEvent(event: {
 }
 
 /**
- * Admin is one route with four client-side screens (Agents/Connected Apps/Activity
- * Log/Users, switched via ?screen= — see +page.svelte), mirroring Schools and
- * Finance. This load fetches everything all four need up front — the four
- * previously-separate loaders (admin/agents, admin/clients, admin/activity-log,
- * admin/users), unchanged in substance, just run together. Gating stays entirely
- * in +layout.server.ts, same as before this merge — none of the four re-checked
- * isAdmin in their own `load` either. Only /admin/users/[id] remains a real route,
- * since it needs a user's id.
+ * Admin is one route with client-side screens switched by ?screen= (see +page.svelte). Opening
+ * it needs the permission for at least one screen (+layout.server.ts); each screen needs its own, and this load
+ * fetches only the screens the viewer may see (the rest come back empty). Only
+ * /admin/users/[id] is a separate route, since it needs a user's id.
  */
-export const load: PageServerLoad = async ({ url }) => {
+const none = <T>(value: T) => Promise.resolve(value);
+
+export const load: PageServerLoad = async ({ url, locals }) => {
+	const can = Object.fromEntries(
+		Object.entries(SCREEN_PERMISSION).map(([screen, permission]) => [screen, hasPermission(locals.user, permission)])
+	) as Record<keyof typeof SCREEN_PERMISSION, boolean>;
+
 	const rangeParam = url.searchParams.get('range') ?? '7d';
 	const range: RangeKey = rangeParam in ranges || rangeParam === 'all' ? (rangeParam as RangeKey) : '7d';
 	const since = range === 'all' ? undefined : new Date(Date.now() - ranges[range]);
@@ -80,48 +86,62 @@ export const load: PageServerLoad = async ({ url }) => {
 		usersWithScopes,
 		trial
 	] = await Promise.all([
-		prisma.agentToken.findMany({ orderBy: { createdAt: 'desc' } }),
-		prisma.mcpOAuthClient.findMany({ orderBy: { createdAt: 'desc' }, include: { _count: { select: { accessTokens: true } } } }),
-		prisma.mcpAccessToken.groupBy({
-			by: ['clientId'],
-			where: { revokedAt: null, expiresAt: { gt: new Date() } },
-			_count: { _all: true }
-		}),
+		can.agents ? prisma.agentToken.findMany({ orderBy: { createdAt: 'desc' } }) : none([]),
+		can.clients ? prisma.mcpOAuthClient.findMany({ orderBy: { createdAt: 'desc' }, include: { _count: { select: { accessTokens: true } } } }) : none([]),
+		can.clients
+			? prisma.mcpAccessToken.groupBy({
+					by: ['clientId'],
+					where: { revokedAt: null, expiresAt: { gt: new Date() } },
+					_count: { _all: true }
+				})
+			: none([]),
 		// Removed people (src/lib/server/userRemoval.ts) leave the list. Their row is kept, DISABLED,
 		// only so they can't sign straight back in with an allowed address; inviting them again
 		// brings them back.
-		prisma.user.findMany({
-			where: { status: { not: 'DISABLED' } },
-			orderBy: { createdAt: 'asc' },
-			include: { roles: { include: { role: true } }, mcpScopes: { where: { revokedAt: null } } }
-		}),
+		// Users and Groups both list people (Groups to add them to a group).
+		can.users || can.groups
+			? prisma.user.findMany({
+					where: { status: { not: 'DISABLED' } },
+					orderBy: { createdAt: 'asc' },
+					include: {
+						mcpScopes: { where: { revokedAt: null } },
+						groupMemberships: { where: { removedAt: null }, include: { group: { select: { id: true, name: true } } } }
+					}
+				})
+			: none([]),
 		// "Active" vs "Inactive" (see deriveAccountStatus) reads whether a user is
 		// logged in right now, not just whether their account is enabled.
-		prisma.authSession.findMany({ where: { expiresAt: { gt: new Date() } }, distinct: ['userId'], select: { userId: true } }),
-		prisma.auditEvent.groupBy({
-			by: ['action'],
-			where: activityWhere,
-			_count: { _all: true },
-			orderBy: { _count: { action: 'desc' } }
-		}),
-		prisma.auditEvent.count({ where: activityWhere }),
-		prisma.auditEvent.findMany({
-			where: { ...activityWhere, action: { in: securityActions } },
-			orderBy: { createdAt: 'desc' },
-			take: 25,
-			include: { actor: { select: { email: true } } }
-		}),
-		prisma.auditEvent.findMany({
-			where: activityWhere,
-			orderBy: { createdAt: 'desc' },
-			take: 40,
-			include: { actor: { select: { email: true } } }
-		}),
-		prisma.agentToken.count({ where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } }),
-		prisma.mcpAccessToken.count({ where: { revokedAt: null, expiresAt: { gt: new Date() } } }),
-		prisma.mcpOAuthClient.count({ where: { disabledAt: null } }),
-		prisma.user.count({ where: { mcpScopes: { some: { revokedAt: null } } } }),
-		textingTrial()
+		can.users ? prisma.authSession.findMany({ where: { expiresAt: { gt: new Date() } }, distinct: ['userId'], select: { userId: true } }) : none([]),
+		can.activity
+			? prisma.auditEvent.groupBy({
+					by: ['action'],
+					where: activityWhere,
+					_count: { _all: true },
+					orderBy: { _count: { action: 'desc' } }
+				})
+			: none([]),
+		can.activity ? prisma.auditEvent.count({ where: activityWhere }) : none(0),
+		can.activity
+			? prisma.auditEvent.findMany({
+					where: { ...activityWhere, action: { in: securityActions } },
+					orderBy: { createdAt: 'desc' },
+					take: 25,
+					include: { actor: { select: { email: true } } }
+				})
+			: none([]),
+		can.activity
+			? prisma.auditEvent.findMany({
+					where: activityWhere,
+					orderBy: { createdAt: 'desc' },
+					take: 40,
+					include: { actor: { select: { email: true } } }
+				})
+			: none([]),
+		can.activity ? prisma.agentToken.count({ where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } }) : none(0),
+		can.activity ? prisma.mcpAccessToken.count({ where: { revokedAt: null, expiresAt: { gt: new Date() } } }) : none(0),
+		can.activity ? prisma.mcpOAuthClient.count({ where: { disabledAt: null } }) : none(0),
+		can.activity ? prisma.user.count({ where: { mcpScopes: { some: { revokedAt: null } } } }) : none(0),
+		can.texting ? textingTrial() : none(false)
 	]);
 
 	const activeByClient = new Map(activeCounts.map((row) => [row.clientId, row._count._all]));
@@ -131,6 +151,10 @@ export const load: PageServerLoad = async ({ url }) => {
 		.reduce((total, row) => total + row._count._all, 0);
 
 	return {
+		can,
+		// The site permission vocabulary, in the order and sections the Groups screen shows.
+		permissionOptions: allPermissions.map((p) => ({ value: p, ...permissionInfo[p], sectionLabel: sectionLabel[permissionInfo[p].section] })),
+		groups: can.groups ? await groupsScreen() : [],
 		// The scope vocabulary, so the UI renders one checkbox/column per scope and
 		// never hardcodes a name — add a scope in scopes.ts and it appears here.
 		scopeOptions: allScopes.map((scope) => ({ value: scope, label: scopeToWireFormat(scope) })),
@@ -160,11 +184,11 @@ export const load: PageServerLoad = async ({ url }) => {
 			displayName: user.displayName,
 			status: deriveAccountStatus(user.status, loggedInUserIds.has(user.id)),
 			lastLoginAt: user.lastLoginAt,
-			isAdmin: user.roles.some((userRole) => userRole.role.name === 'ADMIN'),
+			groups: user.groupMemberships.map((m) => ({ id: m.group.id, name: m.group.name })),
 			scopes: user.mcpScopes.map((grant) => grant.scope)
 		})),
 		texting: { trial, configured: textingConfigured() },
-		map: await mapScreen(),
+		map: can.map ? await mapScreen() : emptyMap,
 		activity: {
 			range,
 			totals: {
@@ -181,6 +205,41 @@ export const load: PageServerLoad = async ({ url }) => {
 		}
 	};
 };
+
+/** What the Map screen gets when the viewer can't manage the map: nothing. */
+const emptyMap: Awaited<ReturnType<typeof mapScreen>> = { sources: [], files: [], suggest: { configured: false, candidates: 0, judged: 0 } };
+
+/** Admin → Groups: every group with its active permissions and members. */
+async function groupsScreen() {
+	const groups = await prisma.group.findMany({
+		orderBy: [{ isSystem: 'desc' }, { name: 'asc' }],
+		include: {
+			permissionGrants: { where: { revokedAt: null }, select: { permission: true } },
+			memberships: {
+				where: { removedAt: null },
+				orderBy: { addedAt: 'asc' },
+				include: { user: { select: { id: true, email: true, displayName: true } } }
+			}
+		}
+	});
+	// Who added each member: show a name, not an id ('system:…' for the migration and break-glass).
+	const adderIds = [...new Set(groups.flatMap((g) => g.memberships.map((m) => m.addedBy)).filter((id): id is string => !!id && !id.startsWith('system:')))];
+	const adders = new Map((await prisma.user.findMany({ where: { id: { in: adderIds } }, select: { id: true, email: true, displayName: true } })).map((u) => [u.id, u.displayName ?? u.email]));
+	return groups.map((g) => ({
+		id: g.id,
+		name: g.name,
+		description: g.description,
+		isSystem: g.isSystem,
+		permissions: g.permissionGrants.map((p) => p.permission),
+		members: g.memberships.map((m) => ({
+			id: m.user.id,
+			email: m.user.email,
+			displayName: m.user.displayName,
+			addedAt: m.addedAt,
+			addedBy: m.addedBy?.startsWith('system:') ? 'set up automatically' : (adders.get(m.addedBy ?? '') ?? null)
+		}))
+	}));
+}
 
 /**
  * Admin → Map: which KMZ files the map's land comes from, every KMZ the Dropbox sync has stored
@@ -386,7 +445,7 @@ export const actions: Actions = {
 
 	// --- Texting screen ---
 	setTextingTrial: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requirePermissionApi(locals.user, 'CONTRACTORS_MANAGE').id;
 		const on = (await request.formData()).get('on') === 'true';
 		await setTextingTrial(on, actingUserId);
 		return { screen: 'texting', success: true };
@@ -394,7 +453,7 @@ export const actions: Actions = {
 
 	// --- Agents screen ---
 	create: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requirePermissionApi(locals.user, 'AGENTS_MANAGE').id;
 		const data = await request.formData();
 
 		const name = data.get('name');
@@ -440,7 +499,7 @@ export const actions: Actions = {
 	},
 
 	revoke: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requirePermissionApi(locals.user, 'AGENTS_MANAGE').id;
 		const data = await request.formData();
 		const agentId = data.get('agentId');
 		if (typeof agentId !== 'string' || !agentId) throw error(400, 'agentId is required');
@@ -458,7 +517,7 @@ export const actions: Actions = {
 
 	// --- Connected Apps screen ---
 	disable: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requirePermissionApi(locals.user, 'CLIENTS_MANAGE').id;
 		const clientId = await readClientId(request);
 
 		await prisma.mcpOAuthClient.update({ where: { clientId }, data: { disabledAt: new Date() } });
@@ -473,7 +532,7 @@ export const actions: Actions = {
 	},
 
 	enable: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requirePermissionApi(locals.user, 'CLIENTS_MANAGE').id;
 		const clientId = await readClientId(request);
 
 		await prisma.mcpOAuthClient.update({ where: { clientId }, data: { disabledAt: null } });
@@ -485,7 +544,7 @@ export const actions: Actions = {
 
 	// --- Users screen ---
 	inviteUser: async ({ request, locals, url }) => {
-		const actingUser = requireAdminApi(locals.user);
+		const actingUser = requirePermissionApi(locals.user, 'USERS_MANAGE');
 		const data = await request.formData();
 
 		const emailRaw = data.get('email');
@@ -528,7 +587,7 @@ export const actions: Actions = {
 	},
 
 	grantScope: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requirePermissionApi(locals.user, 'USERS_MANAGE').id;
 		const data = await request.formData();
 		const { userId, scope } = parseScopeAction(data);
 
@@ -543,7 +602,7 @@ export const actions: Actions = {
 	},
 
 	revokeScope: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
+		const actingUserId = requirePermissionApi(locals.user, 'USERS_MANAGE').id;
 		const data = await request.formData();
 		const { userId, scope } = parseScopeAction(data);
 
@@ -556,38 +615,64 @@ export const actions: Actions = {
 		return { screen: 'users', success: true };
 	},
 
-	grantAdmin: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
-		const userId = requireUserId(await request.formData());
-
-		const adminRole = await prisma.role.upsert({ where: { name: 'ADMIN' }, create: { name: 'ADMIN' }, update: {} });
-		await prisma.userRole.upsert({
-			where: { userId_roleId: { userId, roleId: adminRole.id } },
-			create: { userId, roleId: adminRole.id, assignedBy: actingUserId },
-			update: {}
-		});
-
-		await logAudit(actingUserId, 'grant_admin_role', userId);
-		return { screen: 'users', success: true };
+	// --- Groups screen (all need Manage groups; the lockout guards are in groups.ts) ---
+	createGroup: async ({ request, locals }) => {
+		const actingUserId = requirePermissionApi(locals.user, 'GROUPS_MANAGE').id;
+		const parsed = groupFields.safeParse(Object.fromEntries(await request.formData()));
+		if (!parsed.success) return fail(400, { screen: 'groups', message: 'Give the group a name (up to 60 characters). A description can be up to 300.' });
+		const group = await createGroup(parsed.data.name, parsed.data.description || null, actingUserId);
+		return { screen: 'groups', groupId: group.id, done: `Created ${group.name}. Choose what it can do, then add people.` };
 	},
 
-	revokeAdmin: async ({ request, locals }) => {
-		const actingUserId = requireAdminApi(locals.user).id;
-		const userId = requireUserId(await request.formData());
+	updateGroup: async ({ request, locals }) => {
+		const actingUserId = requirePermissionApi(locals.user, 'GROUPS_MANAGE').id;
+		const parsed = groupFields.extend({ groupId: Id }).safeParse(Object.fromEntries(await request.formData()));
+		if (!parsed.success) return fail(400, { screen: 'groups', message: 'Give the group a name (up to 60 characters). A description can be up to 300.' });
+		return groupResult(await updateGroup(parsed.data.groupId, parsed.data.name, parsed.data.description || null, actingUserId), parsed.data.groupId, 'Saved.');
+	},
 
-		if (userId === actingUserId) {
-			return fail(400, { screen: 'users', message: 'You cannot revoke your own admin access.' });
-		}
+	deleteGroup: async ({ request, locals }) => {
+		const actingUserId = requirePermissionApi(locals.user, 'GROUPS_MANAGE').id;
+		const groupId = Id.safeParse((await request.formData()).get('groupId'));
+		if (!groupId.success) return fail(400, { screen: 'groups', message: 'Pick a group.' });
+		const r = await deleteGroup(groupId.data, actingUserId);
+		return r.ok ? { screen: 'groups', done: 'Group deleted. Its people keep any other groups they’re in.' } : fail(409, { screen: 'groups', groupId: groupId.data, message: r.message });
+	},
 
-		const adminRole = await prisma.role.findUnique({ where: { name: 'ADMIN' } });
-		if (adminRole) {
-			await prisma.userRole.deleteMany({ where: { userId, roleId: adminRole.id } });
-		}
+	setGroupPermission: async ({ request, locals }) => {
+		const actingUserId = requirePermissionApi(locals.user, 'GROUPS_MANAGE').id;
+		const form = await request.formData();
+		const groupId = Id.safeParse(form.get('groupId'));
+		const permission = form.get('permission');
+		if (!groupId.success || !isSitePermission(permission)) return fail(400, { screen: 'groups', message: 'Pick a group and a permission.' });
+		return groupResult(await setGroupPermission(groupId.data, permission, form.get('on') === 'true', actingUserId), groupId.data);
+	},
 
-		await logAudit(actingUserId, 'revoke_admin_role', userId);
-		return { screen: 'users', success: true };
+	addGroupMember: async ({ request, locals }) => {
+		const actingUserId = requirePermissionApi(locals.user, 'GROUPS_MANAGE').id;
+		const form = await request.formData();
+		const groupId = Id.safeParse(form.get('groupId'));
+		const userId = Id.safeParse(form.get('userId'));
+		if (!groupId.success || !userId.success) return fail(400, { screen: 'groups', message: 'Pick a person to add.' });
+		return groupResult(await addGroupMember(groupId.data, userId.data, actingUserId), groupId.data);
+	},
+
+	removeGroupMember: async ({ request, locals }) => {
+		const actingUserId = requirePermissionApi(locals.user, 'GROUPS_MANAGE').id;
+		const form = await request.formData();
+		const groupId = Id.safeParse(form.get('groupId'));
+		const userId = Id.safeParse(form.get('userId'));
+		if (!groupId.success || !userId.success) return fail(400, { screen: 'groups', message: 'Pick a person to remove.' });
+		return groupResult(await removeGroupMember(groupId.data, userId.data, actingUserId), groupId.data);
 	}
 };
+
+const Id = z.string().min(1).max(64);
+const groupFields = z.object({ name: z.string().trim().min(1).max(60), description: z.string().trim().max(300).optional() });
+
+function groupResult(r: Awaited<ReturnType<typeof updateGroup>>, groupId: string, done?: string) {
+	return r.ok ? { screen: 'groups', groupId, done } : fail(409, { screen: 'groups', groupId, message: r.message });
+}
 
 async function readClientId(request: Request) {
 	const data = await request.formData();

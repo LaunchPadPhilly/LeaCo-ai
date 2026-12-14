@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import pg from 'pg';
 
 /**
- * Admin screens (direction A phase 5). Uses its own LOCAL test user with the ADMIN role
+ * Admin screens (direction A phase 5). Uses its own LOCAL test user in the Admin group
  * (the shared test user stays role-less) and its own session per run, deleted afterwards, so
  * the desktop and phone runs never interfere. Like dev:session, it refuses any database that
  * isn't on localhost.
@@ -49,9 +49,10 @@ test.beforeAll(async () => {
 			`INSERT INTO "User" (id, email, "displayName", status, "updatedAt") VALUES ($1, $2, 'Playwright admin (local test)', 'ACTIVE', now()) ON CONFLICT (email) DO NOTHING`,
 			[randomUUID(), ADMIN_EMAIL]
 		);
-		await c.query(`INSERT INTO "Role"(id, name) VALUES ('role_admin_local', 'ADMIN') ON CONFLICT (name) DO NOTHING`);
+		// The protected Admin group (seeded by the add_group_permissions migration) holds every site permission.
 		await c.query(
-			`INSERT INTO "UserRole"("userId", "roleId") SELECT u.id, r.id FROM "User" u, "Role" r WHERE u.email = $1 AND r.name = 'ADMIN' ON CONFLICT DO NOTHING`,
+			`INSERT INTO "GroupMembership"(id, "userId", "groupId", "addedBy") SELECT 'gm_' || u.id, u.id, 'grp_admin', 'system:e2e' FROM "User" u WHERE u.email = $1
+			 ON CONFLICT ("userId", "groupId") DO UPDATE SET "removedAt" = NULL, "removedBy" = NULL`,
 			[ADMIN_EMAIL]
 		);
 		await c.query(`INSERT INTO "AuthSession" (id, "userId", "tokenHash", "expiresAt") SELECT $1, id, $2, now() + interval '1 hour' FROM "User" WHERE email = $3`, [
@@ -80,7 +81,8 @@ test('admin screens: users with switches, agents, connected apps, activity log',
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Admin', exact: true })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Users', exact: true })).toBeVisible();
-	await expect(page.getByRole('switch', { name: 'Admin for Playwright admin (local test)' })).toHaveAttribute('aria-checked', 'true');
+	// Group chips replaced the Admin switch (site permissions come from groups, ADR 0002).
+	await expect(page.locator('a.gchip:visible', { hasText: /^Admin$/ }).first()).toBeVisible();
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-50-admin-users.png`, fullPage: true });
 
 	if (info.project.name === 'desktop') {

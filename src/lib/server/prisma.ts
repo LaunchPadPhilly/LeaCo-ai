@@ -1,3 +1,6 @@
+// First: the build's post-build analysis imports route modules without hooks.server.ts, so this
+// module can be the first to read process.env. Loads .env.local only when the file exists.
+import './load-local-env.ts';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { PrismaClient } from '../../../prisma/generated/prisma/client.ts';

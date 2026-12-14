@@ -21,12 +21,15 @@ export async function removeUser(userId: string, actingUserId: string) {
 		prisma.mcpAccessToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } }),
 		prisma.mcpRefreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } }),
 		prisma.mcpAuthorizationCode.deleteMany({ where: { userId, consumedAt: null } }),
-		// Data access and the admin role, so restoring the account later starts from nothing.
+		// Data access and the old admin role, so restoring the account later starts from nothing.
 		prisma.mcpUserScopeGrant.updateMany({
 			where: { userId, revokedAt: null },
 			data: { revokedAt: now, revokedBy: actingUserId }
 		}),
 		prisma.userRole.deleteMany({ where: { userId } }),
+		// Every group, so restoring the account later starts with no site permissions. The caller
+		// refuses the last member of the Admin group first (a database trigger would also refuse).
+		prisma.groupMembership.updateMany({ where: { userId, removedAt: null }, data: { removedAt: now, removedBy: actingUserId } }),
 		prisma.auditEvent.create({
 			data: { actorId: actingUserId, action: 'user_removed', resource: 'User', resourceId: userId }
 		})

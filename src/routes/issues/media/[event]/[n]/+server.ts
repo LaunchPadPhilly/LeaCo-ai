@@ -1,12 +1,12 @@
 import { error } from '@sveltejs/kit';
-import { requireAdminApi } from '$lib/server/auth/guards';
+import { requirePermissionApi } from '$lib/server/auth/guards';
 import { mediaUrl } from '$lib/server/dispatch/jobs';
 import { fetchMedia } from '$lib/server/sms/twilio';
 import type { RequestHandler } from './$types';
 
-/** A picture a contractor texted, fetched from Twilio with the server's credentials. Admins only. */
+/** A picture a contractor texted, fetched from Twilio with the server's credentials. Only people who can see contractor threads. */
 export const GET: RequestHandler = async ({ locals, params }) => {
-	requireAdminApi(locals.user);
+	requirePermissionApi(locals.user, ['CONTRACTORS_READ', 'CONTRACTORS_TEXT']);
 	const n = Number(params.n);
 	if (!/^[a-z0-9]{1,64}$/i.test(params.event) || !Number.isInteger(n) || n < 0 || n > 9) throw error(404, 'Not found');
 	const url = await mediaUrl(params.event, n);

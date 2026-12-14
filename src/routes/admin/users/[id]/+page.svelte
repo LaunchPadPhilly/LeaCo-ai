@@ -38,7 +38,7 @@
 	<h1>{data.user.displayName ?? data.user.email}</h1>
 	<p class="muted">
 		{data.user.email} · <span class={statusBadge(data.user.status).cls}>{statusBadge(data.user.status).label}</span>
-		{#if data.user.isAdmin}<span class="badge">Admin</span>{/if}
+		{#each data.user.groups as g (g.id)}<a class="badge" href="/admin?screen=groups&group={g.id}" title="Group">{g.name}</a>{/each}
 		· Last login {formatDate(data.user.lastLoginAt)}
 	</p>
 

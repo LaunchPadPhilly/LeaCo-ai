@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { RULE_KEYS } from '$lib/leaco/issues/rules';
-import { isAdmin, requireAdminApi } from '$lib/server/auth/guards';
+import { hasPermission, requirePermissionApi } from '$lib/server/auth/guards';
 import { listIssues, RulesInput, saveRules } from '$lib/server/leaco/issues';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -10,12 +10,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const { issues, rules } = await listIssues();
 	const openByKind: Record<string, number> = {};
 	for (const i of issues) if (i.status === 'OPEN' && i.visible) openByKind[i.kind] = (openByKind[i.kind] ?? 0) + 1;
-	return { rules, openByKind, canChange: isAdmin(locals.user) };
+	return { rules, openByKind, canChange: hasPermission(locals.user, 'ISSUES_MANAGE') };
 };
 
 export const actions: Actions = {
 	save: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, 'ISSUES_MANAGE').id;
 		const data = await request.formData();
 		const num = (v: FormDataEntryValue | null) => (v === null || v === '' ? null : Number(v));
 		const raw = Object.fromEntries(

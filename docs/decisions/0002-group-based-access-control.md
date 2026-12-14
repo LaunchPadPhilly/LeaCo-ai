@@ -1,10 +1,32 @@
 # 0002 — Group-based access control replacing the ADMIN/STAFF/VIEWER role enum
 
-- Status: Accepted (design); implementation not started
+- Status: Accepted; M1 implemented Dec 2026 (see "Implementation notes" below); M2 not started
 - Date: 2026-09-23
 - Scope: authorization model for the SvelteKit web app and the MCP server, both environments
 - Supersedes: the `Role` / `UserRole` / `RoleName` model from `prisma/migrations/0001_init`
 - Related: ADR 0001 (established the two-migration discipline and the `McpScope` recipe)
+
+## Implementation notes (Dec 2026)
+
+What was built differs from the design below in these ways, decided with the owner:
+
+- **Groups hold site permissions only, never MCP scopes.** There is no `GroupScopeGrant`, no
+  `program_staff` seed, and `getActiveScopes`, `handler.ts` and the OAuth surface are
+  unchanged: data access stays a per-person grant on the Users screen. Section 4's union, risk 3
+  and the group live-revocation proof in section 9 therefore do not apply.
+- **Eleven permissions, not five.** Added `CONTRACTORS_READ`, `CONTRACTORS_MANAGE`,
+  `CONTRACTORS_TEXT`, `ISSUES_MANAGE`, `MAP_MANAGE` and `PROSPECTS_READ` for the pages the
+  ADMIN role also gated (Issues, contractors, Admin → Map and Texting, prospects). The Admin
+  group holds all eleven.
+- **`/admin` opens for the permission of at least one Admin screen**, not any permission: a
+  person with only Manage issues would otherwise land on an Admin page with no tabs.
+- **The membership trigger is row-level and only refuses a change that empties the
+  protected group**, so a group that is already empty (a fresh database) never blocks other
+  membership changes. A second trigger also refuses unmarking `isSystem`.
+- **Group membership is managed on the Groups screen**; the user page shows group chips that
+  link there rather than its own add/remove panel.
+- The initial admin's first-ever sign-in still always makes them an admin (joins the group
+  even when it has members); later sign-ins act only when the group is empty.
 
 ## Context
 
