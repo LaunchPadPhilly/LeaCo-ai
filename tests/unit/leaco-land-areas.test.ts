@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderSegments, inSources, kindOf, landAreasFromPlaces, titleOf, type AreaRow } from '../../src/lib/leaco/ops/landAreas';
+import { folderSegments, inSources, kindOf, landAreasFromPlaces, placeOf, propertyOf, titleOf, type AreaRow } from '../../src/lib/leaco/ops/landAreas';
 import { groupShown, landLayerIds, layerGroupsWith, layerOn, parseLayerState, viewState, visibleLayers } from '../../src/lib/leaco/ops/layers';
 import { withLand, NO_LAND } from '../../src/lib/leaco/ops/landPlaces';
 import { PROPERTIES } from '../../src/lib/leaco/ops/properties';
@@ -103,6 +103,17 @@ describe('land areas from LeaCo map files', () => {
 	});
 	it('gives nothing when no source is set', () => {
 		expect(landAreasFromPlaces(rows, [])).toEqual([]);
+	});
+	it('does not read Winkler County as Winkler Ranch', () => {
+		expect(propertyOf('Winkler Ranch Access Road')).toBe('winkler');
+		expect(propertyOf('Winkler County ROWEasements - RRC Survey Based')).toBeNull();
+		expect(propertyOf('Winkler Co. easements')).toBeNull();
+		const county = 'Easements and ROW/Winkler County/Winkler County ROWEasements - RRC Survey Based.kmz';
+		const at = placeOf(['Winkler Survey-Based ROW', 'Easement Areas (291)'], 'A46897 - EASEMENT tract 1.1', county);
+		expect(at).toMatchObject({ kind: 'access', property: null });
+		expect(at.group.key).not.toBe('winkler');
+		const ranch = placeOf(['Winkler Survey-Based ROW', 'Easement Areas (291)'], 'Winkler Ranch access road', county);
+		expect(ranch).toMatchObject({ kind: 'access', property: 'winkler' });
 	});
 });
 
