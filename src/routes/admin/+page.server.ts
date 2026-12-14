@@ -5,9 +5,9 @@ import { createAgentToken } from '$lib/server/mcp/agentTokens';
 import { allScopes, isMcpScope, scopeToWireFormat } from '$lib/server/mcp/scopes';
 import { sendInviteEmail } from '$lib/server/email';
 import { deriveAccountStatus } from '$lib/server/userStatus';
-import { MAP_SOURCES_MAX, mapSources, setMapSources, setTextingTrial, textingTrial } from '$lib/server/settings';
+import { MAP_PROSPECTS_MAX, MAP_SOURCES_MAX, mapProspects, mapSources, setMapProspect, setMapSources, setTextingTrial, textingTrial } from '$lib/server/settings';
 import { forgetLand, loadLand } from '$lib/server/leaco/landLayers';
-import { inSources } from '$lib/leaco/ops/landAreas';
+import { inSources, isProspect } from '$lib/leaco/ops/landAreas';
 import { fileVersion } from '$lib/leaco/ops/mapSuggest';
 import { fileLand } from '$lib/leaco/ops/mapFileLand';
 import { suggestMapFiles, suggestionsConfigured } from '$lib/server/leaco/mapSuggest';
@@ -187,7 +187,7 @@ export const load: PageServerLoad = async ({ url }) => {
  * (to pick from), and how many shapes each chosen file puts on the map.
  */
 async function mapScreen() {
-	const [files, shapes, sources, { land }, suggestions, marks] = await Promise.all([
+	const [files, shapes, sources, { land }, suggestions, marks, prospects] = await Promise.all([
 		prisma.document.findMany({
 			where: { kind: 'KMZ', status: 'ACTIVE' },
 			select: { id: true, path: true, contentHash: true, modifiedAt: true, firstSeenAt: true, _count: { select: { places: true } } }
@@ -199,7 +199,8 @@ async function mapScreen() {
 			_count: { _all: true }
 		}),
 		mapSources(),
-		loadLand(),
+		// Every shape, prospects included: the screen counts what each file draws.
+		loadLand({ prospects: true }),
 		prisma.mapFileSuggestion.findMany({
 			select: { documentId: true, contentHash: true, verdict: true, property: true, reason: true, olderCopyOfId: true, decision: true, decidedAt: true, createdAt: true }
 		}),
@@ -207,7 +208,8 @@ async function mapScreen() {
 		prisma.documentPlace.groupBy({
 			by: ['documentId', 'kmlFolder', 'name', 'geometryType'],
 			where: { document: { kind: 'KMZ', status: 'ACTIVE' } }
-		})
+		}),
+		mapProspects()
 	]);
 	const pathOf = new Map(files.map((f) => [f.id, f.path]));
 	const suggestionOf = new Map(suggestions.map((s) => [s.documentId, s]));
@@ -232,7 +234,9 @@ async function mapScreen() {
 				modifiedAt: f.modifiedAt?.toISOString() ?? null,
 				firstSeenAt: f.firstSeenAt.toISOString(),
 				suggestion: suggestionView(suggestionOf.get(f.id), fileVersion(f), pathOf),
-				land: landOf.get(f.path) ?? { kinds: [], properties: [] }
+				prospect: isProspect(f.path, prospects),
+				// A prospect's shapes are all drawn as possible acquisitions, whatever its folders say.
+				land: isProspect(f.path, prospects) ? { kinds: ['possible' as const], properties: [] } : (landOf.get(f.path) ?? { kinds: [], properties: [] })
 			})),
 		suggest: {
 			configured: suggestionsConfigured(),
@@ -294,6 +298,8 @@ async function settleSuggestions(before: string[], after: string[], actorId: str
 const suggestionAction = z.object({ documentIds: z.array(z.string().min(1).max(64)).min(1).max(200) });
 const suggestionIds = (form: FormData) => suggestionAction.safeParse({ documentIds: [...new Set(form.getAll('documentId').map(String))] });
 
+const prospectAction = z.object({ documentId: z.string().min(1).max(64), on: z.enum(['true', 'false']) });
+
 /** One Dropbox path per line: a KMZ, or a folder holding them. */
 const mapSourcesInput = z
 	.string()
@@ -312,6 +318,26 @@ export const actions: Actions = {
 		forgetLand();
 		await settleSuggestions(before, parsed.data, actingUserId);
 		return { screen: 'map', success: true };
+	},
+
+	/**
+	 * Marks a map file as a prospect (a place LeaCo may buy), or clears it. Its shapes then draw
+	 * as possible acquisitions in the map's Prospects group, shown to admins only. By document id,
+	 * so only a stored map file can be named.
+	 */
+	setMapProspect: async ({ request, locals }) => {
+		const actingUserId = requireMapManagerApi(locals.user).id;
+		const form = await request.formData();
+		const parsed = prospectAction.safeParse({ documentId: form.get('documentId'), on: form.get('on') });
+		if (!parsed.success) return fail(400, { screen: 'map', message: 'That file is no longer there.' });
+		const doc = await prisma.document.findFirst({ where: { id: parsed.data.documentId, kind: 'KMZ', status: 'ACTIVE' }, select: { id: true, path: true } });
+		if (!doc) return fail(404, { screen: 'map', message: 'That file is no longer there.' });
+		const on = parsed.data.on === 'true';
+		const list = await mapProspects();
+		if (on && !isProspect(doc.path, list) && list.length >= MAP_PROSPECTS_MAX) return fail(400, { screen: 'map', message: `Up to ${MAP_PROSPECTS_MAX} files can be marked as prospects.` });
+		await setMapProspect(doc.path, doc.id, on, actingUserId);
+		forgetLand();
+		return { screen: 'map', prospect: on ? 'marked' : 'cleared' };
 	},
 
 	/** Claude's suggestions set aside (one file or several): not shown again unless the file changes. One audit event per file. */

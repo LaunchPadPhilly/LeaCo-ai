@@ -40,7 +40,7 @@ const isBoundary = isWinklerBoundaryName;
  * feature. When the same feature appears in more than one KMZ, the most recently modified file
  * wins, so an updated copy in Dropbox replaces the old one rather than drawing twice.
  */
-export function landFromPlaces(rows: PlaceRow[], sources: string[] = []): LandLayers {
+export function landFromPlaces(rows: PlaceRow[], sources: string[] = [], prospects: string[] = []): LandLayers {
 	const time = (r: PlaceRow) => (r.modifiedAt ? new Date(r.modifiedAt).getTime() : 0);
 	const newestFirst = [...rows].sort((a, b) => time(b) - time(a) || a.path.localeCompare(b.path));
 
@@ -82,7 +82,16 @@ export function landFromPlaces(rows: PlaceRow[], sources: string[] = []): LandLa
 	for (const { id, feature } of byName) {
 		if (feature.points.length || feature.lines.length || feature.polygons.length) (landFeatures[id] ??= []).push(feature);
 	}
-	return { winklerBoundary: boundary, winklerBoundaryLabel: boundaryLabel, landFeatures, landAreas: landAreasFromPlaces(rows, sources) };
+	return { winklerBoundary: boundary, winklerBoundaryLabel: boundaryLabel, landFeatures, landAreas: landAreasFromPlaces(rows, sources, prospects) };
+}
+
+/**
+ * The land without possible acquisitions (files marked as prospects, or folders that say
+ * "possible acquisition"): what everyone but admins is sent. Prospects are deals LeaCo hasn't
+ * made, so they stay with the people who manage the map.
+ */
+export function withoutProspects(land: LandLayers): LandLayers {
+	return land.landAreas.some((a) => a.kind === 'possible') ? { ...land, landAreas: land.landAreas.filter((a) => a.kind !== 'possible') } : land;
 }
 
 /**

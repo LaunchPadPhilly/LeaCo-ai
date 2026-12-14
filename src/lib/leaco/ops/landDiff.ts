@@ -62,8 +62,8 @@ export function diffAreas(before: LandArea[], after: LandArea[]): LandDiff {
 }
 
 /** The diff for one source list against another, from the stored placemarks. */
-export function landDiff(rows: AreaRow[], sourcesBefore: string[], sourcesAfter: string[]): LandDiff {
-	return diffAreas(landAreasFromPlaces(rows, sourcesBefore), landAreasFromPlaces(rows, sourcesAfter));
+export function landDiff(rows: AreaRow[], sourcesBefore: string[], sourcesAfter: string[], prospects: string[] = []): LandDiff {
+	return diffAreas(landAreasFromPlaces(rows, sourcesBefore, prospects), landAreasFromPlaces(rows, sourcesAfter, prospects));
 }
 
 /** The source list with one path added, or with one listed entry taken out. */

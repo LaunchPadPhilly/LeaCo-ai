@@ -14,6 +14,8 @@
 		landLayerIds,
 		layerGroupsWith,
 		parseHoldingFilter,
+		effectiveFilter,
+		hasProspects,
 		allLayers,
 		parseLayerState,
 		viewState,
@@ -102,8 +104,10 @@
 	/** Land from LeaCo's map files (Admin → Map): its layers and the panel's groups follow the data. */
 	const landIds = $derived(landLayerIds(data.landAreas));
 	const groups = $derived(layerGroupsWith(data.landAreas));
+	/** Prospects are only sent to admins; a "Prospects" filter saved in this browser means All without them. */
+	const prospects = $derived(hasProspects(data.landAreas));
 	/** What the map draws: the chosen layers (map-file land at its default until switched), less any land the Show filter hides. */
-	const on = $derived(visibleLayers(overview ? OVERVIEW_ON : layers, overview ? 'all' : holding, (k) => PROPERTIES[k].holding, landIds));
+	const on = $derived(visibleLayers(overview ? OVERVIEW_ON : layers, overview ? 'all' : effectiveFilter(holding, prospects), (k) => PROPERTIES[k].holding, landIds));
 	$effect(() => {
 		const json = JSON.stringify(layers);
 		const h = holding;
@@ -1254,6 +1258,7 @@
 		{unavailable}
 		counts={layerCounts}
 		{selectedProperty}
+		{prospects}
 		ongoto={(k) => onproperty(k)}
 		ongotobounds={(b) => fitBounds(b, 180)}
 	/>

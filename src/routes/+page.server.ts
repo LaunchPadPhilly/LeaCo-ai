@@ -1,3 +1,4 @@
+import { canSeeProspects } from '$lib/server/auth/guards';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
 import { refreshIssues, setAsideIssues } from '$lib/server/leaco/issues';
 import type { PageServerLoad } from './$types';
@@ -7,7 +8,7 @@ import type { PageServerLoad } from './$types';
 // (requireScopePage) is a follow-up; see docs/leaco/PLAN.md.
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) return { signedIn: false as const };
-	const dashboard = await loadDashboard();
+	const dashboard = await loadDashboard({ prospects: canSeeProspects(locals.user) });
 	// Issues people archived or sent a contractor to stay off "Recent issues". If the issue
 	// tables can't be read, the Overview still works and simply hides nothing.
 	// The issue check runs in the background (it also runs every 15 min from `init`): the page
