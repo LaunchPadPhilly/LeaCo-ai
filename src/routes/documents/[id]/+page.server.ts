@@ -9,9 +9,9 @@ import type { PageServerLoad } from './$types';
 
 /**
  * One Dropbox file: what it is, where it is filed, the wells it is about, "What's in this file"
- * (Claude's plain summary, written once per file version: src/lib/server/documents/summarize.ts),
- * and its text as the sync read it (the web service holds no Dropbox key, so the original file is
- * not served here). Long files come in parts. Needs documents:read.
+ * (Claude's plain summary, written once per file version: src/lib/server/documents/summarize.ts).
+ * The text as the sync read it is shown only where there is no summary (summaries not set up);
+ * the web service holds no Dropbox key, so the original file is not served here. Needs documents:read.
  */
 
 const MAX_CHARS = 60_000;
@@ -41,8 +41,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	});
 	if (!doc) throw error(404, 'This file is no longer in the synced Dropbox folder');
 
+	const canSummarize = doc.extraction === 'OK' && summariesConfigured();
 	const from = Math.max(1, Math.min(100_000, Number(url.searchParams.get('from')) || 1));
-	const pages = await prisma.documentPage.findMany({
+	// With a summary the page shows no text, so none is read.
+	const pages = canSummarize ? [] : await prisma.documentPage.findMany({
 		where: { documentId: doc.id, pageNumber: { gte: from } },
 		orderBy: { pageNumber: 'asc' },
 		take: 200,
@@ -84,8 +86,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		pages: shown,
 		from,
 		next,
-		canSummarize: doc.extraction === 'OK' && summariesConfigured(),
+		canSummarize,
 		// Not awaited: the page shows at once and the summary streams in (the first time, Claude writes it).
-		summary: doc.extraction === 'OK' && from === 1 ? summaryFor(doc.id) : null
+		summary: canSummarize ? summaryFor(doc.id) : null
 	};
 };

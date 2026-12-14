@@ -7,7 +7,9 @@ import reference from '$lib/leaco/reference/wells.json' with { type: 'json' };
  * The Documents tab's file list: every stored Dropbox file (attachments aside) with its group
  * and the wells it is about, from `src/lib/leaco/documents/library.ts`. Read from the
  * database, kept in memory and re-read every 5 minutes, like the map's land layers, so a file
- * the sync adds shows up within a sync plus 5 minutes. Callers check DOCUMENTS_READ first.
+ * the sync adds shows up within a sync plus 5 minutes. Once read, a stale list is served at
+ * once while the new one is read in the background, so no page waits for the re-read (it reads
+ * every notice's text, which takes seconds). Callers check DOCUMENTS_READ first.
  */
 
 export type LibraryDoc = {
@@ -76,15 +78,25 @@ async function read(): Promise<LibraryDoc[]> {
 
 export async function loadLibrary(): Promise<LibraryDoc[]> {
 	if (cache && Date.now() - cache.at < TTL_MS) return cache.docs;
-	loading ??= read()
+	const next = (loading ??= read()
 		.then((docs) => {
 			cache = { at: Date.now(), docs };
 			return docs;
 		})
 		.finally(() => {
 			loading = null;
-		});
-	return loading;
+		}));
+	if (cache) {
+		// Serve the stale list; a failed re-read keeps it and is tried again on the next call.
+		next.catch(() => console.warn('[documents] library re-read failed; serving the previous list'));
+		return cache.docs;
+	}
+	return next;
+}
+
+/** Read the list once at server start, so the first visit doesn't wait for it. Never throws. */
+export function warmLibrary(): void {
+	loadLibrary().catch(() => console.warn('[documents] library not read at start; read on first visit'));
 }
 
 const newestFirst = (a: LibraryDoc, b: LibraryDoc) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '');
