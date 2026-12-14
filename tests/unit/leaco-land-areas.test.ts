@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderSegments, inSources, kindOf, landAreasFromPlaces, titleOf, type AreaRow } from '../../src/lib/leaco/ops/landAreas';
+import { folderSegments, inSources, kindOf, landAreasFromPlaces, placeOf, propertyOf, titleOf, type AreaRow } from '../../src/lib/leaco/ops/landAreas';
 import { groupShown, landLayerIds, layerGroupsWith, layerOn, parseLayerState, viewState, visibleLayers } from '../../src/lib/leaco/ops/layers';
 import { withLand, NO_LAND } from '../../src/lib/leaco/ops/landPlaces';
 import { PROPERTIES } from '../../src/lib/leaco/ops/properties';
@@ -103,6 +103,17 @@ describe('land areas from LeaCo map files', () => {
 	});
 	it('gives nothing when no source is set', () => {
 		expect(landAreasFromPlaces(rows, [])).toEqual([]);
+	});
+	it('does not read Winkler County as Winkler Ranch', () => {
+		expect(propertyOf('Winkler Ranch Access Road')).toBe('winkler');
+		expect(propertyOf('Winkler County pipeline easements')).toBeNull();
+		expect(propertyOf('Winkler Co. easements')).toBeNull();
+		const county = 'Maps/County/Winkler County pipeline easements.kmz';
+		const at = placeOf(['Winkler ROW', 'Easement Areas'], 'Tract 7 easement', county);
+		expect(at).toMatchObject({ kind: 'access', property: null });
+		expect(at.group.key).not.toBe('winkler');
+		const ranch = placeOf(['Winkler ROW', 'Easement Areas'], 'Winkler Ranch access road', county);
+		expect(ranch).toMatchObject({ kind: 'access', property: 'winkler' });
 	});
 });
 
