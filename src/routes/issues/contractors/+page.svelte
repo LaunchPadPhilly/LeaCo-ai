@@ -53,9 +53,9 @@
 		<div class="title">
 			<div>
 				<h1>Contractors</h1>
-				<p>The people LeaCo texts about issues. Anyone added here shows up in “Send to contractor” on the Issues page. Only admins see this page and the numbers on it.</p>
+				<p>The people LeaCo texts about issues. Anyone added here shows up in “Send to contractor” on the Issues page. Only people who can see or manage contractors see this page and the numbers on it.</p>
 			</div>
-			<button type="button" class="btn primary" onclick={() => open('new')}>Add contractor</button>
+			{#if data.canManage}<button type="button" class="btn primary" onclick={() => open('new')}>Add contractor</button>{/if}
 		</div>
 
 		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}
@@ -82,12 +82,14 @@
 									{:else}—{/if}
 								</span>
 								<span class="acts">
+									{#if data.canManage}
 									<button type="button" class="btn" onclick={() => open(c)}>Edit</button>
 									{#if c.totalJobs === 0 && !c.lastTextedAt}
 										<form method="POST" action="?/remove" use:enhance={submitted}>
 											<input type="hidden" name="id" value={c.id} />
 											<button type="submit" class="btn danger" disabled={busy}>Remove</button>
 										</form>
+									{/if}
 									{/if}
 								</span>
 							</li>

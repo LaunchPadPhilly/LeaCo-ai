@@ -6,6 +6,8 @@
 	import { dayText, INJECTOR_KINDS, isWellKey, KIND_GLYPH, KIND_LABEL, PRODUCTION_KINDS, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
 	import { invalidateAll } from '$app/navigation';
 	import { groupByLocation, OTHER, propertyOf } from '$lib/leaco/issues/locations';
+	import { MAX_TRIP, tripMates } from '$lib/leaco/dispatch/assign';
+	import { NEED_LABEL, NEEDS, needLine, type Need } from '$lib/leaco/dispatch/message';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -116,8 +118,14 @@
 		};
 	};
 
-	/* Text contractor: the panel, its draft (Claude, or the fixed template), and who it goes to. */
+	/*
+	 * Assign contractor: the panel for one issue (texting.id), any other open issues on the same
+	 * lease added to the trip (extra), who it goes to, when it's needed, and the message (Claude's
+	 * draft, or the fixed wording). One trip is one job and one text.
+	 */
 	let texting = $state<{ id: string; name: string } | null>(null);
+	let extra = $state<string[]>([]);
+	let need = $state<Need>('TODAY');
 	let draftText = $state('');
 	let draftByClaude = $state(false);
 	let draftFixed = $state<string[]>([]);
@@ -128,11 +136,15 @@
 	let newCompany = $state('');
 	let newPhone = $state('');
 	let newConsent = $state('');
+	const tripIds = $derived(texting ? [texting.id, ...extra] : []);
+	const panelIssue = $derived(texting ? (data.issues.find((i) => i.id === texting!.id) ?? null) : null);
+	const mates = $derived(panelIssue ? tripMates(panelIssue, data.issues) : []);
+	const chosen = $derived(data.contractors.find((c) => c.id === contractorId) ?? null);
 
 	/** Run a page action from code (not a form) and return its data, or null when it failed. */
-	async function action(name: string, fields: Record<string, string>): Promise<Record<string, unknown> | null> {
-		const body = new FormData();
-		for (const [k, v] of Object.entries(fields)) body.set(k, v);
+	async function action(name: string, fields: Record<string, string> | FormData): Promise<Record<string, unknown> | null> {
+		const body = fields instanceof FormData ? fields : new FormData();
+		if (!(fields instanceof FormData)) for (const [k, v] of Object.entries(fields)) body.set(k, v);
 		try {
 			const res = await fetch(`?/${name}`, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
 			const result = deserialize(await res.text());
@@ -142,11 +154,13 @@
 		}
 	}
 
-	async function loadDraft(id: string) {
+	async function loadDraft(ids: string[]) {
 		drafting = true;
 		draftFailed = false;
-		const data = await action('draft', { id });
-		if (texting?.id !== id) return; // closed, or moved to another issue meanwhile
+		const body = new FormData();
+		for (const id of ids) body.append('id', id);
+		const data = await action('draft', body);
+		if (texting?.id !== ids[0] || tripIds.join() !== ids.join()) return; // closed, or changed meanwhile
 		const draft = data?.draft as { text: string; byClaude: boolean; fixed: string[] } | undefined;
 		if (draft) {
 			draftText = draft.text;
@@ -156,16 +170,39 @@
 		drafting = false;
 	}
 
-	function openTexting(id: string) {
+	/** Open the panel on one issue, with others already picked (Assign together…). */
+	function openTexting(id: string, more: string[] = []) {
 		archiving = null;
 		texting = { id, name: nameOf(id) };
+		extra = more.filter((m) => m !== id).slice(0, MAX_TRIP - 1);
+		need = 'TODAY';
 		draftText = '';
 		draftByClaude = false;
 		draftFixed = [];
 		contractorId = data.contractors.find((c) => !c.optedOut)?.id ?? '';
 		newName = newCompany = newPhone = newConsent = '';
-		void loadDraft(id);
+		void loadDraft([id, ...extra]);
 	}
+
+	/** Add or take an issue off this trip; the message is redrafted to cover the trip. */
+	function toggleExtra(id: string, on: boolean) {
+		extra = on ? [...extra, id].slice(0, MAX_TRIP - 1) : extra.filter((e) => e !== id);
+		void loadDraft(tripIds);
+	}
+
+	/** One line about a contractor's open jobs, from this issue's point of view. */
+	function jobsLine(c: (typeof data.contractors)[number]): string {
+		const n = c.openJobs.length;
+		if (!n) return 'No open jobs';
+		const lease = panelIssue?.lease;
+		const near = c.openJobs.find((j) => lease && j.lease === lease) ?? c.openJobs.find((j) => panelIssue?.property && j.property === panelIssue.property);
+		const where = near ? `: ${near.assetName}, ${lease && near.lease === lease ? 'same lease' : 'same property'}` : '';
+		return `${n} open ${n === 1 ? 'job' : 'jobs'}${where}`;
+	}
+	const workedLine = (c: (typeof data.contractors)[number]) => {
+		const n = panelIssue?.property ? (c.jobsByProperty[panelIssue.property] ?? 0) : 0;
+		return n ? `Worked ${panelIssue!.property} ${n} ${n === 1 ? 'time' : 'times'}` : null;
+	};
 
 	const sentText = () => {
 		busy = true;
@@ -207,7 +244,10 @@
 
 {#snippet row(r: (typeof data.issues)[number])}
 	{@const g = KIND_GLYPH[r.kind]}
-	{@const picks = data.canChange && tab !== 'resolved'}
+	{@const picks = (data.canChange || data.canText) && tab !== 'resolved'}
+	{@const manage = data.canChange && tab !== 'resolved'}
+	{@const canSend = data.canText && (tab === 'open' || tab === 'sent')}
+	{@const who = data.assigned[r.id]}
 	{@const isOpen = expanded.includes(r.id)}
 	<li class:sel={selected.includes(r.id)} class:nopick={!picks} class:open={isOpen}>
 		{#if picks}
@@ -219,10 +259,11 @@
 				{#if isWellKey(r.assetKey)}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{:else}<b class="name">{r.assetName}</b>{/if}
 				{#if unreadOf(r.id)}<span class="newreply">New reply</span>{/if}
 			</span>
+			{#if who && tab === 'sent'}<span class="assigned small">Assigned to <b>{who.contractor}</b>{who.need ? ` · needed ${NEED_LABEL[who.need].toLowerCase()}` : ''}{who.texted ? '' : ' · not texted'}</span>{/if}
 			<span class="what"><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · <span class="detail" class:clamp={!isOpen}>{r.detail}</span></span>
 		</span>
 		<span class="when small" title={tab === 'resolved' ? 'Resolved' : 'First seen'}>{ago(tab === 'resolved' && r.resolvedAt ? r.resolvedAt : r.firstSeenAt)}</span>
-		<button type="button" class="more" aria-expanded={isOpen} aria-label="{isOpen ? 'Hide' : 'Show'} details{picks ? ' and actions' : ''} for {r.assetName}" onclick={() => toggleRow(r.id)}>
+		<button type="button" class="more" aria-expanded={isOpen} aria-label="{isOpen ? 'Hide' : 'Show'} details{manage || canSend ? ' and actions' : ''} for {r.assetName}" onclick={() => toggleRow(r.id)}>
 			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d={isOpen ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
 		</button>
 		{#if isOpen || threadsOf(r.id).length}
@@ -233,13 +274,13 @@
 				{#if r.note}“{r.note}” · {/if}
 				{r.source}{#if r.kind === 'VIOLATION' && data.canReadDocs} (<a href={isWellKey(r.assetKey) ? `/documents?g=violations&well=${encodeURIComponent(r.assetKey)}` : '/documents?g=violations'}>see the notices</a>){/if} · {#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
 			</span>
-			{#if picks}
+			{#if manage || canSend}
 				<span class="acts">
-					{#if tab === 'open' || tab === 'sent'}
-						<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Send again' : 'Send to contractor'}</button>
+					{#if canSend}
+						<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Assign again' : 'Assign contractor'}</button>
 					{/if}
-					{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
-					{#if tab !== 'open'}
+					{#if manage && tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
+					{#if manage && tab !== 'open'}
 						<form method="POST" action="?/back" use:enhance={submitted}>
 							<input type="hidden" name="id" value={r.id} />
 							<button type="submit" class="btn" disabled={busy}>Bring back</button>
@@ -277,7 +318,7 @@
 												{/each}
 											</span>
 										{/if}
-										{#if e.direction === 'INBOUND' && !e.isReport}
+										{#if data.canText && e.direction === 'INBOUND' && !e.isReport}
 											<form method="POST" action="?/report" use:enhance={submitted}>
 												<input type="hidden" name="id" value={e.id} />
 												<button type="submit" class="linkbtn" disabled={busy}>Mark as report</button>
@@ -314,9 +355,9 @@
 		<div class="title">
 			<h1>Issues</h1>
 			<p>
-				Everything the Overview flags.{data.canChange ? ' Send an issue to a contractor by text, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
+				Everything the Overview flags.{data.canText ? ' Assign each issue to a contractor, who gets the job by text.' : ''}{data.canChange ? ' Archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
 				<a href="/issues/rules">{data.canChange ? 'Change when issues open' : 'When issues open'}</a>
-				{#if data.canChange}· <a href="/issues/contractors">Contractors</a>{/if}
+				{#if data.canSeeContractors}· <a href="/issues/contractors">Contractors</a>{/if}
 			</p>
 		</div>
 
@@ -338,7 +379,7 @@
 
 		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}
 		{#if form && 'done' in form && form.done}<p class="banner ok" role="status">{form.done}</p>{/if}
-		{#if !data.canChange}<p class="banner info">You can see issues; only admins can change their status.</p>{/if}
+		{#if !data.canChange}<p class="banner info">You can see issues; only people who can manage issues can change their status.</p>{/if}
 
 		<nav class="tabs" aria-label="Issue status">
 			{#each TABS as t (t.key)}
@@ -350,17 +391,20 @@
 
 		<div class="layout" class:with-panel={archiving !== null || texting !== null}>
 			<section class="list" aria-label="{TABS.find((t) => t.key === tab)?.label} issues">
-				{#if data.canChange && selected.length && tab !== 'resolved'}
+				{#if (data.canChange || data.canText) && selected.length && tab !== 'resolved'}
 					<div class="bulk" role="toolbar" aria-label="Selected issues">
 						<b>{selected.length} selected</b>
-						{#if tab !== 'sent'}
+						{#if data.canText && tab === 'open'}
+							<button type="button" class="btn" disabled={selected.length > MAX_TRIP} title={selected.length > MAX_TRIP ? `One trip holds up to ${MAX_TRIP} issues` : undefined} onclick={() => openTexting(selected[0], selected.slice(1))}>Assign together…</button>
+						{/if}
+						{#if data.canChange && tab !== 'sent'}
 							<form method="POST" action="?/contractor" use:enhance={submitted}>
 								{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
 								<button type="submit" class="btn" disabled={busy}>Mark contractor sent</button>
 							</form>
 						{/if}
-						{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([...selected])}>Archive…</button>{/if}
-						{#if tab !== 'open'}
+						{#if data.canChange && tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([...selected])}>Archive…</button>{/if}
+						{#if data.canChange && tab !== 'open'}
 							<form method="POST" action="?/back" use:enhance={submitted}>
 								{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
 								<button type="submit" class="btn" disabled={busy}>Bring back</button>
@@ -385,7 +429,7 @@
 							<p>None.</p>
 						{/if}
 					</div>
-				{:else if data.canChange && tab !== 'resolved'}
+				{:else if (data.canChange || data.canText) && tab !== 'resolved'}
 					<label class="selectall"><input type="checkbox" checked={allOn} onchange={(e) => (selected = e.currentTarget.checked ? rows.map((r) => r.id) : [])} /> Select all {rows.length}</label>
 				{/if}
 
@@ -396,7 +440,7 @@
 							{@const land = data.locations.find((l) => l.property === g.property)?.land}
 							<section class="group" aria-labelledby="g-{g.property}">
 								<div class="ghead">
-									{#if data.canChange && tab !== 'resolved'}
+									{#if (data.canChange || data.canText) && tab !== 'resolved'}
 										<input
 											type="checkbox"
 											class="pick"
@@ -438,28 +482,42 @@
 
 			{#if texting}
 				<aside class="panel" aria-labelledby="text-title">
-					<form method="POST" action="?/text" use:enhance={sentText}>
-						<input type="hidden" name="id" value={texting.id} />
+					<form method="POST" action="?/assign" use:enhance={sentText}>
+						{#each tripIds as id (id)}<input type="hidden" name="id" value={id} />{/each}
 						<div class="phead">
-							<h2 id="text-title">Send {texting.name} to a contractor</h2>
+							<h2 id="text-title">Assign {texting.name}{extra.length ? ` and ${extra.length} more` : ''}</h2>
 							<button type="button" class="x" aria-label="Close" onclick={() => (texting = null)}>
 								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
 							</button>
 						</div>
-						{#if !data.texting.sms}<p class="banner info">Texting isn’t set up on this server yet (Twilio keys), so Send is off. You can still check the draft.</p>{/if}
+						{#if panelIssue}
+							<p class="small issuebox"><b>{panelIssue.assetName}</b> · {KIND_LABEL[panelIssue.kind]} · {panelIssue.detail}<br />{panelIssue.lease ?? panelIssue.property ?? ''} · open {sinceText(panelIssue.firstSeenAt)}</p>
+						{/if}
+						{#if !data.texting.sms}<p class="banner info">Texting isn’t set up on this server yet (Twilio keys), so you can assign without texting only. You can still check the draft.</p>{/if}
+
 						<fieldset>
-							<legend>Send to</legend>
-							<select name="contractorId" bind:value={contractorId} aria-label="Contractor">
-								{#each data.contractors as c (c.id)}
-									<option value={c.id} disabled={c.optedOut}>{c.name}{c.company ? `, ${c.company}` : ''} · {c.phone}{c.optedOut ? ' (replied STOP)' : ''}</option>
-								{/each}
-								<option value="">New contractor…</option>
-							</select>
-							<p class="small">
-								{data.contractors.length
-									? 'Saved contractors are listed first. New contractor… asks for their details and saves them for next time.'
-									: 'No saved contractors yet. The first one you send to is saved here for next time.'}
-							</p>
+							<legend>Contractor</legend>
+							<input type="hidden" name="contractorId" value={contractorId} />
+							{#each data.contractors as c (c.id)}
+								{@const worked = workedLine(c)}
+								<label class="radio ccard" class:on={contractorId === c.id} class:stopped={c.optedOut}>
+									<input type="radio" name="pick" value={c.id} bind:group={contractorId} />
+									<span>
+										<b>{c.name}</b>{c.company ? ` · ${c.company}` : ''}
+										{#if c.optedOut}
+											<span class="small">Replied STOP · call them, then assign without texting</span>
+										{:else}
+											<span class="small">{jobsLine(c)}{c.replies ? ` · ${c.replies}` : ''}</span>
+											{#if worked}<span class="small">{worked}</span>{/if}
+										{/if}
+									</span>
+									{#if data.canSeeContractors}<a class="view small" href="/issues/contractors" onclick={(e) => e.stopPropagation()}>View</a>{/if}
+								</label>
+							{/each}
+							<label class="radio ccard" class:on={contractorId === ''}>
+								<input type="radio" name="pick" value="" bind:group={contractorId} />
+								<span><b>+ New contractor…</b><span class="small">Saved for next time.</span></span>
+							</label>
 							{#if contractorId === ''}
 								<label class="note">Name<input name="name" required maxlength="120" bind:value={newName} autocomplete="off" /></label>
 								<label class="note"><span>Company <span class="small">(optional)</span></span><input name="company" maxlength="120" bind:value={newCompany} autocomplete="off" /></label>
@@ -468,42 +526,63 @@
 								<p class="small">Only text people who said yes. Carriers require a record of it.</p>
 							{/if}
 						</fieldset>
+
+						<fieldset>
+							<legend>Needed</legend>
+							<div class="seg" role="radiogroup" aria-label="Needed">
+								{#each NEEDS as n (n)}
+									<label class:on={need === n}><input type="radio" name="need" value={n} bind:group={need} />{NEED_LABEL[n]}</label>
+								{/each}
+							</div>
+						</fieldset>
+
+						{#if mates.length}
+							<fieldset>
+								<legend>Same trip</legend>
+								{#each mates as m (m.id)}
+									<label class="radio" class:on={extra.includes(m.id)}>
+										<input type="checkbox" checked={extra.includes(m.id)} disabled={!extra.includes(m.id) && extra.length >= MAX_TRIP - 1} onchange={(e) => toggleExtra(m.id, e.currentTarget.checked)} />
+										<span>Add {m.assetName} to this job<span class="small">{m.lease ? 'Same lease' : 'Same property'}, {KIND_LABEL[m.kind].toLowerCase()}. One trip, one text.</span></span>
+									</label>
+								{/each}
+							</fieldset>
+						{/if}
+
 						<div class="note">
 							<div class="msghead">
-								<label for="text-msg">Message{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
+								<label for="text-msg">Text{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
 								<span>
 									{#if data.texting.trial}
 										<button type="button" class="linkbtn" disabled={drafting} onclick={() => (draftText = 'sms_appointment_reminders')}>Use trial template</button>
 										·
 									{/if}
-									<button type="button" class="linkbtn" disabled={drafting} onclick={() => texting && loadDraft(texting.id)}>Redraft</button>
+									<button type="button" class="linkbtn" disabled={drafting} onclick={() => loadDraft(tripIds)}>Redraft</button>
 								</span>
 							</div>
 							{#if data.texting.trial}
 								<p class="small">Twilio trial: texts only go to numbers verified in Twilio, and the message must be a template name. “Use trial template” sends Twilio’s sample appointment reminder, without the lines below. Turn trial mode off in Admin → Texting once the account is upgraded.</p>
 							{/if}
-							<textarea id="text-msg" name="description" rows="7" maxlength="600" required bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
+							<textarea id="text-msg" name="description" rows="6" maxlength="600" bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
 							<p class="small" id="text-msg-note" aria-live="polite">{draftNote}</p>
 						</div>
 						{#if draftFixed.length}
 							<details class="fixedlines">
-								<summary class="small">+ location, map link, reply and STOP lines (added to every text)</summary>
-								<pre>{draftFixed.join('\n')}</pre>
+								<summary class="small">+ when it’s needed, location, map link, reply and STOP lines (added to every text)</summary>
+								<pre>{[...(need ? [needLine(need)] : []), ...draftFixed].join('\n')}</pre>
 							</details>
 						{/if}
-						<p class="small">It comes from LeaCo’s number and marks the issue contractor sent. Their reply lands on this issue, under Contractor sent.</p>
+						<p class="small">
+							Assigning marks {extra.length ? 'each issue' : 'the issue'} Contractor sent and shows “Assigned to {chosen?.name ?? (newName || 'them')}” on {extra.length ? 'their rows' : 'its row'}. Their replies land on the issue.
+						</p>
 						<div class="pacts sticky">
-							<button type="submit" class="btn primary" disabled={busy || drafting || !data.texting.sms || !draftText.trim()}>Send text</button>
+							<button type="submit" name="text" value="true" class="btn primary" disabled={busy || drafting || !data.texting.sms || !draftText.trim() || !!chosen?.optedOut}>Assign and text</button>
 							<button type="button" class="btn" onclick={() => (texting = null)}>Cancel</button>
 						</div>
-					</form>
-					{#if data.issues.find((i) => i.id === texting?.id)?.status !== 'CONTRACTOR_SENT'}
-						<form method="POST" action="?/contractor" class="marksent" use:enhance={sentText}>
-							<input type="hidden" name="id" value={texting.id} />
+						<p class="marksent">
 							<span class="small">Already reached them another way?</span>
-							<button type="submit" class="linkbtn" disabled={busy}>Mark as sent without texting</button>
-						</form>
-					{/if}
+							<button type="submit" name="text" value="false" class="linkbtn" disabled={busy} formnovalidate={contractorId !== ''}>Assign without texting</button>
+						</p>
+					</form>
 				</aside>
 			{/if}
 
@@ -1095,6 +1174,76 @@
 		font-size: 14.5px;
 	}
 
+	.issuebox {
+		margin: 0;
+		padding: 10px 12px;
+		border-radius: 8px;
+		background: var(--ops-accent-tint);
+	}
+
+	.ccard {
+		align-items: flex-start;
+	}
+
+	.ccard > span {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		gap: 2px;
+	}
+
+	.ccard.stopped {
+		color: var(--ops-muted);
+	}
+
+	.ccard .view {
+		align-self: center;
+	}
+
+	.seg {
+		display: flex;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+
+	.seg label {
+		flex: 1;
+		display: flex;
+		justify-content: center;
+		align-items: center;
+		min-height: 40px;
+		font-size: 14px;
+		cursor: pointer;
+		border-left: 1px solid var(--ops-line);
+	}
+
+	.seg label:first-child {
+		border-left: 0;
+	}
+
+	.seg label.on {
+		background: var(--ops-accent);
+		color: #fff;
+		font-weight: 600;
+	}
+
+	.seg input {
+		position: absolute;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	.seg label:has(input:focus-visible) {
+		outline: 2px solid var(--ops-accent);
+		outline-offset: -2px;
+	}
+
+	.assigned {
+		display: block;
+		color: var(--ops-ink-2);
+	}
+
 	.radio {
 		display: flex;
 		gap: 10px;
@@ -1284,8 +1433,7 @@
 		gap: 10px;
 	}
 
-	.panel select,
-	.panel input:not([type='radio']):not([type='date']):not([type='hidden']) {
+	.panel input:not([type='radio']):not([type='checkbox']):not([type='date']):not([type='hidden']) {
 		min-height: 40px;
 		padding: 6px 10px;
 		border: 1px solid var(--ops-line);

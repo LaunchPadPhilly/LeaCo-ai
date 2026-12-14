@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
  * has no admin role, so the pages are read-only: the admin actions are covered by unit tests
  * of the server logic and checked by hand with an admin session.
  */
-test('Issues page lists open issues by tab, read-only for non-admins', async ({ page }, info) => {
+test('Issues page lists open issues by tab, read-only without Manage issues', async ({ page }, info) => {
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	page.on('console', (m) => {
@@ -16,7 +16,7 @@ test('Issues page lists open issues by tab, read-only for non-admins', async ({ 
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Issues', exact: true })).toBeVisible();
 	await expect(page.getByRole('navigation', { name: 'Issue status' }).getByRole('link')).toHaveCount(4);
-	await expect(page.getByText('only admins can change their status')).toBeVisible();
+	await expect(page.getByText('only people who can manage issues can change their status')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Contractor sent' })).toHaveCount(0);
 	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-20-issues.png`, fullPage: true });
 
@@ -49,7 +49,7 @@ test('Issues show one box per property, and one property on its own', async ({ p
 	const solo = page.getByRole('link', { name: 'Show only East Eumont' });
 	if (await solo.count()) await solo.click();
 	else await page.goto('/issues?loc=East+Eumont');
-	await expect(page).toHaveURL(/loc=East+Eumont/);
+	await expect(page).toHaveURL(/loc=East\+Eumont/);
 	// Only East Eumont's box (or the empty note) shows.
 	const headings = await page.locator('section.group h2').allTextContents();
 	expect(headings.every((h) => h === 'East Eumont')).toBe(true);

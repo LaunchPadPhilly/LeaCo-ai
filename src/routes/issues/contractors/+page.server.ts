@@ -1,16 +1,17 @@
 import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
-import { requireAdminApi, requireAdminPage } from '$lib/server/auth/guards';
+import { hasPermission, requirePermissionApi, requirePermissionPage } from '$lib/server/auth/guards';
 import { addContractor, ContractorInput, contractorRows, editContractor, removeContractor } from '$lib/server/dispatch/jobs';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Contractors (Issues → Contractors): the people LeaCo texts about issues. Admins only, because
- * the page shows phone numbers. Everyone added here appears in "Send to contractor".
+ * Contractors (Issues → Contractors): the people LeaCo texts about issues. Only people who can
+ * see or manage contractors, because the page shows phone numbers; only managers change it.
+ * Everyone added here appears in "Send to contractor".
  */
 export const load: PageServerLoad = async ({ locals, url }) => {
-	requireAdminPage(locals.user, url.pathname);
-	return { contractors: await contractorRows() };
+	requirePermissionPage(locals.user, ['CONTRACTORS_READ', 'CONTRACTORS_MANAGE'], url.pathname);
+	return { contractors: await contractorRows(), canManage: hasPermission(locals.user, 'CONTRACTORS_MANAGE') };
 };
 
 const Id = z.string().min(1).max(64);
@@ -24,7 +25,7 @@ const INVALID = 'Enter a name, a mobile number and how they agreed to texts.';
 
 export const actions: Actions = {
 	add: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_MANAGE').id;
 		const input = ContractorInput.safeParse(fields(await request.formData()));
 		if (!input.success) return fail(400, { message: INVALID });
 		const r = await addContractor(input.data, actor);
@@ -33,7 +34,7 @@ export const actions: Actions = {
 	},
 
 	edit: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_MANAGE').id;
 		const data = await request.formData();
 		const id = Id.safeParse(String(data.get('id') ?? ''));
 		const input = ContractorInput.safeParse(fields(data));
@@ -44,7 +45,7 @@ export const actions: Actions = {
 	},
 
 	remove: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_MANAGE').id;
 		const id = Id.safeParse(String((await request.formData()).get('id') ?? ''));
 		if (!id.success) return fail(400, { message: 'Pick a contractor.' });
 		const r = await removeContractor(id.data, actor);

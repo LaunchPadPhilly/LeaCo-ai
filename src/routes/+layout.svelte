@@ -27,7 +27,7 @@
 			{ href: '/map', label: 'Map', show: true },
 			// Dropbox files: contracts and correspondence, so only with the documents:read grant.
 			{ href: '/documents', label: 'Documents', show: user.scopes.includes('DOCUMENTS_READ') },
-			{ href: '/admin', label: 'Admin', show: user.isAdmin },
+			{ href: '/admin', label: 'Admin', show: user.canAdmin },
 			{ href: '/settings', label: 'Settings', show: true }
 		].filter((link) => link.show);
 	});

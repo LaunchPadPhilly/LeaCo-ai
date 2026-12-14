@@ -28,11 +28,18 @@
   (`src/lib/server/auth/loginPolicy.ts`). Removing a domain does not lock out people from it
   who already signed in: use **Remove user** on `/admin/users/[id]`, which marks the row
   `DISABLED` (refused at sign-in on every path and at every session lookup), deletes their
-  sessions, revokes their MCP tokens, scopes and admin role in one transaction
+  sessions, revokes their MCP tokens and scopes and removes them from every group in one transaction
   (`src/lib/server/userRemoval.ts`). Inviting the address again restores sign-in, with no
   access until granted.
 - Scope grants are explicit, auditable and revocable. Admin does **not** imply data
   access; an admin grants scopes to themself through the UI, leaving an audit event.
+- Site permissions (Admin screens, contractors, issues, the map, prospects) come **only** from
+  groups, never from a per-person grant and never from a data scope; groups never carry data
+  scopes. The protected Admin group can't be deleted, emptied, or lose Manage users / Manage
+  groups (application guards plus database triggers). `INITIAL_ADMIN_EMAIL` is a standing
+  break-glass: whoever holds that address rejoins the Admin group on sign-in if it has nobody
+  in it, so that secret value is as sensitive as an admin account. `GROUPS_MANAGE` can give any
+  permission and `AGENTS_MANAGE` can mint a token with any data scope: keep both in Admin.
 - An OAuth token's effective scope is recomputed on every request as the intersection of
   the token's scope and the user's *current* grants, so revocation is immediate.
 

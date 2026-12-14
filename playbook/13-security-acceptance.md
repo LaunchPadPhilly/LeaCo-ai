@@ -73,15 +73,17 @@ Do each and state the result in one line:
    returns 403 (`admin_access_denied` appears in activity).
 3. Grant that user `data:read`, connect an MCP client or use an agent token as them, then
    **revoke the scope**: the next tool call is refused. This proves live intersection.
-   Repeat granting the scope **only through a group** instead of directly, then remove the
-   user from the group: the next call from the same, non-reconnected client is refused the
-   same way (ADR 0002's single most important guarantee).
+   (Groups carry site permissions only, never data scopes, so this direct grant is the only
+   path to test.)
 4. `/admin?screen=agents`: create and revoke a token; activity shows
    `agent_token_created` and `agent_token_revoked`.
 5. Confirm the raw token was shown exactly once and cannot be viewed again.
-6. **Permission matrix** (ADR 0002): a member of `admin` reaches all five `/admin`
-   screens. A member of `program_staff` — which holds no `SitePermission` — gets 403 on
-   `/admin` entirely and produces `admin_access_denied`, the same as a user in no group.
+6. **Permission matrix** (ADR 0002): a member of Admin reaches all seven `/admin` screens. A
+   member of a group holding only Manage issues gets 403 on `/admin` and produces
+   `admin_access_denied`, the same as a user in no group, but can archive issues; nobody
+   without Text contractors sees "Send to contractor". As the only member of Admin, try to
+   remove yourself and to turn off its Manage groups: both refused, with
+   `protected_group_guard_blocked` in the activity log.
 
 **EVIDENCE 13.4** — six lines.
 **Accept when:** all six behave as stated.

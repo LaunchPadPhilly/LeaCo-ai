@@ -1,5 +1,6 @@
 import { prisma } from '$lib/server/prisma';
 import { unreadReplies } from '$lib/server/dispatch/jobs';
+import { canOpenAdmin, canSeeContractorThreads, permissionsOf } from '$lib/server/auth/guards';
 import type { LayoutServerLoad } from './$types';
 
 /** Open issues for the header's Issues badge (DESIGN.md direction A). A database hiccup hides the badge, never the page. */
@@ -21,16 +22,18 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		locals.user.mcpScopes.filter((grant) => grant.revokedAt === null).map((grant) => grant.scope)
 	);
 
-	const isAdmin = locals.user.roles.some((userRole) => userRole.role.name === 'ADMIN');
 	return {
 		user: {
 			email: locals.user.email,
 			displayName: locals.user.displayName,
-			isAdmin,
+			// Admin opens for anyone with the permission for one of its screens (guards.ts).
+			canAdmin: canOpenAdmin(locals.user),
+			permissions: permissionsOf(locals.user),
+			groups: locals.user.groupMemberships.map((m) => m.group.name),
 			scopes: [...activeScopes]
 		},
 		openIssues: await openIssueCount(),
-		// Contractor replies are admin-only, like the threads they come from.
-		newReplies: isAdmin ? await unreadReplies().catch(() => null) : null
+		// Contractor replies show only to people who can see the threads they come from.
+		newReplies: canSeeContractorThreads(locals.user) ? await unreadReplies().catch(() => null) : null
 	};
 };

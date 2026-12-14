@@ -1,20 +1,22 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
-import { hasGrantedScope, isAdmin, requireAdminApi } from '$lib/server/auth/guards';
+import { canSeeContractorThreads, hasGrantedScope, hasPermission, hasSomePermission, requirePermissionApi } from '$lib/server/auth/guards';
 import { issueLease, locations } from '$lib/leaco/issues/locations';
 import { PROPERTIES } from '$lib/leaco/ops/properties';
 import { readLiveSnapshot } from '$lib/server/leaco/amplifiedSync';
 import { ArchiveInput, archiveIssue, bringBack, listIssues, markContractorSent, refreshIssues } from '$lib/server/leaco/issues';
 import { fixedLines } from '$lib/leaco/dispatch/message';
 import { draftDescription, draftingConfigured } from '$lib/server/dispatch/draft';
-import { type ContractorOption, DispatchInput, factsForIssue, listContractors, markSeen, sendDispatch, setReport, type Thread, threadsFor } from '$lib/server/dispatch/jobs';
+import { AssignInput, assignedTo, assignJob, type ContractorOption, factsForIssue, listContractors, markSeen, setReport, type Thread, threadsFor } from '$lib/server/dispatch/jobs';
+import { MAX_TRIP } from '$lib/leaco/dispatch/assign';
 import { textingTrial } from '$lib/server/settings';
 import { textingConfigured } from '$lib/server/sms/twilio';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Issues (direction A phase 2). Everyone signed in can see them; only admins change their
- * status (owner decision A3). Actions re-check the admin role and validate input with Zod.
+ * Issues (direction A phase 2). Everyone signed in can see them. Changing their status needs
+ * Manage issues; texting contractors needs Text contractors; the text threads need See or Text
+ * contractors (site permissions, guards.ts). Actions re-check and validate input with Zod.
  */
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (!locals.user) throw redirect(303, `/api/auth/google/login?redirectTo=${encodeURIComponent(url.pathname + url.search)}`);
@@ -33,21 +35,31 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		const lease = issueLease(r.assetKey, snapshot);
 		return { ...r, lease, property: r.property ?? (lease ? (leaseProperty.get(lease) ?? null) : null) };
 	});
-	const canChange = isAdmin(locals.user);
-	// Text threads carry contractors' phone numbers: admins only. A database problem hides them, not the page.
-	const [threads, contractors]: [Record<string, Thread[]>, ContractorOption[]] = canChange
-		? await Promise.all([threadsFor(issues.map((i) => i.id)).catch(() => ({})), listContractors().catch(() => [])])
-		: [{}, []];
+	const canChange = hasPermission(locals.user, 'ISSUES_MANAGE');
+	const canText = hasPermission(locals.user, 'CONTRACTORS_TEXT');
+	const canSeeThreads = canSeeContractorThreads(locals.user);
+	// Text threads and the contractor list carry phone numbers, so only for those permissions. A
+	// database problem hides them, not the page.
+	const [threads, contractors, assigned]: [Record<string, Thread[]>, ContractorOption[], Awaited<ReturnType<typeof assignedTo>>] = await Promise.all([
+		canSeeThreads ? threadsFor(issues.map((i) => i.id)).catch(() => ({})) : {},
+		canText ? listContractors().catch(() => []) : [],
+		// Who each contractor-sent issue went to ("Assigned to …"): contractor names, like the threads.
+		canSeeThreads ? assignedTo(issues.filter((i) => i.status === 'CONTRACTOR_SENT').map((i) => i.id)).catch(() => ({})) : {}
+	]);
 	return {
 		issues,
 		rules,
 		locations: locations(snapshot, issues),
 		canChange,
+		canText,
+		canSeeThreads,
+		canSeeContractors: hasSomePermission(locals.user, ['CONTRACTORS_READ', 'CONTRACTORS_MANAGE']),
 		// State notices link to their files on the Documents tab, which needs the documents grant.
 		canReadDocs: hasGrantedScope(locals.user, 'DOCUMENTS_READ'),
 		threads,
 		contractors,
-		texting: { sms: textingConfigured(), claude: draftingConfigured(), trial: canChange && (await textingTrial()) }
+		assigned,
+		texting: { sms: textingConfigured(), claude: draftingConfigured(), trial: canText && (await textingTrial()) }
 	};
 };
 
@@ -61,36 +73,52 @@ const ids = (data: FormData) =>
 const issueId = (data: FormData) => z.string().min(1).max(64).safeParse(String(data.get('id') ?? ''));
 
 export const actions: Actions = {
-	/** Text contractor: the description drafted by Claude (or the fixed template), and the lines code adds after it. */
+	/**
+	 * Assign panel: the message drafted by Claude (or the fixed wording) for the issue, or for
+	 * several on one trip (`id` repeated, the panel's issue first), and the lines code adds after it.
+	 */
 	draft: async ({ request, locals }) => {
-		requireAdminApi(locals.user);
-		const id = issueId(await request.formData());
-		if (!id.success) return fail(400, { message: 'Pick an issue.' });
-		const facts = await factsForIssue(id.data);
-		if (!facts) return fail(404, { message: 'That issue no longer exists.' });
+		requirePermissionApi(locals.user, 'CONTRACTORS_TEXT');
+		const parsed = z.array(z.string().min(1).max(64)).min(1).max(MAX_TRIP).safeParse((await request.formData()).getAll('id').map(String));
+		if (!parsed.success) return fail(400, { message: 'Pick an issue.' });
+		const facts = (await Promise.all(parsed.data.map(factsForIssue))).filter((f) => f !== null);
+		if (facts.length !== parsed.data.length) return fail(404, { message: 'An issue you picked no longer exists. Reload the page.' });
 		const draft = await draftDescription(facts);
-		return { draft: { issueId: id.data, text: draft.text, byClaude: draft.byClaude, fixed: fixedLines(facts.location) } };
+		return { draft: { issueIds: parsed.data, text: draft.text, byClaude: draft.byClaude, fixed: fixedLines(facts[0].location) } };
 	},
 
-	/** Text contractor: send it, file the job, and mark the issue contractor sent. */
-	text: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+	/**
+	 * Assign: the issue (and any added to the same trip) goes to one contractor, needed today,
+	 * tomorrow or this week; texted (`text=true`) or recorded without a text. Marks each issue
+	 * contractor sent.
+	 */
+	assign: async ({ request, locals }) => {
+		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_TEXT').id;
 		const data = await request.formData();
-		const field = (k: string) => (data.get(k) == null ? undefined : String(data.get(k)));
-		const input = DispatchInput.safeParse(
+		const field = (k: string) => (data.get(k) == null || data.get(k) === '' ? undefined : String(data.get(k)));
+		const base = { issueIds: data.getAll('id').map(String), need: field('need'), text: field('text') === 'true', description: field('description') };
+		const input = AssignInput.safeParse(
 			field('contractorId')
-				? { issueId: field('id'), description: field('description'), contractorId: field('contractorId') }
-				: { issueId: field('id'), description: field('description'), name: field('name'), company: field('company'), phone: field('phone'), consent: field('consent') }
+				? { ...base, contractorId: field('contractorId') }
+				: { ...base, name: field('name'), company: field('company'), phone: field('phone'), consent: field('consent') }
 		);
-		if (!input.success) return fail(400, { message: 'Pick a contractor, or enter their name, mobile number and how they agreed to texts. The message can be up to 600 characters.' });
-		const r = await sendDispatch(input.data, actor);
+		if (!input.success) {
+			return fail(400, { message: 'Pick a contractor (or enter their name, mobile number and how they agreed to texts) and when it’s needed. The message can be up to 600 characters.' });
+		}
+		const r = await assignJob(input.data, actor);
 		if (!r.ok) return fail(409, { message: r.message });
-		return { done: 'Texted. Their reply will show on this issue under Contractor sent.' };
+		const n = input.data.issueIds.length;
+		const what = n === 1 ? 'Assigned' : `${n} issues assigned`;
+		return {
+			done: input.data.text
+				? `${what} to ${r.contractor} and texted. Their reply will show on ${n === 1 ? 'the issue' : 'each issue'} under Contractor sent.`
+				: `${what} to ${r.contractor}, without a text.`
+		};
 	},
 
-	/** An admin opened an issue's text thread. */
+	/** Someone opened an issue's text thread. */
 	seen: async ({ request, locals }) => {
-		requireAdminApi(locals.user);
+		requirePermissionApi(locals.user, ['CONTRACTORS_READ', 'CONTRACTORS_TEXT']);
 		const id = issueId(await request.formData());
 		if (id.success) await markSeen(id.data);
 		return { seen: true };
@@ -98,7 +126,7 @@ export const actions: Actions = {
 
 	/** Make a reply the job's repair report. */
 	report: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_TEXT').id;
 		const id = issueId(await request.formData());
 		if (!id.success) return fail(400, { message: 'Pick a reply.' });
 		const r = await setReport(id.data, actor);
@@ -107,7 +135,7 @@ export const actions: Actions = {
 	},
 
 	contractor: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, ['ISSUES_MANAGE', 'CONTRACTORS_TEXT']).id;
 		const data = await request.formData();
 		const parsed = ids(data);
 		if (!parsed.success) return fail(400, { message: 'Pick at least one issue.' });
@@ -120,7 +148,7 @@ export const actions: Actions = {
 	},
 
 	archive: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, 'ISSUES_MANAGE').id;
 		const data = await request.formData();
 		const parsed = ids(data);
 		if (!parsed.success) return fail(400, { message: 'Pick at least one issue.' });
@@ -139,7 +167,7 @@ export const actions: Actions = {
 	},
 
 	back: async ({ request, locals }) => {
-		const actor = requireAdminApi(locals.user).id;
+		const actor = requirePermissionApi(locals.user, 'ISSUES_MANAGE').id;
 		const parsed = ids(await request.formData());
 		if (!parsed.success) return fail(400, { message: 'Pick at least one issue.' });
 		for (const id of parsed.data) {

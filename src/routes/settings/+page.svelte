@@ -161,7 +161,7 @@
 					<h2 id="profile-name">{user?.displayName ?? user?.email}</h2>
 					<p class="muted">{user?.email}</p>
 				</div>
-				{#if user?.isAdmin}<span class="chip">Admin</span>{/if}
+				{#each user?.groups ?? [] as g (g)}<span class="chip">{g}</span>{/each}
 			</div>
 			<p class="muted">Your name and email come from your Google Workspace account and can’t be changed here.</p>
 		</section>

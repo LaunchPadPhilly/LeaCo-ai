@@ -6,7 +6,7 @@ import { dailyStatus, lastDays } from '$lib/leaco/wells/history';
 import { byName, wellRows } from '$lib/leaco/wells/list';
 import { pumperNotes } from '$lib/leaco/wells/notes';
 import { GROUPS } from '$lib/leaco/documents/library';
-import { hasGrantedScope, isAdmin } from '$lib/server/auth/guards';
+import { hasGrantedScope, hasPermission } from '$lib/server/auth/guards';
 import type { Brief } from '$lib/leaco/documents/brief';
 import { briefsFor } from '$lib/server/leaco/documentBriefs';
 import { documentsForWell } from '$lib/server/leaco/documentLibrary';
@@ -157,7 +157,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	return {
 		key,
 		now,
-		canChange: isAdmin(locals.user),
+		canChange: hasPermission(locals.user, 'ISSUES_MANAGE'),
 		syncedAt: snap?.syncedAt ?? null,
 		mode: ops?.mode ?? null,
 		row: { name: row.name, kind, state: row.state, lease: row.lease, area: row.area, property: PROPERTIES[row.area].name, value: row.value, checkIn: row.checkIn, checkInSource: row.checkInSource, dormantDays: row.dormantDays },
