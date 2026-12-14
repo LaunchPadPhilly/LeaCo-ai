@@ -11,10 +11,13 @@ import type { Brief } from '$lib/leaco/documents/brief';
 import { briefsFor } from '$lib/server/leaco/documentBriefs';
 import { documentsForWell } from '$lib/server/leaco/documentLibrary';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
-import { dormantNow, issuesForAsset, refreshIssues } from '$lib/server/leaco/issues';
+import { dormantNow, issuesForAsset, loadRules, refreshIssues } from '$lib/server/leaco/issues';
 import { statusHistory } from '$lib/server/leaco/statusHistory';
 import { notesForWell } from '$lib/server/leaco/wellNotes';
 import { complianceForWell } from '$lib/server/leaco/wellTests';
+import { permitLimits } from '$lib/server/leaco/wellPermits';
+import { mitDue } from '$lib/leaco/wells/tests';
+import { overLimit } from '$lib/leaco/wells/permits';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -47,14 +50,17 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const since30 = now - 30 * 86_400_000;
 	// Dropbox files about this well, only for people granted documents:read (as on /documents).
 	const canReadDocs = hasGrantedScope(locals.user, 'DOCUMENTS_READ');
-	const [events, issues, files, noteHistory, compliance] = await Promise.all([
+	const [events, issues, files, noteHistory, compliance, permits, rules] = await Promise.all([
 		statusHistory(key, new Date(Math.min(Date.parse(`${days[0]}T00:00:00Z`), since30))).catch(() => []),
 		issuesForAsset(key).catch(() => []),
 		canReadDocs ? documentsForWell(key).catch(() => null) : Promise.resolve(null),
 		// Every pumper note Amplified holds for the well (it keeps the history; nothing is stored here).
 		live ? notesForWell(live.customerAssetId) : Promise.resolve(null),
 		// Last pressure tests (read from the test files in the background) and state notices.
-		complianceForWell(key, now)
+		complianceForWell(key, now),
+		// Permitted injection pressure (read from the injection orders in the background).
+		permitLimits().catch(() => null),
+		loadRules().catch(() => null)
 	]);
 	const pumper = pumperNotes(
 		noteHistory,
@@ -208,6 +214,22 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		// they were read from are named and linked only with documents:read.
 		compliance: {
 			...compliance,
+			// The five-year MIT applies to injectors (19.15.26.11 NMAC); producers get none.
+			mit: kind === 'injector' ? ((m) => ('file' in m ? { ...m, file: canReadDocs ? m.file : null } : m))(mitDue(compliance.tests, now, rules?.mit_due.threshold ?? undefined)) : null,
+			permit:
+				kind === 'injector' && permits
+					? (() => {
+							const limit = permits.byWell.get(key) ?? null;
+							const near = limit && live ? overLimit(live, limit, rules?.injector_over_permit.threshold ?? undefined) : null;
+							return {
+								limit: limit ? { ...limit, file: canReadDocs ? limit.file : null } : null,
+								near: near ? { share: near.share, psi: near.psi, over: near.psi > (limit?.maxPsi ?? Infinity) } : null,
+								unread: permits.unread,
+								files: permits.files,
+								reading: permits.reading
+							};
+						})()
+					: null,
 			tests: {
 				latest: compliance.tests.latest.map((t) => ({ ...t, file: canReadDocs ? t.file : null })),
 				history: compliance.tests.history.map((t) => ({ ...t, file: canReadDocs ? t.file : null, files: canReadDocs ? t.files : [] }))
@@ -220,3 +242,4 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		map: { width: MAP_W, height: MAP_H, points }
 	};
 };
+

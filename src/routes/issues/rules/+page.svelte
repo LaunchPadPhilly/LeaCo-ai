@@ -30,13 +30,15 @@
 		report_late: 'REPORT_LATE',
 		oil_spike: 'OIL_SPIKE',
 		tank_overfull: 'TANK_OVERFULL',
-		violation_notice: 'VIOLATION'
+		violation_notice: 'VIOLATION',
+		mit_due: 'MIT_DUE',
+		injector_over_permit: 'OVER_PERMIT'
 	};
 	const groups = [
 		{ key: 'wells', title: 'Producing wells · from Amplified' },
 		{ key: 'injectors', title: 'Injectors and water · from the daily reports' },
 		{ key: 'production', title: 'Production and tanks · from Amplified' },
-		{ key: 'state', title: 'State notices · from the Dropbox documents' }
+		{ key: 'state', title: 'State notices and tests · from the Dropbox documents' }
 	] as const;
 	const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(data.rules));
 	let busy = $state(false);

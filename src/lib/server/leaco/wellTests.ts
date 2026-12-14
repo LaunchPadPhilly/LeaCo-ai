@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { wellMatchers, wellsInPath } from '$lib/leaco/documents/library';
 import { summaryVersion } from '$lib/leaco/documents/summary';
-import { TEST_SCHEMA, TEST_SYSTEM, TestOutput, testInput, testIsFor, wellNotices, wellTests, type FileTest, type ReadTest, type WellNotice, type WellTests } from '$lib/leaco/wells/tests';
+import { mitDue, TEST_SCHEMA, TEST_SYSTEM, TestOutput, testInput, testIsFor, wellNotices, wellTests, type FileTest, type MitDue, type ReadTest, type WellNotice, type WellTests } from '$lib/leaco/wells/tests';
 import { LIVE_STALE_MS } from '$lib/leaco/ops/live';
 import { loadLibrary } from '$lib/server/leaco/documentLibrary';
 import { loadNotices } from '$lib/server/leaco/violationNotices';
@@ -189,23 +189,47 @@ export async function complianceForWell(key: string, now: number): Promise<WellC
 }
 
 async function testsFor(key: string): Promise<{ tests: WellTests; unread: number; files: number }> {
-	const docs = (await loadLibrary()).filter((d) => d.group === 'tests' && d.extraction === 'OK' && d.wells.includes(key));
-	if (!docs.length) return { tests: wellTests([]), unread: 0, files: 0 };
+	const { tests, unread, files } = await storedTests((d) => d.wells.includes(key));
+	return { tests: wellTests(tests.get(key) ?? []), unread: unread.get(key) ?? 0, files: files.get(key) ?? 0 };
+}
+
+/**
+ * The tests stored for the test files `pick` keeps, by well key, with how many files each well
+ * has and how many are not read yet. Throws if the database can't be read.
+ */
+async function storedTests(pick: (d: { wells: string[] }) => boolean): Promise<{ tests: Map<string, FileTest[]>; unread: Map<string, number>; files: Map<string, number> }> {
+	const docs = (await loadLibrary()).filter((d) => d.group === 'tests' && d.extraction === 'OK' && d.wells.length && pick(d));
+	const tests = new Map<string, FileTest[]>();
+	const unread = new Map<string, number>();
+	const files = new Map<string, number>();
+	if (!docs.length) return { tests, unread, files };
 	const rows = await prisma.document.findMany({
 		where: { id: { in: docs.map((d) => d.id) } },
 		select: { id: true, name: true, contentHash: true, updatedAt: true, testRead: { select: { version: true, tests: true } } }
 	});
 	const wellsOf = new Map(docs.map((d) => [d.id, d.wells]));
-	const found: FileTest[] = [];
-	let unread = 0;
+	const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
 	for (const r of rows) {
+		const wells = wellsOf.get(r.id) ?? [];
+		for (const k of wells) bump(files, k);
 		if (!r.testRead || r.testRead.version !== summaryVersion(r)) {
-			unread++;
+			for (const k of wells) bump(unread, k);
 			continue;
 		}
 		for (const t of r.testRead.tests as ReadTest[]) {
-			if (testIsFor(t, key, wellsOf.get(r.id) ?? [], names)) found.push({ ...t, file: { id: r.id, name: r.name } });
+			for (const k of wells) {
+				if (testIsFor(t, k, wells, names)) tests.set(k, [...(tests.get(k) ?? []), { ...t, file: { id: r.id, name: r.name } }]);
+			}
 		}
 	}
-	return { tests: wellTests(found), unread, files: docs.length };
+	return { tests, unread, files };
 }
+
+/** Every well's next MIT, from the stored tests (MitDue in `src/lib/leaco/wells/tests.ts`). Throws if the database can't be read. */
+export async function mitDueAll(now: number, soonDays?: number): Promise<Map<string, MitDue>> {
+	const { tests } = await storedTests(() => true);
+	const out = new Map<string, MitDue>();
+	for (const [key, list] of tests) out.set(key, mitDue(wellTests(list), now, soonDays));
+	return out;
+}
+

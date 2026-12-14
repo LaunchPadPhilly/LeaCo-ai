@@ -1,50 +1,55 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import LandPreviewMap from '$lib/components/ops/map/LandPreviewMap.svelte';
-	import { changedSources, type MapPreview } from '$lib/leaco/ops/landDiff';
+	import { changedSourcesMany, type MapPreview } from '$lib/leaco/ops/landDiff';
 
 	/**
-	 * Admin → Map: what adding one file (or folder) to the map, or taking one listed entry off,
-	 * would change, drawn on a map and in plain lines, with the button that saves it. Nothing is
-	 * saved until that button; the change goes through the same setMapSources action as the list.
+	 * Admin → Map: what adding files (or folders) to the map, or taking listed entries off, would
+	 * change, drawn on a map and in plain lines, with the button that saves it. One file, or the
+	 * files ticked in the list, all in one change. Nothing is saved until that button; the change
+	 * goes through the same setMapSources action as the list.
 	 */
 	type FileInfo = { modifiedAt: string | null; firstSeenAt: string; shapes: number; places: number } | null;
 	/** Claude's suggestion for this file, when it made one (Admin → Map's Suggested list). */
 	type Suggestion = { label: string; property: string | null; reason: string } | null;
 	let {
-		path,
+		paths,
 		op,
 		sources,
 		file,
 		suggestion = null,
 		unsaved,
 		onclose
-	}: { path: string; op: 'add' | 'remove'; sources: string[]; file: FileInfo; suggestion?: Suggestion; unsaved: boolean; onclose: () => void } = $props();
+	}: { paths: string[]; op: 'add' | 'remove'; sources: string[]; file: FileInfo; suggestion?: Suggestion; unsaved: boolean; onclose: () => void } = $props();
 
 	let preview = $state<MapPreview | null>(null);
 	let failed = $state<string | null>(null);
 	let busy = $state(false);
 
+	const key = $derived(`${op}:${paths.join('\n')}`);
 	$effect(() => {
-		const want = `${op}:${path}`;
+		const want = key;
 		preview = null;
 		failed = null;
-		const q = new URLSearchParams({ path, op });
+		const q = new URLSearchParams({ op });
+		for (const p of paths) q.append('path', p);
 		fetch(`/admin/map/preview?${q}`)
 			.then(async (res) => {
 				const body = await res.json().catch(() => null);
-				if (`${op}:${path}` !== want) return; // moved on to another file meanwhile
+				if (key !== want) return; // moved on to other files meanwhile
 				if (!res.ok) failed = (body && typeof body.message === 'string' && body.message) || 'Couldn’t work out the change.';
 				else preview = body as MapPreview;
 			})
 			.catch(() => {
-				if (`${op}:${path}` === want) failed = 'Couldn’t reach the server. Try again.';
+				if (key === want) failed = 'Couldn’t reach the server. Try again.';
 			});
 	});
 
-	const next = $derived(changedSources(sources, path, op).join('\n'));
-	const name = $derived(path.split('/').pop() ?? path);
-	const folder = $derived(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+	const next = $derived(changedSourcesMany(sources, paths, op).join('\n'));
+	const many = $derived(paths.length > 1);
+	const nameOf = (p: string) => p.split('/').pop() ?? p;
+	const name = $derived(nameOf(paths[0] ?? ''));
+	const folder = $derived(paths[0]?.includes('/') ? paths[0].slice(0, paths[0].lastIndexOf('/')) : '');
 	const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'not known');
 </script>
 
@@ -53,9 +58,15 @@
 <aside class="panel" aria-labelledby="mp-title">
 	<div class="phead">
 		<div>
-			<h2 id="mp-title">{op === 'add' ? 'Add to the map?' : 'Take off the map?'}</h2>
-			<p class="file"><b>{name}</b>{#if folder}<span class="small">{folder}</span>{/if}</p>
-			{#if file}
+			<h2 id="mp-title">{op === 'add' ? (many ? `Add ${paths.length} files to the map?` : 'Add to the map?') : many ? `Take ${paths.length} files off the map?` : 'Take off the map?'}</h2>
+			{#if many}
+				<ul class="files">
+					{#each paths as p (p)}<li title={p}>{nameOf(p)}</li>{/each}
+				</ul>
+			{:else}
+				<p class="file"><b>{name}</b>{#if folder}<span class="small">{folder}</span>{/if}</p>
+			{/if}
+			{#if file && !many}
 				<p class="small">
 					Changed in Dropbox {day(file.modifiedAt)} · first synced {day(file.firstSeenAt)} · {file.shapes}
 					{file.shapes === 1 ? 'outline or line' : 'outlines and lines'}, {file.places} placemarks
@@ -67,7 +78,7 @@
 		</button>
 	</div>
 
-	{#if suggestion}
+	{#if suggestion && !many}
 		<p class="claude"><b>Claude: {suggestion.label}{suggestion.property ? ` · ${suggestion.property}` : ''}.</b> {suggestion.reason}</p>
 	{/if}
 
@@ -82,8 +93,10 @@
 			{#if preview.noChange}
 				<p class="nochange">
 					Nothing on the map changes. {preview.own.length
-						? 'Every shape in it is already drawn from another listed file that is newer or says better where it belongs.'
-						: 'It holds no land the map can place.'}
+						? `Every shape in ${many ? 'them' : 'it'} is already drawn from another listed file that is newer or says better where it belongs.`
+						: many
+							? 'They hold no land the map can place.'
+							: 'It holds no land the map can place.'}
 				</p>
 			{:else}
 				<ul class="what">
@@ -116,7 +129,7 @@
 		}}
 	>
 		<input type="hidden" name="sources" value={next} />
-		<button type="submit" class="btn primary" disabled={busy || !preview}>{op === 'add' ? 'Add to map' : 'Take off map'}</button>
+		<button type="submit" class="btn primary" disabled={busy || !preview}>{op === 'add' ? (many ? `Add ${paths.length} to map` : 'Add to map') : many ? `Take ${paths.length} off map` : 'Take off map'}</button>
 		<button type="button" class="btn" onclick={onclose}>Cancel</button>
 	</form>
 </aside>
@@ -176,6 +189,17 @@
 
 	.file .small {
 		display: block;
+	}
+
+	.files {
+		display: grid;
+		gap: 2px;
+		max-height: 120px;
+		overflow-y: auto;
+		margin: 6px 0 0;
+		padding-left: 18px;
+		font-size: 13.5px;
+		overflow-wrap: anywhere;
 	}
 
 	.small {

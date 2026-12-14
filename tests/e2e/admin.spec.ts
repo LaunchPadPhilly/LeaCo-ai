@@ -186,3 +186,59 @@ test('Admin → Map lists Claude’s suggestions; Ignore and Undo move one aside
 	await panel.getByRole('button', { name: 'Cancel' }).click();
 	expect(errors).toEqual([]);
 });
+
+test('Admin → Map filters, groups and previews ticked files together, without saving', async ({ page, context }, info) => {
+	await context.clearCookies();
+	await context.addCookies([{ name: COOKIE_NAME, value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	page.on('console', (m) => {
+		if (m.type() === 'error' && !/favicon|nationalmap\.gov/i.test(m.text())) errors.push(m.text());
+	});
+
+	await page.goto('/admin?screen=map');
+	await page.waitForLoadState('networkidle');
+	const tabs = page.getByRole('group', { name: 'Show' });
+	const list = page.getByRole('region', { name: 'Map files' });
+	const listBefore = await page.locator('#map-sources').inputValue();
+
+	// Whichever tab has a file that can be ticked: not on the map (add) or listed on it (take off).
+	const selectAll = list.getByRole('checkbox', { name: /^Select all \d+ files? shown$/ });
+	let found = false;
+	for (const name of [/^Not on the map/, /^On the map/]) {
+		await tabs.getByRole('button', { name }).click();
+		if (await selectAll.count()) {
+			found = true;
+			break;
+		}
+	}
+	test.skip(!found, 'No map files that can be ticked in this local database.');
+
+	// Grouping and a kind filter: the chip names the filter, and clearing brings the list back.
+	await list.getByRole('combobox', { name: 'Group by' }).selectOption('property');
+	const kind = list.getByRole('combobox', { name: 'Kind of land' });
+	const kinds = await kind.locator('option').allTextContents();
+	if (kinds.length > 1) {
+		await kind.selectOption({ label: kinds[1] });
+		await expect(list.getByRole('button', { name: `Remove filter ${kinds[1]}` })).toBeVisible();
+		await list.getByRole('button', { name: 'Clear filters' }).click();
+		await expect(list.getByRole('button', { name: `Remove filter ${kinds[1]}` })).toHaveCount(0);
+	}
+
+	await selectAll.check();
+	const bar = page.getByRole('region', { name: 'Selected files' });
+	await expect(bar).toBeVisible();
+	await bar.getByRole('button', { name: /^Preview (adding|taking) \d+/ }).click();
+	const panel = page.getByRole('complementary', { name: /(Add|Take) .*the map\?$/ });
+	await expect(panel.getByRole('heading', { name: 'What changes' })).toBeVisible({ timeout: 15_000 });
+	await page.screenshot({ path: `.playwright/screenshots/${info.project.name}-56-admin-map-selected.png`, fullPage: false });
+
+	// Cancel saves nothing; clearing the selection hides the bar.
+	await panel.getByRole('button', { name: 'Cancel' }).click();
+	await expect(panel).toBeHidden();
+	await bar.getByRole('button', { name: 'Clear selection' }).click();
+	await expect(bar).toBeHidden();
+	await page.reload();
+	await expect(page.locator('#map-sources')).toHaveValue(listBefore);
+	expect(errors).toEqual([]);
+});

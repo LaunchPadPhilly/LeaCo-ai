@@ -149,10 +149,20 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 		const parts: string[] = [];
 		const newest = [...comp.tests.latest].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
 		if (newest?.date) parts.push(`Last tested ${shortDate(newest.date)}`);
+		const m = comp.mit;
+		if (m?.state === 'failed') parts.push('MIT failed: retest needed');
+		else if (m && m.state !== 'none') parts.push(m.state === 'overdue' ? `MIT overdue since ${shortDate(m.due)}` : `Next MIT ${shortDate(m.due)}`);
 		if (comp.notices) parts.push(openNotices.length ? `${openNotices.length} notice${openNotices.length === 1 ? '' : 's'} not answered` : comp.notices.length ? 'Notices answered' : 'No state notices');
 		return parts.join(' · ') || 'No tests on file';
 	});
-	const complianceTone = $derived(comp.tests.latest.some((t) => t.result === 'failed') || openNotices.length ? 'tone-danger' : '');
+	const complianceTone = $derived(
+		comp.tests.latest.some((t) => t.result === 'failed') || openNotices.length || comp.mit?.state === 'overdue' || comp.permit?.near?.over
+			? 'tone-danger'
+			: comp.mit?.state === 'soon' || comp.permit?.near
+				? 'tone-warn'
+				: ''
+	);
+	const psi = (v: number) => `${Math.round(v).toLocaleString('en-US')} psi`;
 	const readingsSub = $derived(
 		isInjector
 			? `Injection ${num(data.live?.injectionPressure, ' psi')} · as of ${checkInText(data.live?.injectionPressureAt ?? null, data.now)}`
@@ -314,6 +324,48 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 								{/if}
 							</div>
 						{/each}
+						{#if comp.mit}
+							{@const m = comp.mit}
+							<div class="test">
+								<span class="lbl strong">Next MIT due</span>
+								{#if m.state === 'none'}
+									<b class="dim">No MIT on file</b>
+									<p>The state requires one at least every 5 years; the date counts from the last MIT on file.</p>
+								{:else if m.state === 'failed'}
+									<b class="ops-num tone-danger">Retest needed</b>
+									<p>The last MIT, on {shortDate(m.last)}, failed. The injector needs repair and a passing retest, approved by the state, before it injects again.</p>
+								{:else}
+									<b class="ops-num" class:tone-danger={m.state === 'overdue'}>{shortDate(m.due)}</b>
+									<span class="result tone-{m.state === 'overdue' ? 'danger' : m.state === 'soon' ? 'warn' : 'good'}"
+										>{m.state === 'overdue' ? `Overdue by ${-m.days} day${m.days === -1 ? '' : 's'}` : m.state === 'soon' ? `In ${m.days} day${m.days === 1 ? '' : 's'}` : 'On schedule'}</span
+									>
+									<p>Every 5 years by state rule (19.15.26.11 NMAC), counted from the last MIT on {shortDate(m.last)}{m.result === 'unknown' ? ', whose result isn’t in the file' : ''}.</p>
+								{/if}
+							</div>
+						{/if}
+						{#if comp.permit}
+							{@const p = comp.permit}
+							<div class="test">
+								<span class="lbl strong">Permitted injection pressure</span>
+								{#if p.limit}
+									<b class="ops-num">{psi(p.limit.maxPsi)} max</b>
+									{#if p.near}
+										<span class="result tone-{p.near.over ? 'danger' : 'warn'}">{p.near.over ? `Above it: ${psi(p.near.psi)}` : `At ${p.near.share}%: ${psi(p.near.psi)}`}</span>
+									{/if}
+									<p>{[p.limit.basis, p.limit.order, p.limit.date ? `signed ${shortDate(p.limit.date)}` : null].filter(Boolean).join(' · ') || 'From the injection order on file.'}</p>
+									{#if p.limit.file}<a class="lbl src" href="/documents/{p.limit.file.id}">{p.limit.file.name}</a>{/if}
+								{:else if !p.reading && p.files}
+									<b class="dim">Not read yet</b>
+									<p>{p.files} permit file{p.files === 1 ? ' is' : 's are'} on file, but permits aren’t read on this site yet.</p>
+								{:else if p.unread}
+									<b class="dim">Still reading</b>
+									<p>Reading {p.unread} of {p.files} permit files; the limit shows up once its order is read.</p>
+								{:else}
+									<b class="dim">None on file</b>
+									<p>No injection order in LeaCo’s Dropbox gives this injector’s limit.</p>
+								{/if}
+							</div>
+						{/if}
 					</div>
 					{#if !comp.reading && comp.files}
 						<p class="lbl">{comp.files} test file{comp.files === 1 ? '' : 's'} name this well, but test files aren’t read on this site yet.</p>

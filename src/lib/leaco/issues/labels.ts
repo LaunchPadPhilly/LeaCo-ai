@@ -15,11 +15,13 @@ export const KIND_LABEL: Record<IssueKind, string> = {
 	NOTE_CONFLICT: 'Running against note',
 	OIL_SPIKE: 'Oil spike',
 	TANK_OVERFULL: 'Tank overfull',
-	VIOLATION: 'State notice'
+	VIOLATION: 'State notice',
+	MIT_DUE: 'MIT due',
+	OVER_PERMIT: 'Over permit pressure'
 };
 
 /** Kinds about injectors, for the Issues page's "Injectors" filter. */
-export const INJECTOR_KINDS: ReadonlySet<IssueKind> = new Set(['STUCK', 'UNDER_CAPACITY', 'NO_VOLUME', 'BAD_GAUGE']);
+export const INJECTOR_KINDS: ReadonlySet<IssueKind> = new Set(['STUCK', 'UNDER_CAPACITY', 'NO_VOLUME', 'BAD_GAUGE', 'OVER_PERMIT']);
 
 /** Kinds about a lease's production or its tanks, for the Issues page's "Production and tanks" filter. */
 export const PRODUCTION_KINDS: ReadonlySet<IssueKind> = new Set(['OIL_SPIKE', 'TANK_OVERFULL', 'WATER_DROP']);
@@ -43,7 +45,9 @@ export const KIND_GLYPH: Record<IssueKind, { mark: string; tone: 'danger' | 'war
 	NOTE_CONFLICT: { mark: '!', tone: 'danger', shape: 'circle' },
 	OIL_SPIKE: { mark: '▲', tone: 'warn', shape: 'square' },
 	TANK_OVERFULL: { mark: '?', tone: 'offline', shape: 'square' },
-	VIOLATION: { mark: '§', tone: 'danger', shape: 'square' }
+	VIOLATION: { mark: '§', tone: 'danger', shape: 'square' },
+	MIT_DUE: { mark: '§', tone: 'warn', shape: 'square' },
+	OVER_PERMIT: { mark: '▲', tone: 'danger', shape: 'square' }
 };
 
 export const STATUS_LABEL = {

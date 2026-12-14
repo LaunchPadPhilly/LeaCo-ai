@@ -7,19 +7,21 @@ import { startAmplifiedSchedule } from '$lib/server/leaco/amplifiedSync';
 import { startDocumentBriefs } from '$lib/server/leaco/documentBriefs';
 import { refreshIssues } from '$lib/server/leaco/issues';
 import { startMapSuggestSchedule } from '$lib/server/leaco/mapSuggest';
+import { startPermitReading } from '$lib/server/leaco/wellPermits';
 import { startWellTestReading } from '$lib/server/leaco/wellTests';
 
 /**
  * Runs once per server process: start the 15-min Amplified refresh for the dashboard, and
  * check issues on the same beat (a minute later, so it reads the fresh copy). Issue durations
- * ("idle for 24 h") count from these checks as well as from page loads. Pressure-test files are read
- * for the well page on the same beat, and Claude's map file suggestions for Admin → Map run every
+ * ("idle for 24 h") count from these checks as well as from page loads. Pressure-test and permit
+ * files are read for the well page and the MIT and permit-pressure issue rules on the same beat, and Claude's map file suggestions for Admin → Map run every
  * 15 min, as do the short file descriptions under each file name on the Documents pages (all
- * three only with ANTHROPIC_API_KEY).
+ * only with ANTHROPIC_API_KEY).
  */
 export const init: ServerInit = () => {
 	startAmplifiedSchedule();
 	startWellTestReading();
+	startPermitReading();
 	startMapSuggestSchedule();
 	startDocumentBriefs();
 	setTimeout(() => {

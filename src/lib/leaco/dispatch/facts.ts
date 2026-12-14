@@ -41,7 +41,9 @@ export const KIND_RULE: Record<IssueKind, RuleKey> = {
 	NOTE_CONFLICT: 'well_note_conflict',
 	OIL_SPIKE: 'oil_spike',
 	TANK_OVERFULL: 'tank_overfull',
-	VIOLATION: 'violation_notice'
+	VIOLATION: 'violation_notice',
+	MIT_DUE: 'mit_due',
+	OVER_PERMIT: 'injector_over_permit'
 };
 
 const RECENT_DAYS = 3;
