@@ -59,6 +59,11 @@ describe('land areas from LeaCo map files', () => {
 		expect(kindOf(['Rights granted to XRI (disposal & supply)'])?.kind).toBe('rights');
 		expect(kindOf(['Access roads & rights-of-way (LeaCo)'])?.kind).toBe('access');
 		expect(kindOf(['Original LeaCo Master Land ', ' Lease ', ' Competitor Layers', 'Waste Disposal Competitors'])).toBeNull();
+		expect(kindOf(['LeaCo Freshwater Surface'])?.kind).toBe('owned');
+		expect(kindOf(['LeaCo Surface', 'LeaCo Freshwater Surface'])).toEqual({ kind: 'owned', at: 1 });
+		expect(kindOf(['LeaCo Surface', 'Chevron SUAs'])?.kind).toBe('sua');
+		expect(kindOf(['LeaCo Surface'])).toBeNull();
+		expect(kindOf(['Additional LeaCo Surface'])).toBeNull();
 	});
 	it('names a new group without legal descriptions, kind words or colour tags', () => {
 		expect(titleOf('Chevron SUAs')).toBe('Chevron');
@@ -84,6 +89,18 @@ describe('land areas from LeaCo map files', () => {
 		expect(find('Rhodes Yates Producing Properties')).toMatchObject({ kind: 'lease', property: 'rw' });
 		expect(find('T23R37 S28')).toMatchObject({ kind: 'other', property: 'mlmu', group: 'mlmu' });
 		expect(find('Hex 1')!.kind).toBe('other');
+	});
+	it('reads the kind from the Dropbox folder when the file and its folders don’t say one', () => {
+		expect(placeOf([], 'E2 Section 26 T26SR37E', 'Maps/LeaCo SUAs/E2 Section 26 T26SR37E.kmz').kind).toBe('sua');
+		expect(placeOf([], 'Tract', 'Maps/Fee Surface/Freshwater Fee Surface SW4 Section 9 T26SR37E.kmz')).toMatchObject({ kind: 'owned', group: { key: 'x-freshwater' } });
+		// A folder inside the file still wins over the Dropbox folder.
+		expect(placeOf(['Planned'], 'Road', 'Maps/LeaCo SUAs/Roads.kmz').kind).toBe('planned');
+		// A many-layer file's shapes are not all one kind because of where the file is kept.
+		expect(placeOf(['Heatmap'], 'Hex', 'Maps/LeaCo SUAs/Master_All_Layers.kmz').kind).toBe('other');
+		expect(placeOf(['Heatmap'], 'Hex', 'Maps/Heatmaps/Trend.kmz').kind).toBe('other');
+	});
+	it('reads a "LeaCo … Surface" folder as owned surface', () => {
+		expect(placeOf(['LeaCo Freshwater Surface'], 'SW/4 Section 9 T26SR37E', 'Maps/Additional LeaCo Surface.kmz')).toMatchObject({ kind: 'owned', group: { key: 'x-freshwater' } });
 	});
 	it('merges a placemark’s parts, keeping the outline and dropping its label point', () => {
 		expect(find('Tract 1')).toMatchObject({ points: [], polygons: [expect.any(Array)] });

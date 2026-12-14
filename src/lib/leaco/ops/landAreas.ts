@@ -62,7 +62,8 @@ const KIND_RULES: [Exclude<LandKind, 'other'>, RegExp][] = [
 	['possible', /\b(possible|prospective|potential)\b|acquisition targets?/i],
 	['sua', /surface use|\bSUAs?\b|surface leases?/i],
 	['rights', /rights? granted|granted to/i],
-	['owned', /fee surface|surface land|\bowned\b/i],
+	// "LeaCo Freshwater Surface": a named tract of LeaCo's surface (not "LeaCo Surface" alone, the whole file).
+	['owned', /fee surface|surface land|\bowned\b|\bleaco(\s+(?!surface\b)[\w&'-]+)+\s+surface\s*$/i],
 	['lease', /producing (assets|properties)|\blease (areas?|outlines?)\b|\b(oil|o)\s*(&|and)\s*(gas|g) leases?|mineral leases?/i],
 	['access', /\baccess\b|rights?[- ]of[- ]way|\bROW\b|easements?/i],
 	['planned', /\b(planned|proposed|future)\b/i]
@@ -193,7 +194,9 @@ const MULTI_LAYER_FILE = /master|layers/i;
 
 /**
  * Where a shape goes: its kind, layer name and group. The file name counts as the outermost
- * folder. A prospect file's shapes all go on one layer named for the file, in the Prospects group.
+ * folder. When neither says a kind, the Dropbox folder the file sits in may ("Maps/LeaCo
+ * SUAs/E2 Section 26 T26SR37E.kmz"), except for a many-layer file. A prospect file's shapes all go
+ * on one layer named for the file, in the Prospects group.
  */
 export function placeOf(folderNames: string[], name: string, path: string, prospect = false) {
 	const stem = fileStem(path);
@@ -201,8 +204,17 @@ export function placeOf(folderNames: string[], name: string, path: string, prosp
 		const category = stem.replace(/_+/g, ' ').trim() || 'Prospect';
 		return { kind: 'possible' as const, category, layer: `land:${PROSPECTS.key}:possible-${slug(category)}` as LandLayerKey, property: null, group: PROSPECTS };
 	}
-	const segments = MULTI_LAYER_FILE.test(stem) ? folderNames : [stem, ...folderNames];
-	const found = kindOf(segments);
+	const multi = MULTI_LAYER_FILE.test(stem);
+	let segments = multi ? folderNames : [stem, ...folderNames];
+	let found = kindOf(segments);
+	const dropboxFolder = path.split('/').slice(-2, -1)[0]?.trim();
+	if (!found && !multi && dropboxFolder) {
+		const outer = kindOf([dropboxFolder]);
+		if (outer) {
+			segments = [dropboxFolder, ...segments];
+			found = outer;
+		}
+	}
 	if (!found) {
 		const county = isCountyWide([stem, ...folderNames]);
 		const prop = [...folderNames, name, stem].map((t) => propertyOf(t, county)).find(Boolean) ?? null;
