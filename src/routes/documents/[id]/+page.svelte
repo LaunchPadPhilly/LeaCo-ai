@@ -79,22 +79,25 @@
 					{#if s.state === 'ok'}
 						<p class="what">{s.summary}</p>
 						{#if s.facts.length}
-							<ul class="keyfacts">
+							<dl class="keyfacts">
 								{#each s.facts as f, i (i)}
 									{@const at = f.indexOf(': ')}
-									<li>{#if at > 0 && at < 40}<b>{f.slice(0, at)}</b> {f.slice(at + 2)}{:else}{f}{/if}</li>
+									{#if at > 0 && at < 40}
+										<dt>{f.slice(0, at)}</dt>
+										<dd>{f.slice(at + 2)}</dd>
+									{:else}
+										<dd class="wide">{f}</dd>
+									{/if}
 								{/each}
-							</ul>
+							</dl>
 						{/if}
-						<p class="lbl">
-							Written by Claude from the file’s text{s.pagesRead < s.pageCount ? `, first ${s.pagesRead} of ${s.pageCount} ${partWord.toLowerCase()}s only` : ''}. Check the full text below before relying on a number or date.
+						<p class="lbl foot">
+							Written by Claude from the file’s text{s.pagesRead < s.pageCount ? `, first ${s.pagesRead} of ${s.pageCount} ${partWord.toLowerCase()}s only` : ''}. Check the file in Dropbox (the folder is shown above) before relying on a number or date.
 						</p>
-					{:else if s.state === 'unavailable' && s.reason === 'not_set_up'}
-						<p class="muted">Summaries aren’t switched on for this site yet. The full text is below.</p>
 					{:else if s.state === 'unavailable' && s.reason === 'no_text'}
 						<p class="muted">There’s no text in this file to summarize.</p>
 					{:else}
-						<p class="muted">The summary couldn’t be written just now. Reload to try again, or read the full text below.</p>
+						<p class="muted">The summary couldn’t be written just now. Reload to try again.</p>
 					{/if}
 				{/await}
 			</section>
@@ -102,11 +105,12 @@
 
 		{#if why}
 			<p class="banner" role="status">{why}</p>
+		{:else if data.canSummarize}
+			<!-- The summary stands in for the text. -->
 		{:else if data.pages.length === 0}
 			<p class="banner" role="status">There’s no text in this file{data.from > 1 ? ' past this point' : ''}.</p>
 		{:else}
-			<details class="card text" open={data.from > 1 || !data.canSummarize}>
-				<summary class="showtext">Show the full text</summary>
+			<section class="card text" aria-label="The file’s text">
 				<p class="lbl hint">The text as the sync read it. Layout, pictures and signatures aren’t shown; open the file in Dropbox (the folder is shown above) for those.</p>
 				{#if data.from > 1}<p class="more"><a href="?">Back to the start</a></p>{/if}
 				{#each data.pages as p (p.n)}
@@ -116,7 +120,7 @@
 					</article>
 				{/each}
 				{#if data.next}<p class="more"><a href="?from={data.next}">Show more, from {partWord.toLowerCase()} {data.next}</a></p>{/if}
-			</details>
+			</section>
 		{/if}
 	</main>
 </div>
@@ -174,36 +178,61 @@
 		box-shadow: none;
 	}
 
+	.summary {
+		padding: 20px 22px;
+	}
+
 	.summary h2 {
 		font-size: 17px;
 		font-weight: 700;
 	}
 
 	.summary .what {
-		margin-top: 8px;
+		margin-top: 10px;
+		max-width: 72ch;
 		font-size: 16px;
-		line-height: 1.55;
+		line-height: 1.6;
 	}
 
+	/* Key facts: label column and value column, one fact per row. */
 	.keyfacts {
-		margin: 12px 0 0;
-		padding-left: 18px;
+		margin: 18px 0 0;
+		padding-top: 14px;
+		border-top: 1px solid var(--ops-divider);
 		display: grid;
-		gap: 4px;
+		grid-template-columns: max-content 1fr;
+		gap: 8px 20px;
+		font-size: 14px;
+		line-height: 1.45;
 	}
 
-	.keyfacts b {
+	.keyfacts dt {
+		color: var(--ops-muted);
 		font-weight: 600;
 	}
 
-	.summary .lbl {
-		margin-top: 12px;
+	.keyfacts dd {
+		margin: 0;
+		overflow-wrap: anywhere;
 	}
 
-	.showtext {
-		cursor: pointer;
-		font-weight: 600;
-		color: var(--ops-accent);
+	.keyfacts .wide {
+		grid-column: 1 / -1;
+	}
+
+	.summary .foot {
+		margin-top: 16px;
+	}
+
+	@media (max-width: 560px) {
+		.keyfacts {
+			grid-template-columns: 1fr;
+			gap: 2px;
+		}
+
+		.keyfacts dd {
+			margin-bottom: 8px;
+		}
 	}
 
 	.facts {

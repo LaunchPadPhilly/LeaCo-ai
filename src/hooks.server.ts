@@ -5,6 +5,7 @@ import { sessionCookieName, getSessionUser } from '$lib/server/auth/session';
 import { LIVE_STALE_MS } from '$lib/leaco/ops/live';
 import { startAmplifiedSchedule } from '$lib/server/leaco/amplifiedSync';
 import { startDocumentBriefs } from '$lib/server/leaco/documentBriefs';
+import { warmLibrary } from '$lib/server/leaco/documentLibrary';
 import { refreshIssues } from '$lib/server/leaco/issues';
 import { startMapSuggestSchedule } from '$lib/server/leaco/mapSuggest';
 import { startPermitReading } from '$lib/server/leaco/wellPermits';
@@ -24,6 +25,7 @@ export const init: ServerInit = () => {
 	startPermitReading();
 	startMapSuggestSchedule();
 	startDocumentBriefs();
+	warmLibrary();
 	setTimeout(() => {
 		void refreshIssues();
 		setInterval(() => void refreshIssues(), LIVE_STALE_MS).unref?.();
