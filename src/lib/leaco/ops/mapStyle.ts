@@ -76,7 +76,7 @@ export const POINT = {
 } as const;
 
 /** How LeaCo holds each piece of land. Drives the outline style and the panel's "Show" filter. */
-export type Holding = 'owned' | 'sua' | 'planned' | 'operated';
+export type Holding = 'owned' | 'sua' | 'planned' | 'operated' | 'prospect';
 
 /**
  * Land outlines: owned is solid with a tint, a surface use agreement (others own the surface) an
@@ -86,7 +86,8 @@ export const HOLDING: Record<Holding, LineStyle & { label: string; describe: str
 	owned: { label: 'Owned', describe: 'solid edge', color: '#1b2127', width: 2.2, fill: 'rgb(11 106 135 / 12%)' },
 	sua: { label: 'Surface use', describe: 'others own the surface', color: '#5f7d16', width: 2, dash: '4 3', fill: 'rgb(95 125 22 / 12%)' },
 	planned: { label: 'Planned', describe: 'dashed edge, hatched', color: '#1b2127', width: 2, dash: '7 3', fill: pattern(MAP_PATTERNS.planned) },
-	operated: { label: 'Operated lease', describe: 'area around the wells', color: '#0b6a87', width: 1.6, dash: '6 3', fill: 'rgb(11 106 135 / 6%)' }
+	operated: { label: 'Operated lease', describe: 'area around the wells', color: '#0b6a87', width: 1.6, dash: '6 3', fill: 'rgb(11 106 135 / 6%)' },
+	prospect: { label: 'Prospect', describe: 'not owned, dotted edge', color: '#59626b', width: 1.8, dash: '0.1 4', cap: 'round', fill: 'none' }
 };
 
 /**
@@ -103,7 +104,7 @@ export const LAND_KIND: Record<LandKind, LineStyle & { label: string; holding: H
 	rights: { label: 'Rights granted to others', color: '#0c8599', width: 1.6, dash: '2 3', fill: 'rgb(12 133 153 / 8%)', holding: null, r: 3 },
 	access: { label: 'Access road or right-of-way', color: '#6b5e4a', width: 2, dash: '6 3', fill: 'rgb(107 94 74 / 10%)', holding: null, r: 3 },
 	planned: { ...HOLDING.planned, label: 'Planned land project', holding: 'planned', r: 3 },
-	possible: { label: 'Possible acquisition (not owned)', color: '#59626b', width: 1.8, dash: '0.1 4', cap: 'round', fill: 'none', holding: 'planned', r: 3 },
+	possible: { ...HOLDING.prospect, label: 'Possible acquisition (not owned)', holding: 'prospect', r: 3 },
 	other: { label: 'From LeaCo’s map files', color: '#495057', width: 1.2, fill: 'rgb(73 80 87 / 6%)', holding: null, r: 2.6 }
 };
 

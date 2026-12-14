@@ -13,6 +13,11 @@ import type { LonLat, Polygon, PropertyKey } from './types';
  * sets the kind, and the names below it (or the folder itself, or the shape) say which property
  * it belongs to. A shape whose folders say nothing known is kept as `other`, under the folder's
  * own name, and starts switched off. Pure, so it is unit-testable.
+ *
+ * A file an admin marks as a prospect (Admin → Map, `map.prospects`) is a place LeaCo is looking
+ * at buying, not land it holds: every shape in it is a possible acquisition, whatever its folders
+ * say, on a layer named for the file in one "Prospects" group. Possible acquisitions, marked or
+ * found by folder name, are shown to admins only (`withoutProspects`, landPlaces.ts).
  */
 
 /** The map layer one kind of land on one property (or new group) is drawn on. */
@@ -57,7 +62,8 @@ const KIND_RULES: [Exclude<LandKind, 'other'>, RegExp][] = [
 	['possible', /\b(possible|prospective|potential)\b|acquisition targets?/i],
 	['sua', /surface use|\bSUAs?\b|surface leases?/i],
 	['rights', /rights? granted|granted to/i],
-	['owned', /fee surface|surface land|\bowned\b/i],
+	// "LeaCo Freshwater Surface": a named tract of LeaCo's surface (not "LeaCo Surface" alone, the whole file).
+	['owned', /fee surface|surface land|\bowned\b|\bleaco(\s+(?!surface\b)[\w&'-]+)+\s+surface\s*$/i],
 	['lease', /producing (assets|properties)|\blease (areas?|outlines?)\b|\b(oil|o)\s*(&|and)\s*(gas|g) leases?|mineral leases?/i],
 	['access', /\baccess\b|rights?[- ]of[- ]way|\bROW\b|easements?/i],
 	['planned', /\b(planned|proposed|future)\b/i]
@@ -68,7 +74,8 @@ const PROPERTY_NAMES: [PropertyKey, RegExp][] = [
 	['mlmu', /\bMLMU?\b|\bmyers\b|\blanglie\b/i],
 	['eeu', /\bEEU\b|east eumont/i],
 	['rw', /\brhodes\b|\bwills\b/i],
-	['winkler', /\bwinkler\b/i],
+	// "Winkler County" is the whole county (e.g. a county-wide easement file), not the ranch.
+	['winkler', /\bwinkler\b(?!\s+(county|co\b\.?))/i],
 	['crawford', /\bcrawford\b/i]
 ];
 export const PROPERTY_TITLES: Record<PropertyKey, string> = {
@@ -97,10 +104,22 @@ export function kindOf(segments: string[]): { kind: Exclude<LandKind, 'other'>; 
 	return null;
 }
 
-export function propertyOf(text: string): PropertyKey | null {
-	for (const [key, re] of PROPERTY_NAMES) if (re.test(text)) return key;
+/** A file or folder about all of Winkler County: there, only "Winkler Ranch" means the ranch. */
+const WINKLER_COUNTY = /\bwinkler\s+(county|co\b\.?)/i;
+const WINKLER_RANCH = /\bwinkler\s+ranch\b/i;
+
+/** The property a name means. `countyWide`: the shape sits in a Winkler County file (see `isCountyWide`). */
+export function propertyOf(text: string, countyWide = false): PropertyKey | null {
+	for (const [key, re] of PROPERTY_NAMES) {
+		if (key === 'winkler' && countyWide) {
+			if (WINKLER_RANCH.test(text)) return key;
+		} else if (re.test(text)) return key;
+	}
 	return null;
 }
+
+/** Whether a file name or KML folder says the file covers all of Winkler County. */
+export const isCountyWide = (texts: string[]) => texts.some((t) => WINKLER_COUNTY.test(t));
 
 const COLOR_SUFFIX = /\s*[-–]\s*(white|yellow|green|blue|red|orange|purple|pink|gr[ae]y|black|brown)\s*$/i;
 const LEGAL = [/\bT\s*\d+\s*[NS]\s*R\s*\d+\s*[EW]\b/gi, /\b([NSEW]{1,2}\d*(\/\d+)?\s+)?sec(tion)?\.?\s*\d+\b/gi, /\b[TR]\s*\d+\s*[NSEW]\b/gi];
@@ -124,10 +143,18 @@ export const slug = (s: string) =>
 
 export const OTHER_LAND = { key: 'x-other-land', title: 'Other LeaCo land' };
 export const MORE_LAYERS = { key: 'x-more', title: 'More in LeaCo’s map files' };
+export const PROSPECTS = { key: 'x-prospects', title: 'Prospects' };
+
+/** True when the file is one an admin marked as a prospect (its exact path, case aside). */
+export const isProspect = (path: string, prospects: string[]) => {
+	const p = path.replace(/^\/+/, '').toLowerCase();
+	return prospects.some((s) => s.replace(/^\/+/, '').toLowerCase() === p);
+};
 
 /** Which layer kind a land layer key holds. */
 export function kindOfLayer(id: LandLayerKey): LandKind {
 	const k = id.split(':')[2] ?? '';
+	if (k.startsWith('possible-')) return 'possible';
 	return k.startsWith('other') ? 'other' : k in LAND_KIND ? (k as LandKind) : 'other';
 }
 
@@ -165,19 +192,39 @@ const plain = (html: string | null) =>
  */
 const MULTI_LAYER_FILE = /master|layers/i;
 
-/** Where a shape goes: its kind, layer name and group. The file name counts as the outermost folder. */
-export function placeOf(folderNames: string[], name: string, path: string) {
+/**
+ * Where a shape goes: its kind, layer name and group. The file name counts as the outermost
+ * folder. When neither says a kind, the Dropbox folder the file sits in may ("Maps/LeaCo
+ * SUAs/E2 Section 26 T26SR37E.kmz"), except for a many-layer file. A prospect file's shapes all go
+ * on one layer named for the file, in the Prospects group.
+ */
+export function placeOf(folderNames: string[], name: string, path: string, prospect = false) {
 	const stem = fileStem(path);
-	const segments = MULTI_LAYER_FILE.test(stem) ? folderNames : [stem, ...folderNames];
-	const found = kindOf(segments);
+	if (prospect) {
+		const category = stem.replace(/_+/g, ' ').trim() || 'Prospect';
+		return { kind: 'possible' as const, category, layer: `land:${PROSPECTS.key}:possible-${slug(category)}` as LandLayerKey, property: null, group: PROSPECTS };
+	}
+	const multi = MULTI_LAYER_FILE.test(stem);
+	let segments = multi ? folderNames : [stem, ...folderNames];
+	let found = kindOf(segments);
+	const dropboxFolder = path.split('/').slice(-2, -1)[0]?.trim();
+	if (!found && !multi && dropboxFolder) {
+		const outer = kindOf([dropboxFolder]);
+		if (outer) {
+			segments = [dropboxFolder, ...segments];
+			found = outer;
+		}
+	}
 	if (!found) {
-		const prop = [...folderNames, name, stem].map(propertyOf).find(Boolean) ?? null;
+		const county = isCountyWide([stem, ...folderNames]);
+		const prop = [...folderNames, name, stem].map((t) => propertyOf(t, county)).find(Boolean) ?? null;
 		const category = titleOf(folderNames.at(-1) ?? '') || folderNames.at(-1) || stem;
 		const group = prop ? { key: prop, title: PROPERTY_TITLES[prop] } : MORE_LAYERS;
 		return { kind: 'other' as const, category, layer: `land:${group.key}:other-${slug(category)}` as LandLayerKey, property: prop, group };
 	}
 	const near = [...segments.slice(found.at + 1), segments[found.at], name];
-	const prop = [...near, stem, ...segments.slice(0, found.at)].map(propertyOf).find(Boolean) ?? null;
+	const county = isCountyWide([stem, ...folderNames]);
+	const prop = [...near, stem, ...segments.slice(0, found.at)].map((t) => propertyOf(t, county)).find(Boolean) ?? null;
 	let group = prop ? { key: prop as string, title: PROPERTY_TITLES[prop] } : null;
 	if (!group) {
 		const title = near.map(titleOf).find(Boolean);
@@ -202,9 +249,9 @@ const rank = (a: LandArea) => (a.property ? 2 : a.group === OTHER_LAND.key || a.
  * and its outline) merge into one area; when a polygon or line exists, its label point is
  * dropped. A shape found in several files is drawn once: the copy that best says where it
  * belongs, then the newest file. Shapes the fixed Winkler layers already draw (the boundary,
- * planned roads, lines, pads, Oncor) are skipped.
+ * planned roads, lines, pads, Oncor) are skipped. `prospects`: the files an admin marked as prospects.
  */
-export function landAreasFromPlaces(rows: AreaRow[], sources: string[]): LandArea[] {
+export function landAreasFromPlaces(rows: AreaRow[], sources: string[], prospects: string[] = []): LandArea[] {
 	const time = (r: AreaRow) => (r.modifiedAt ? new Date(r.modifiedAt).getTime() : 0);
 	const byFile = new Map<string, number>();
 	const parts = new Map<string, LandArea>();
@@ -218,7 +265,7 @@ export function landAreasFromPlaces(rows: AreaRow[], sources: string[]): LandAre
 		const key = `${r.path}\u0000${r.kmlFolder ?? ''}\u0000${name}`;
 		let area = parts.get(key);
 		if (!area) {
-			const at = placeOf(segments, name, r.path);
+			const at = placeOf(segments, name, r.path, isProspect(r.path, prospects));
 			area = {
 				layer: at.layer,
 				kind: at.kind,

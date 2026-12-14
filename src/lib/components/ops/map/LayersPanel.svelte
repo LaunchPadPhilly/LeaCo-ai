@@ -5,6 +5,7 @@
 		VIEWS,
 		allLayers,
 		groupShown,
+		effectiveFilter,
 		layerOn,
 		viewsOf,
 		viewState,
@@ -41,7 +42,8 @@
 		startOpen = false,
 		selectedProperty = null,
 		ongoto,
-		ongotobounds
+		ongotobounds,
+		prospects = false
 	}: {
 		layers: LayerState;
 		/** The Show filter: every property, or only owned, surface-use, planned or operated land. */
@@ -61,6 +63,8 @@
 		ongoto?: (key: PropertyKey) => void;
 		/** "Go to" on a card for land on no known property. */
 		ongotobounds?: (bounds: [LonLat, LonLat]) => void;
+		/** The map draws prospects (admins only): the Show filter offers them and the key explains them. */
+		prospects?: boolean;
 	} = $props();
 
 	let open = $state(untrack(() => startOpen));
@@ -76,7 +80,8 @@
 
 	const holdingOf = (g: LayerGroup): Holding | null => (g.property ? PROPERTIES[g.property].holding : null);
 	const propHolding = (k: PropertyKey) => PROPERTIES[k].holding;
-	const shownGroups = $derived(groups.filter((g) => groupShown(g, holding, propHolding)));
+	const shown = $derived(effectiveFilter(holding, prospects));
+	const shownGroups = $derived(groups.filter((g) => groupShown(g, shown, propHolding)));
 	const hiddenCount = $derived(groups.length - shownGroups.length);
 
 	const FILTERS: { v: HoldingFilter; label: string }[] = [
@@ -84,9 +89,12 @@
 		{ v: 'owned', label: 'Owned' },
 		{ v: 'sua', label: 'Surface use' },
 		{ v: 'operated', label: 'Leases' },
-		{ v: 'planned', label: 'Planned' }
+		{ v: 'planned', label: 'Planned' },
+		{ v: 'prospect', label: 'Prospects' }
 	];
-	const BADGE: Record<Holding, string> = { owned: 'Owned', sua: 'Surface use', planned: 'Planned', operated: 'Operated' };
+	const filters = $derived(FILTERS.filter((f) => prospects || f.v !== 'prospect'));
+	const keyHoldings = $derived(Object.entries(HOLDING).filter(([k]) => prospects || k !== 'prospect'));
+	const BADGE: Record<Holding, string> = { owned: 'Owned', sua: 'Surface use', planned: 'Planned', operated: 'Operated', prospect: 'Prospect' };
 
 	function toggle(id: AnyLayerId, on: boolean) {
 		layers = { ...layers, [id]: on };
@@ -134,13 +142,13 @@
 			</div>
 
 			<p class="hint">Show land</p>
-			<div class="seg five" role="group" aria-label="Which land to show">
-				{#each FILTERS as f (f.v)}
-					<button type="button" aria-pressed={holding === f.v} onclick={() => (holding = f.v)}>{f.label}</button>
+			<div class="seg five" class:six={prospects} role="group" aria-label="Which land to show">
+				{#each filters as f (f.v)}
+					<button type="button" aria-pressed={shown === f.v} onclick={() => (holding = f.v)}>{f.label}</button>
 				{/each}
 			</div>
 			<ul class="key" aria-label="How land is drawn">
-				{#each Object.entries(HOLDING) as [k, s] (k)}
+				{#each keyHoldings as [k, s] (k)}
 					<li>
 						<!-- Static SVG built from mapStyle.ts, never data. -->
 						<!-- eslint-disable-next-line svelte/no-at-html-tags -->
@@ -342,6 +350,11 @@
 
 	.seg.five {
 		grid-template-columns: 0.8fr 1fr 1.3fr 1fr 1.1fr;
+	}
+
+	/* With Prospects (admins): two rows of three. */
+	.seg.five.six {
+		grid-template-columns: repeat(3, 1fr);
 	}
 
 	.seg.five button {

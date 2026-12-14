@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderSegments, inSources, kindOf, landAreasFromPlaces, titleOf, type AreaRow } from '../../src/lib/leaco/ops/landAreas';
+import { folderSegments, inSources, kindOf, landAreasFromPlaces, placeOf, propertyOf, titleOf, type AreaRow } from '../../src/lib/leaco/ops/landAreas';
 import { groupShown, landLayerIds, layerGroupsWith, layerOn, parseLayerState, viewState, visibleLayers } from '../../src/lib/leaco/ops/layers';
 import { withLand, NO_LAND } from '../../src/lib/leaco/ops/landPlaces';
 import { PROPERTIES } from '../../src/lib/leaco/ops/properties';
@@ -59,6 +59,11 @@ describe('land areas from LeaCo map files', () => {
 		expect(kindOf(['Rights granted to XRI (disposal & supply)'])?.kind).toBe('rights');
 		expect(kindOf(['Access roads & rights-of-way (LeaCo)'])?.kind).toBe('access');
 		expect(kindOf(['Original LeaCo Master Land ', ' Lease ', ' Competitor Layers', 'Waste Disposal Competitors'])).toBeNull();
+		expect(kindOf(['LeaCo Freshwater Surface'])?.kind).toBe('owned');
+		expect(kindOf(['LeaCo Surface', 'LeaCo Freshwater Surface'])).toEqual({ kind: 'owned', at: 1 });
+		expect(kindOf(['LeaCo Surface', 'Chevron SUAs'])?.kind).toBe('sua');
+		expect(kindOf(['LeaCo Surface'])).toBeNull();
+		expect(kindOf(['Additional LeaCo Surface'])).toBeNull();
 	});
 	it('names a new group without legal descriptions, kind words or colour tags', () => {
 		expect(titleOf('Chevron SUAs')).toBe('Chevron');
@@ -85,6 +90,18 @@ describe('land areas from LeaCo map files', () => {
 		expect(find('T23R37 S28')).toMatchObject({ kind: 'other', property: 'mlmu', group: 'mlmu' });
 		expect(find('Hex 1')!.kind).toBe('other');
 	});
+	it('reads the kind from the Dropbox folder when the file and its folders don’t say one', () => {
+		expect(placeOf([], 'E2 Section 26 T26SR37E', 'Maps/LeaCo SUAs/E2 Section 26 T26SR37E.kmz').kind).toBe('sua');
+		expect(placeOf([], 'Tract', 'Maps/Fee Surface/Freshwater Fee Surface SW4 Section 9 T26SR37E.kmz')).toMatchObject({ kind: 'owned', group: { key: 'x-freshwater' } });
+		// A folder inside the file still wins over the Dropbox folder.
+		expect(placeOf(['Planned'], 'Road', 'Maps/LeaCo SUAs/Roads.kmz').kind).toBe('planned');
+		// A many-layer file's shapes are not all one kind because of where the file is kept.
+		expect(placeOf(['Heatmap'], 'Hex', 'Maps/LeaCo SUAs/Master_All_Layers.kmz').kind).toBe('other');
+		expect(placeOf(['Heatmap'], 'Hex', 'Maps/Heatmaps/Trend.kmz').kind).toBe('other');
+	});
+	it('reads a "LeaCo … Surface" folder as owned surface', () => {
+		expect(placeOf(['LeaCo Freshwater Surface'], 'SW/4 Section 9 T26SR37E', 'Maps/Additional LeaCo Surface.kmz')).toMatchObject({ kind: 'owned', group: { key: 'x-freshwater' } });
+	});
 	it('merges a placemark’s parts, keeping the outline and dropping its label point', () => {
 		expect(find('Tract 1')).toMatchObject({ points: [], polygons: [expect.any(Array)] });
 		expect(find('Tract 1')!.note).toBe('Note for Tract 1');
@@ -103,6 +120,17 @@ describe('land areas from LeaCo map files', () => {
 	});
 	it('gives nothing when no source is set', () => {
 		expect(landAreasFromPlaces(rows, [])).toEqual([]);
+	});
+	it('does not read Winkler County as Winkler Ranch', () => {
+		expect(propertyOf('Winkler Ranch Access Road')).toBe('winkler');
+		expect(propertyOf('Winkler County ROWEasements - RRC Survey Based')).toBeNull();
+		expect(propertyOf('Winkler Co. easements')).toBeNull();
+		const county = 'Easements and ROW/Winkler County/Winkler County ROWEasements - RRC Survey Based.kmz';
+		const at = placeOf(['Winkler Survey-Based ROW', 'Easement Areas (291)'], 'A46897 - EASEMENT tract 1.1', county);
+		expect(at).toMatchObject({ kind: 'access', property: null });
+		expect(at.group.key).not.toBe('winkler');
+		const ranch = placeOf(['Winkler Survey-Based ROW', 'Easement Areas (291)'], 'Winkler Ranch access road', county);
+		expect(ranch).toMatchObject({ kind: 'access', property: 'winkler' });
 	});
 });
 
