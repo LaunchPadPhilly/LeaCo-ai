@@ -73,7 +73,8 @@ const PROPERTY_NAMES: [PropertyKey, RegExp][] = [
 	['mlmu', /\bMLMU?\b|\bmyers\b|\blanglie\b/i],
 	['eeu', /\bEEU\b|east eumont/i],
 	['rw', /\brhodes\b|\bwills\b/i],
-	['winkler', /\bwinkler\b/i],
+	// "Winkler County" is the whole county (e.g. a county-wide easement file), not the ranch.
+	['winkler', /\bwinkler\b(?!\s+(county|co\b\.?))/i],
 	['crawford', /\bcrawford\b/i]
 ];
 export const PROPERTY_TITLES: Record<PropertyKey, string> = {
@@ -102,10 +103,22 @@ export function kindOf(segments: string[]): { kind: Exclude<LandKind, 'other'>; 
 	return null;
 }
 
-export function propertyOf(text: string): PropertyKey | null {
-	for (const [key, re] of PROPERTY_NAMES) if (re.test(text)) return key;
+/** A file or folder about all of Winkler County: there, only "Winkler Ranch" means the ranch. */
+const WINKLER_COUNTY = /\bwinkler\s+(county|co\b\.?)/i;
+const WINKLER_RANCH = /\bwinkler\s+ranch\b/i;
+
+/** The property a name means. `countyWide`: the shape sits in a Winkler County file (see `isCountyWide`). */
+export function propertyOf(text: string, countyWide = false): PropertyKey | null {
+	for (const [key, re] of PROPERTY_NAMES) {
+		if (key === 'winkler' && countyWide) {
+			if (WINKLER_RANCH.test(text)) return key;
+		} else if (re.test(text)) return key;
+	}
 	return null;
 }
+
+/** Whether a file name or KML folder says the file covers all of Winkler County. */
+export const isCountyWide = (texts: string[]) => texts.some((t) => WINKLER_COUNTY.test(t));
 
 const COLOR_SUFFIX = /\s*[-–]\s*(white|yellow|green|blue|red|orange|purple|pink|gr[ae]y|black|brown)\s*$/i;
 const LEGAL = [/\bT\s*\d+\s*[NS]\s*R\s*\d+\s*[EW]\b/gi, /\b([NSEW]{1,2}\d*(\/\d+)?\s+)?sec(tion)?\.?\s*\d+\b/gi, /\b[TR]\s*\d+\s*[NSEW]\b/gi];
@@ -191,13 +204,15 @@ export function placeOf(folderNames: string[], name: string, path: string, prosp
 	const segments = MULTI_LAYER_FILE.test(stem) ? folderNames : [stem, ...folderNames];
 	const found = kindOf(segments);
 	if (!found) {
-		const prop = [...folderNames, name, stem].map(propertyOf).find(Boolean) ?? null;
+		const county = isCountyWide([stem, ...folderNames]);
+		const prop = [...folderNames, name, stem].map((t) => propertyOf(t, county)).find(Boolean) ?? null;
 		const category = titleOf(folderNames.at(-1) ?? '') || folderNames.at(-1) || stem;
 		const group = prop ? { key: prop, title: PROPERTY_TITLES[prop] } : MORE_LAYERS;
 		return { kind: 'other' as const, category, layer: `land:${group.key}:other-${slug(category)}` as LandLayerKey, property: prop, group };
 	}
 	const near = [...segments.slice(found.at + 1), segments[found.at], name];
-	const prop = [...near, stem, ...segments.slice(0, found.at)].map(propertyOf).find(Boolean) ?? null;
+	const county = isCountyWide([stem, ...folderNames]);
+	const prop = [...near, stem, ...segments.slice(0, found.at)].map((t) => propertyOf(t, county)).find(Boolean) ?? null;
 	let group = prop ? { key: prop as string, title: PROPERTY_TITLES[prop] } : null;
 	if (!group) {
 		const title = near.map(titleOf).find(Boolean);
