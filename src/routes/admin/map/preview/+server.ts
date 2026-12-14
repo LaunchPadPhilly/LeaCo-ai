@@ -5,7 +5,7 @@ import { acresOf, boundsOfAreas, changedSourcesMany, landDiff, noChange, summari
 import type { LonLat } from '$lib/leaco/ops/types';
 import { requireMapManagerApi } from '$lib/server/auth/guards';
 import { readPlaceRows } from '$lib/server/leaco/landLayers';
-import { mapSources } from '$lib/server/settings';
+import { mapProspects, mapSources } from '$lib/server/settings';
 import type { RequestHandler } from './$types';
 
 /**
@@ -65,7 +65,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	if (!parsed.success) return json({ message: `Give 1 to ${PREVIEW_MAX} Dropbox paths and add or remove.` }, { status: 400 });
 	const { paths, op } = parsed.data;
 
-	const [rows, sources] = await Promise.all([readPlaceRows(), mapSources()]);
+	const [rows, sources, prospects] = await Promise.all([readPlaceRows(), mapSources(), mapProspects()]);
 	const one = paths.length === 1;
 	if (op === 'add' && paths.some((path) => !rows.some((r) => inSources(r.path, [path])))) {
 		return json({ message: one ? 'No map file with shapes is stored at that path.' : 'One of these files is no longer stored.' }, { status: 404 });
@@ -74,8 +74,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		return json({ message: one ? 'That path isn’t in the map’s list.' : 'One of these isn’t in the map’s list any more.' }, { status: 404 });
 	}
 
-	const diff = landDiff(rows, sources, changedSourcesMany(sources, paths, op));
-	const own = noChange(diff) ? landAreasFromPlaces(rows, paths) : [];
+	const diff = landDiff(rows, sources, changedSourcesMany(sources, paths, op), prospects);
+	const own = noChange(diff) ? landAreasFromPlaces(rows, paths, prospects) : [];
 	const bounds = diff.bounds ?? boundsOfAreas(own);
 	const near = bounds ? grow(bounds) : null;
 

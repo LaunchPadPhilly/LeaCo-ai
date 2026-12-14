@@ -623,6 +623,7 @@
 
 			{#if form?.screen === 'map' && 'message' in form && form.message}<div class="banner bad" role="alert">{form.message}</div>{/if}
 			{#if form?.screen === 'map' && 'success' in form && form.success}<div class="banner ok" role="status">Saved. The map reads these files from now on.</div>{/if}
+			{#if form?.screen === 'map' && 'prospect' in form && form.prospect}<div class="banner ok" role="status">{form.prospect === 'marked' ? 'Marked as a prospect. Its shapes now show in the map’s Prospects group, to admins only.' : 'No longer a prospect. Its shapes are sorted by their folders again.'}</div>{/if}
 			{#if form?.screen === 'map' && 'ignored' in form && form.ignored}<div class="banner ok" role="status">Ignored {form.ignored} {form.ignored === 1 ? 'file' : 'files'}. Undo from the Ignored tab.</div>{/if}
 			{#if form?.screen === 'map' && 'unignored' in form && form.unignored}<div class="banner ok" role="status">{form.unignored} {form.unignored === 1 ? 'file is' : 'files are'} back in the suggestions.</div>{/if}
 			{#if form?.screen === 'map' && 'checked' in form}
@@ -749,7 +750,7 @@
 									Suggestions aren’t switched on: the web service has no Claude key (ANTHROPIC_API_KEY). Pick files from “Not on the map” instead.
 								{/if}
 							{:else if mapTab === 'used'}
-								Files the map reads now. Preview a removal to see what it takes off before you save it.
+								Files the map reads now. Preview a removal to see what it takes off before you save it. Mark a file as a prospect when it shows a place LeaCo may buy: its shapes go in the map’s Prospects group, which only admins see.
 							{:else if mapTab === 'off'}
 								Newest first. Preview a file to see what it would add or replace before it goes on the map.
 							{:else if mapTab === 'aside'}
@@ -803,7 +804,7 @@
 													{/if}
 												</td>
 												<th scope="row">
-													<span class="fname">{fileName(f.path)}{#if !f.used && isNew(f)}<span class="newtag">New</span>{/if}</span>
+													<span class="fname">{fileName(f.path)}{#if !f.used && isNew(f)}<span class="newtag">New</span>{/if}{#if f.prospect}<span class="newtag prospect">Prospect</span>{/if}</span>
 													<span class="sub">{folderOf(f.path) || 'Top folder'}</span>
 													{#if f.land.kinds.length || f.land.properties.length}
 														<span class="tags">
@@ -834,6 +835,11 @@
 												<td>
 													<span class="racts">
 														{#if mapTab === 'used'}
+															<form method="POST" action="?/setMapProspect" use:enhance={() => async ({ update }) => update({ reset: false })}>
+																<input type="hidden" name="documentId" value={f.id} />
+																<input type="hidden" name="on" value={f.prospect ? 'false' : 'true'} />
+																<button type="submit" class="btn" aria-label="{f.prospect ? 'Stop treating' : 'Mark'} {f.path} as a prospect">{f.prospect ? 'Not a prospect' : 'Mark as prospect'}</button>
+															</form>
 															{#if f.listed}
 																<button type="button" class="btn" onclick={() => previewOne(f.path, 'remove')} aria-label="Preview taking {f.path} off the map">Preview removal</button>
 															{/if}
@@ -1366,6 +1372,11 @@
 		border-radius: 8px;
 		background: var(--ops-panel);
 		color: inherit;
+	}
+
+	.newtag.prospect {
+		background: var(--ops-bg);
+		color: var(--ops-ink-2);
 	}
 
 	.newtag {

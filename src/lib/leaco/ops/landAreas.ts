@@ -13,6 +13,11 @@ import type { LonLat, Polygon, PropertyKey } from './types';
  * sets the kind, and the names below it (or the folder itself, or the shape) say which property
  * it belongs to. A shape whose folders say nothing known is kept as `other`, under the folder's
  * own name, and starts switched off. Pure, so it is unit-testable.
+ *
+ * A file an admin marks as a prospect (Admin → Map, `map.prospects`) is a place LeaCo is looking
+ * at buying, not land it holds: every shape in it is a possible acquisition, whatever its folders
+ * say, on a layer named for the file in one "Prospects" group. Possible acquisitions, marked or
+ * found by folder name, are shown to admins only (`withoutProspects`, landPlaces.ts).
  */
 
 /** The map layer one kind of land on one property (or new group) is drawn on. */
@@ -124,10 +129,18 @@ export const slug = (s: string) =>
 
 export const OTHER_LAND = { key: 'x-other-land', title: 'Other LeaCo land' };
 export const MORE_LAYERS = { key: 'x-more', title: 'More in LeaCo’s map files' };
+export const PROSPECTS = { key: 'x-prospects', title: 'Prospects' };
+
+/** True when the file is one an admin marked as a prospect (its exact path, case aside). */
+export const isProspect = (path: string, prospects: string[]) => {
+	const p = path.replace(/^\/+/, '').toLowerCase();
+	return prospects.some((s) => s.replace(/^\/+/, '').toLowerCase() === p);
+};
 
 /** Which layer kind a land layer key holds. */
 export function kindOfLayer(id: LandLayerKey): LandKind {
 	const k = id.split(':')[2] ?? '';
+	if (k.startsWith('possible-')) return 'possible';
 	return k.startsWith('other') ? 'other' : k in LAND_KIND ? (k as LandKind) : 'other';
 }
 
@@ -165,9 +178,16 @@ const plain = (html: string | null) =>
  */
 const MULTI_LAYER_FILE = /master|layers/i;
 
-/** Where a shape goes: its kind, layer name and group. The file name counts as the outermost folder. */
-export function placeOf(folderNames: string[], name: string, path: string) {
+/**
+ * Where a shape goes: its kind, layer name and group. The file name counts as the outermost
+ * folder. A prospect file's shapes all go on one layer named for the file, in the Prospects group.
+ */
+export function placeOf(folderNames: string[], name: string, path: string, prospect = false) {
 	const stem = fileStem(path);
+	if (prospect) {
+		const category = stem.replace(/_+/g, ' ').trim() || 'Prospect';
+		return { kind: 'possible' as const, category, layer: `land:${PROSPECTS.key}:possible-${slug(category)}` as LandLayerKey, property: null, group: PROSPECTS };
+	}
 	const segments = MULTI_LAYER_FILE.test(stem) ? folderNames : [stem, ...folderNames];
 	const found = kindOf(segments);
 	if (!found) {
@@ -202,9 +222,9 @@ const rank = (a: LandArea) => (a.property ? 2 : a.group === OTHER_LAND.key || a.
  * and its outline) merge into one area; when a polygon or line exists, its label point is
  * dropped. A shape found in several files is drawn once: the copy that best says where it
  * belongs, then the newest file. Shapes the fixed Winkler layers already draw (the boundary,
- * planned roads, lines, pads, Oncor) are skipped.
+ * planned roads, lines, pads, Oncor) are skipped. `prospects`: the files an admin marked as prospects.
  */
-export function landAreasFromPlaces(rows: AreaRow[], sources: string[]): LandArea[] {
+export function landAreasFromPlaces(rows: AreaRow[], sources: string[], prospects: string[] = []): LandArea[] {
 	const time = (r: AreaRow) => (r.modifiedAt ? new Date(r.modifiedAt).getTime() : 0);
 	const byFile = new Map<string, number>();
 	const parts = new Map<string, LandArea>();
@@ -218,7 +238,7 @@ export function landAreasFromPlaces(rows: AreaRow[], sources: string[]): LandAre
 		const key = `${r.path}\u0000${r.kmlFolder ?? ''}\u0000${name}`;
 		let area = parts.get(key);
 		if (!area) {
-			const at = placeOf(segments, name, r.path);
+			const at = placeOf(segments, name, r.path, isProspect(r.path, prospects));
 			area = {
 				layer: at.layer,
 				kind: at.kind,

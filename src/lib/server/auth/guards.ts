@@ -49,3 +49,6 @@ export function requireScopePage(user: App.Locals['user'], scope: McpScope, retu
  * this is the one place to change when a map-specific permission exists (docs/leaco/MAP-FILE-SUGGESTIONS.md).
  */
 export const requireMapManagerApi = requireAdminApi;
+
+/** Who sees the map's prospects (places LeaCo may buy): the people who manage the map, admins today. */
+export const canSeeProspects = (user: App.Locals['user']) => isAdmin(user);

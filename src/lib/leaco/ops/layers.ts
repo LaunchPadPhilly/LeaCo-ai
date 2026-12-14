@@ -1,4 +1,4 @@
-import { MORE_LAYERS, OTHER_LAND, areaBounds, isLandLayer, kindOfLayer, landLayerDefault, type LandArea, type LandLayerKey } from './landAreas';
+import { MORE_LAYERS, OTHER_LAND, PROSPECTS, areaBounds, isLandLayer, kindOfLayer, landLayerDefault, type LandArea, type LandLayerKey } from './landAreas';
 import { HOLDING, LAND_KIND, LINE, POINT, PIPE_COLORS, areaSwatch, dotSwatch, lineSwatch, type Holding } from './mapStyle';
 import type { AreaKey, LonLat, PropertyKey } from './types';
 
@@ -230,20 +230,26 @@ export function layerGroupsWith(areas: LandArea[]): LayerGroup[] {
 		return {
 			key,
 			title: list[0].groupTitle,
-			sub: key === MORE_LAYERS.key ? 'Other folders in the map files, off until switched on' : 'LeaCo map files',
+			sub:
+				key === MORE_LAYERS.key
+					? 'Other folders in the map files, off until switched on'
+					: key === PROSPECTS.key
+						? 'Places LeaCo may buy, not owned · admins only'
+						: 'LeaCo map files',
 			layers: layersOf(key),
 			bounds: areaBounds(list) ?? undefined
 		};
 	});
-	const order = (g: LayerGroup) => (g.key === MORE_LAYERS.key ? 2 : g.key === OTHER_LAND.key ? 1 : 0);
+	const order = (g: LayerGroup) => (g.key === MORE_LAYERS.key ? 3 : g.key === PROSPECTS.key ? 2 : g.key === OTHER_LAND.key ? 1 : 0);
 	const named = extra.filter((g) => order(g) === 0).sort((a, b) => a.title.localeCompare(b.title));
 	const firstShared = fixed.findIndex((g) => !g.property);
 	return [
 		...fixed.slice(0, firstShared),
 		...named,
 		...extra.filter((g) => order(g) === 1),
+		...extra.filter((g) => order(g) === 2),
 		...fixed.slice(firstShared),
-		...extra.filter((g) => order(g) === 2)
+		...extra.filter((g) => order(g) === 3)
 	];
 }
 
@@ -349,5 +355,13 @@ export function visibleLayers(state: LayerState, filter: HoldingFilter, holdingO
 }
 
 export function parseHoldingFilter(raw: string | null): HoldingFilter | null {
-	return raw === 'all' || raw === 'owned' || raw === 'sua' || raw === 'planned' || raw === 'operated' ? raw : null;
+	return raw === 'all' || raw === 'owned' || raw === 'sua' || raw === 'planned' || raw === 'operated' || raw === 'prospect' ? raw : null;
+}
+
+/** Whether any of the land is a possible acquisition (only admins are sent any: withoutProspects). */
+export const hasProspects = (areas: LandArea[]) => areas.some((a) => a.kind === 'possible');
+
+/** The Show filter as it can apply: "Prospects" saved by an admin's browser means All when no prospects are drawn. */
+export function effectiveFilter(filter: HoldingFilter, prospects: boolean): HoldingFilter {
+	return filter === 'prospect' && !prospects ? 'all' : filter;
 }
