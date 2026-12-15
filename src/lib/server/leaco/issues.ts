@@ -125,7 +125,7 @@ async function addNotices(run: ReturnType<typeof findConditions>, rules: Rules, 
 		return;
 	}
 	try {
-		const { found, answered } = await loadNotices();
+		const { found, answered } = await loadNotices({ fresh: true });
 		run.conditions.push(...noticeConditions(found, answered, now));
 		run.observed.push('VIOLATION');
 	} catch (err) {

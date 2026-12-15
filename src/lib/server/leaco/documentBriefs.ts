@@ -153,11 +153,13 @@ type ShownDoc = { id: string; extraction: string; group: string | null };
 export async function briefsFor(docs: ShownDoc[], lists: string[][] = [docs.map((d) => d.id)]): Promise<Record<string, Brief>> {
 	if (!docs.length) return {};
 	const ids = [...new Set(docs.map((d) => d.id))];
-	const [letters, rows, notices] = await Promise.all([
-		noticeLetters(ids),
+	// The letters come from the notice read kept in memory (no text search per page view); only if
+	// that can't be read are the shown files searched directly.
+	const [rows, notices] = await Promise.all([
 		prisma.documentBrief.findMany({ where: { documentId: { in: ids } }, select: { documentId: true, text: true } }),
 		loadNotices().catch(() => null)
 	]);
+	const letters = notices?.letters ?? (await noticeLetters(ids));
 	const answered = notices?.answered ?? new Set<string>();
 	const stored = new Map(rows.map((r) => [r.documentId, r.text]));
 	const on = briefsConfigured();
