@@ -24,10 +24,12 @@
 			{ href: '/wells', label: 'Wells', show: true },
 			// Everyone signed in sees issues; only admins change them (server-checked).
 			{ href: '/issues', label: 'Issues', show: true },
+			// Who LeaCo texts about issues and who is free: the list shows phone numbers.
+			{ href: '/contractors', label: 'Contractors', show: user.permissions.some((p) => p === 'CONTRACTORS_READ' || p === 'CONTRACTORS_MANAGE') },
 			{ href: '/map', label: 'Map', show: true },
 			// Dropbox files: contracts and correspondence, so only with the documents:read grant.
 			{ href: '/documents', label: 'Documents', show: user.scopes.includes('DOCUMENTS_READ') },
-			{ href: '/admin', label: 'Admin', show: user.isAdmin },
+			{ href: '/admin', label: 'Admin', show: user.canAdmin },
 			{ href: '/settings', label: 'Settings', show: true }
 		].filter((link) => link.show);
 	});

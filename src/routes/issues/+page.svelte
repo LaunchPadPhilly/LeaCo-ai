@@ -4,8 +4,14 @@
 	import { page } from '$app/state';
 	import { appConfig } from '$lib/appConfig';
 	import { dayText, INJECTOR_KINDS, isWellKey, KIND_GLYPH, KIND_LABEL, PRODUCTION_KINDS, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
-	import { invalidateAll } from '$app/navigation';
+	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
+	import { tick } from 'svelte';
+	import { ACTION_PARAMS, ISSUE_PARAM, issueAction } from '$lib/leaco/issues/link';
 	import { groupByLocation, OTHER, propertyOf } from '$lib/leaco/issues/locations';
+	import { MAX_TRIP } from '$lib/leaco/dispatch/assign';
+	import { addDays, leaseToday, MAX_NEED_DAYS, needLine, needText } from '$lib/leaco/dispatch/message';
+	import { availabilityDetail } from '$lib/leaco/dispatch/availability';
+	import ContractorStatus from '$lib/components/ops/ContractorStatus.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -17,7 +23,15 @@
 		{ key: 'archived', label: 'Archived', status: 'ARCHIVED' },
 		{ key: 'resolved', label: 'Resolved, last 7 days', status: 'RESOLVED' }
 	];
-	const tab = $derived<Tab>((TABS.find((t) => t.key === page.url.searchParams.get('tab'))?.key ?? 'open') as Tab);
+	/*
+	 * A link to one issue (`?issue=<id>`, issueHref in $lib/leaco/issues/link.ts): without a tab of
+	 * its own it opens the issue's tab, and the row is expanded and scrolled to below.
+	 */
+	const targetId = $derived(page.url.searchParams.get(ISSUE_PARAM));
+	const target = $derived(targetId ? (data.issues.find((i) => i.id === targetId) ?? null) : null);
+	const tab = $derived<Tab>(
+		(TABS.find((t) => t.key === page.url.searchParams.get('tab'))?.key ?? TABS.find((t) => t.status === target?.status)?.key ?? 'open') as Tab
+	);
 	const counts = $derived(Object.fromEntries(TABS.map((t) => [t.key, data.issues.filter((i) => i.status === t.status).length])) as Record<Tab, number>);
 	const tabRows = $derived(
 		data.issues
@@ -65,9 +79,10 @@
 	};
 	const toggleRow = (id: string) => (expanded = expanded.includes(id) ? expanded.filter((e) => e !== id) : [...expanded, id]);
 
-	/** This page's URL with some query values changed (null removes one). */
+	/** This page's URL with some query values changed (null removes one). Moving on drops a link's issue. */
 	function withParams(patch: Record<string, string | null>): string {
 		const q = new URLSearchParams(page.url.searchParams);
+		for (const k of [ISSUE_PARAM, ...ACTION_PARAMS]) q.delete(k);
 		for (const [k, v] of Object.entries(patch)) {
 			if (v === null) q.delete(k);
 			else q.set(k, v);
@@ -116,8 +131,16 @@
 		};
 	};
 
-	/* Text contractor: the panel, its draft (Claude, or the fixed template), and who it goes to. */
+	/*
+	 * Assign contractor: the panel for one issue (texting.id), any other open issues on the same
+	 * lease added to the trip (extra), who it goes to, when it's needed, and the message (Claude's
+	 * draft, or the fixed wording). One trip is one job and one text.
+	 */
 	let texting = $state<{ id: string; name: string } | null>(null);
+	let extra = $state<string[]>([]);
+	/** Today at the leases when the panel opened, and the day the job is needed (YYYY-MM-DD). */
+	let today = $state(leaseToday());
+	let need = $state(leaseToday());
 	let draftText = $state('');
 	let draftByClaude = $state(false);
 	let draftFixed = $state<string[]>([]);
@@ -128,11 +151,14 @@
 	let newCompany = $state('');
 	let newPhone = $state('');
 	let newConsent = $state('');
+	const tripIds = $derived(texting ? [texting.id, ...extra] : []);
+	const panelIssue = $derived(texting ? (data.issues.find((i) => i.id === texting!.id) ?? null) : null);
+	const chosen = $derived(data.contractors.find((c) => c.id === contractorId) ?? null);
 
 	/** Run a page action from code (not a form) and return its data, or null when it failed. */
-	async function action(name: string, fields: Record<string, string>): Promise<Record<string, unknown> | null> {
-		const body = new FormData();
-		for (const [k, v] of Object.entries(fields)) body.set(k, v);
+	async function action(name: string, fields: Record<string, string> | FormData): Promise<Record<string, unknown> | null> {
+		const body = fields instanceof FormData ? fields : new FormData();
+		if (!(fields instanceof FormData)) for (const [k, v] of Object.entries(fields)) body.set(k, v);
 		try {
 			const res = await fetch(`?/${name}`, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
 			const result = deserialize(await res.text());
@@ -142,11 +168,13 @@
 		}
 	}
 
-	async function loadDraft(id: string) {
+	async function loadDraft(ids: string[]) {
 		drafting = true;
 		draftFailed = false;
-		const data = await action('draft', { id });
-		if (texting?.id !== id) return; // closed, or moved to another issue meanwhile
+		const body = new FormData();
+		for (const id of ids) body.append('id', id);
+		const data = await action('draft', body);
+		if (texting?.id !== ids[0] || tripIds.join() !== ids.join()) return; // closed, or changed meanwhile
 		const draft = data?.draft as { text: string; byClaude: boolean; fixed: string[] } | undefined;
 		if (draft) {
 			draftText = draft.text;
@@ -156,16 +184,41 @@
 		drafting = false;
 	}
 
-	function openTexting(id: string) {
+	/** Open the panel on one issue, with others already picked (Assign together…). */
+	function openTexting(id: string, more: string[] = []) {
 		archiving = null;
 		texting = { id, name: nameOf(id) };
+		extra = more.filter((m) => m !== id).slice(0, MAX_TRIP - 1);
+		today = leaseToday();
+		need = today;
 		draftText = '';
 		draftByClaude = false;
 		draftFixed = [];
-		contractorId = data.contractors.find((c) => !c.optedOut)?.id ?? '';
+		// Someone available first, then anyone who can be texted.
+		contractorId = (data.contractors.find((c) => !c.optedOut && c.availability?.status === 'available') ?? data.contractors.find((c) => !c.optedOut))?.id ?? '';
 		newName = newCompany = newPhone = newConsent = '';
-		void loadDraft(id);
+		void loadDraft([id, ...extra]);
 	}
+
+	/** One line about a contractor's open jobs, from this issue's point of view. */
+	/** A current job of theirs near this issue ("already at …"), worth one trip. */
+	function nearLine(c: (typeof data.contractors)[number]): string | null {
+		const lease = panelIssue?.lease;
+		const near = c.openJobs.find((j) => lease && j.lease === lease) ?? c.openJobs.find((j) => panelIssue?.property && j.property === panelIssue.property);
+		return near ? `Already at ${near.assetName}, ${lease && near.lease === lease ? 'same lease' : 'same property'}` : null;
+	}
+	/** Said under the list when the picked contractor is busy or hasn't answered a job yet. */
+	const busyNote = $derived.by(() => {
+		const a = chosen?.availability;
+		if (!chosen || !a || chosen.optedOut) return null;
+		if (a.status === 'waiting') return `${chosen.name} hasn’t replied to a job yet (${availabilityDetail(a).replace(/^Texted /, 'texted ')}). You can still assign them, or pick someone available.`;
+		if (a.status === 'working') return `${chosen.name} is on a job (${availabilityDetail(a)}). You can still assign them; it adds to their list.`;
+		return null;
+	});
+	const workedLine = (c: (typeof data.contractors)[number]) => {
+		const n = panelIssue?.property ? (c.jobsByProperty[panelIssue.property] ?? 0) : 0;
+		return n ? `Worked ${panelIssue!.property} ${n} ${n === 1 ? 'time' : 'times'}` : null;
+	};
 
 	const sentText = () => {
 		busy = true;
@@ -175,6 +228,38 @@
 			if (result.type === 'success') texting = null;
 		};
 	};
+
+	/*
+	 * Arriving from a link to one issue: expand its row, scroll to it and, if the link asks, open
+	 * its Assign or Archive panel (only when this viewer could open it from the row); the action is
+	 * then taken out of the URL so a reload doesn't reopen the panel. In afterNavigate, which runs
+	 * after SvelteKit's own scrolling (a `noscroll` link puts the old position back) and after the
+	 * effect above that closes panels when the tab or filters change. Once per navigation.
+	 */
+	const targetShown = $derived(!!target && rows.some((r) => r.id === target.id));
+	afterNavigate(() => {
+		if (!targetId || !targetShown) return;
+		const id = targetId;
+		const action = issueAction(page.url.searchParams);
+		if (!expanded.includes(id)) expanded = [...expanded, id];
+		if (action === 'assign' && data.canText && (tab === 'open' || tab === 'sent')) openTexting(id);
+		else if (action === 'archive' && data.canChange && tab !== 'archived' && tab !== 'resolved') openArchive([id]);
+		if (action) {
+			// On a full page load this runs while the page hydrates, before SvelteKit's router has
+			// started (replaceState throws then), so it waits a turn.
+			setTimeout(() => {
+				const url = new URL(page.url);
+				for (const k of ACTION_PARAMS) url.searchParams.delete(k);
+				replaceState(url, page.state);
+			}, 0);
+		}
+		void tick().then(() => {
+			const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			const el = document.getElementById(`issue-${id}`);
+			el?.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+			if (!action) el?.querySelector<HTMLElement>('button.more')?.focus({ preventScroll: true });
+		});
+	});
 
 	const draftNote = $derived(
 		drafting
@@ -207,9 +292,12 @@
 
 {#snippet row(r: (typeof data.issues)[number])}
 	{@const g = KIND_GLYPH[r.kind]}
-	{@const picks = data.canChange && tab !== 'resolved'}
+	{@const picks = (data.canChange || data.canText) && tab !== 'resolved'}
+	{@const manage = data.canChange && tab !== 'resolved'}
+	{@const canSend = data.canText && (tab === 'open' || tab === 'sent')}
+	{@const who = data.assigned[r.id]}
 	{@const isOpen = expanded.includes(r.id)}
-	<li class:sel={selected.includes(r.id)} class:nopick={!picks} class:open={isOpen}>
+	<li id="issue-{r.id}" class:sel={selected.includes(r.id)} class:nopick={!picks} class:open={isOpen} class:target={targetId === r.id}>
 		{#if picks}
 			<input type="checkbox" class="pick" aria-label="Select {r.assetName}" checked={selected.includes(r.id)} onchange={(e) => toggle(r.id, e.currentTarget.checked)} />
 		{/if}
@@ -219,10 +307,11 @@
 				{#if isWellKey(r.assetKey)}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{:else}<b class="name">{r.assetName}</b>{/if}
 				{#if unreadOf(r.id)}<span class="newreply">New reply</span>{/if}
 			</span>
+			{#if who && tab === 'sent'}<span class="assigned small">Assigned to <b>{who.contractor}</b>{who.need ? ` · needed ${needText(who.need, today)}` : ''}{who.texted ? '' : ' · not texted'}</span>{/if}
 			<span class="what"><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · <span class="detail" class:clamp={!isOpen}>{r.detail}</span></span>
 		</span>
 		<span class="when small" title={tab === 'resolved' ? 'Resolved' : 'First seen'}>{ago(tab === 'resolved' && r.resolvedAt ? r.resolvedAt : r.firstSeenAt)}</span>
-		<button type="button" class="more" aria-expanded={isOpen} aria-label="{isOpen ? 'Hide' : 'Show'} details{picks ? ' and actions' : ''} for {r.assetName}" onclick={() => toggleRow(r.id)}>
+		<button type="button" class="more" aria-expanded={isOpen} aria-label="{isOpen ? 'Hide' : 'Show'} details{manage || canSend ? ' and actions' : ''} for {r.assetName}" onclick={() => toggleRow(r.id)}>
 			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d={isOpen ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
 		</button>
 		{#if isOpen || threadsOf(r.id).length}
@@ -233,13 +322,13 @@
 				{#if r.note}“{r.note}” · {/if}
 				{r.source}{#if r.kind === 'VIOLATION' && data.canReadDocs} (<a href={isWellKey(r.assetKey) ? `/documents?g=violations&well=${encodeURIComponent(r.assetKey)}` : '/documents?g=violations'}>see the notices</a>){/if} · {#if tab === 'resolved' && r.resolvedAt}resolved {sinceText(r.resolvedAt)} ago{:else}{@const s = sinceText(r.firstSeenAt)}first seen {s === 'just now' ? s : `${s} ago`}{/if}
 			</span>
-			{#if picks}
+			{#if manage || canSend}
 				<span class="acts">
-					{#if tab === 'open' || tab === 'sent'}
-						<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Send again' : 'Send to contractor'}</button>
+					{#if canSend}
+						<button type="button" class="btn" class:on={texting?.id === r.id} onclick={() => openTexting(r.id)}>{tab === 'sent' ? 'Assign again' : 'Assign contractor'}</button>
 					{/if}
-					{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
-					{#if tab !== 'open'}
+					{#if manage && tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([r.id])}>Archive…</button>{/if}
+					{#if manage && tab !== 'open'}
 						<form method="POST" action="?/back" use:enhance={submitted}>
 							<input type="hidden" name="id" value={r.id} />
 							<button type="submit" class="btn" disabled={busy}>Bring back</button>
@@ -260,7 +349,7 @@
 				{#if threadOpen}
 					{#each threadsOf(r.id) as t (t.workOrderId)}
 						<div class="job">
-							<p class="small">To <b>{t.contractor}</b>{t.company ? `, ${t.company}` : ''} · {t.phone} · texted {sinceText(t.sentAt)} ago</p>
+							<p class="small">To {#if data.canSeeContractors}<a href="/contractors/{t.contractorId}">{t.contractor}</a>{:else}<b>{t.contractor}</b>{/if}{t.company ? `, ${t.company}` : ''} · {t.phone} · texted {sinceText(t.sentAt)} ago</p>
 							<ol class="msgs">
 								{#each t.events as e (e.id)}
 									<li class="msg {e.direction === 'OUTBOUND' ? 'out' : 'in'}" class:report={e.isReport}>
@@ -277,7 +366,7 @@
 												{/each}
 											</span>
 										{/if}
-										{#if e.direction === 'INBOUND' && !e.isReport}
+										{#if data.canText && e.direction === 'INBOUND' && !e.isReport}
 											<form method="POST" action="?/report" use:enhance={submitted}>
 												<input type="hidden" name="id" value={e.id} />
 												<button type="submit" class="linkbtn" disabled={busy}>Mark as report</button>
@@ -314,9 +403,8 @@
 		<div class="title">
 			<h1>Issues</h1>
 			<p>
-				Everything the Overview flags.{data.canChange ? ' Send an issue to a contractor by text, and archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
+				Everything the Overview flags.{data.canText ? ' Assign each issue to a contractor, who gets the job by text.' : ''}{data.canChange ? ' Archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
 				<a href="/issues/rules">{data.canChange ? 'Change when issues open' : 'When issues open'}</a>
-				{#if data.canChange}· <a href="/issues/contractors">Contractors</a>{/if}
 			</p>
 		</div>
 
@@ -338,7 +426,14 @@
 
 		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}
 		{#if form && 'done' in form && form.done}<p class="banner ok" role="status">{form.done}</p>{/if}
-		{#if !data.canChange}<p class="banner info">You can see issues; only admins can change their status.</p>{/if}
+		{#if targetId && !target}
+			<p class="banner info" role="status">That issue isn’t on this page any more: it was resolved more than 7 days ago, or no longer exists. <a href={withParams({})} data-sveltekit-noscroll>Dismiss</a></p>
+		{:else if target && !targetShown}
+			<p class="banner info" role="status">
+				{target.assetName}’s issue is hidden by the tab or filters. <a href={withParams({ tab: null, kind: null, loc: null, lease: null, [ISSUE_PARAM]: target.id })} data-sveltekit-noscroll>Show it</a>
+			</p>
+		{/if}
+		{#if !data.canChange}<p class="banner info">You can see issues; only people who can manage issues can change their status.</p>{/if}
 
 		<nav class="tabs" aria-label="Issue status">
 			{#each TABS as t (t.key)}
@@ -350,17 +445,14 @@
 
 		<div class="layout" class:with-panel={archiving !== null || texting !== null}>
 			<section class="list" aria-label="{TABS.find((t) => t.key === tab)?.label} issues">
-				{#if data.canChange && selected.length && tab !== 'resolved'}
+				{#if (data.canChange || data.canText) && selected.length && tab !== 'resolved'}
 					<div class="bulk" role="toolbar" aria-label="Selected issues">
 						<b>{selected.length} selected</b>
-						{#if tab !== 'sent'}
-							<form method="POST" action="?/contractor" use:enhance={submitted}>
-								{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
-								<button type="submit" class="btn" disabled={busy}>Mark contractor sent</button>
-							</form>
+						{#if data.canText && tab === 'open'}
+							<button type="button" class="btn" disabled={selected.length > MAX_TRIP} title={selected.length > MAX_TRIP ? `One trip holds up to ${MAX_TRIP} issues` : undefined} onclick={() => openTexting(selected[0], selected.slice(1))}>Assign together…</button>
 						{/if}
-						{#if tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([...selected])}>Archive…</button>{/if}
-						{#if tab !== 'open'}
+						{#if data.canChange && tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([...selected])}>Archive…</button>{/if}
+						{#if data.canChange && tab !== 'open'}
 							<form method="POST" action="?/back" use:enhance={submitted}>
 								{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
 								<button type="submit" class="btn" disabled={busy}>Bring back</button>
@@ -385,7 +477,7 @@
 							<p>None.</p>
 						{/if}
 					</div>
-				{:else if data.canChange && tab !== 'resolved'}
+				{:else if (data.canChange || data.canText) && tab !== 'resolved'}
 					<label class="selectall"><input type="checkbox" checked={allOn} onchange={(e) => (selected = e.currentTarget.checked ? rows.map((r) => r.id) : [])} /> Select all {rows.length}</label>
 				{/if}
 
@@ -396,7 +488,7 @@
 							{@const land = data.locations.find((l) => l.property === g.property)?.land}
 							<section class="group" aria-labelledby="g-{g.property}">
 								<div class="ghead">
-									{#if data.canChange && tab !== 'resolved'}
+									{#if (data.canChange || data.canText) && tab !== 'resolved'}
 										<input
 											type="checkbox"
 											class="pick"
@@ -438,28 +530,45 @@
 
 			{#if texting}
 				<aside class="panel" aria-labelledby="text-title">
-					<form method="POST" action="?/text" use:enhance={sentText}>
-						<input type="hidden" name="id" value={texting.id} />
+					<form method="POST" action="?/assign" use:enhance={sentText}>
+						{#each tripIds as id (id)}<input type="hidden" name="id" value={id} />{/each}
 						<div class="phead">
-							<h2 id="text-title">Send {texting.name} to a contractor</h2>
+							<h2 id="text-title">Assign {texting.name}{extra.length ? ` and ${extra.length} more` : ''}</h2>
 							<button type="button" class="x" aria-label="Close" onclick={() => (texting = null)}>
 								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
 							</button>
 						</div>
-						{#if !data.texting.sms}<p class="banner info">Texting isn’t set up on this server yet (Twilio keys), so Send is off. You can still check the draft.</p>{/if}
+						{#if panelIssue}
+							<p class="small issuebox"><b>{panelIssue.assetName}</b> · {KIND_LABEL[panelIssue.kind]} · {panelIssue.detail}<br />{panelIssue.lease ?? panelIssue.property ?? ''} · open {sinceText(panelIssue.firstSeenAt)}</p>
+						{/if}
+						{#if !data.texting.sms}<p class="banner info">Texting isn’t set up on this server yet (Twilio keys), so you can assign without texting only. You can still check the draft.</p>{/if}
+
 						<fieldset>
-							<legend>Send to</legend>
-							<select name="contractorId" bind:value={contractorId} aria-label="Contractor">
-								{#each data.contractors as c (c.id)}
-									<option value={c.id} disabled={c.optedOut}>{c.name}{c.company ? `, ${c.company}` : ''} · {c.phone}{c.optedOut ? ' (replied STOP)' : ''}</option>
-								{/each}
-								<option value="">New contractor…</option>
-							</select>
-							<p class="small">
-								{data.contractors.length
-									? 'Saved contractors are listed first. New contractor… asks for their details and saves them for next time.'
-									: 'No saved contractors yet. The first one you send to is saved here for next time.'}
-							</p>
+							<legend>Contractor</legend>
+							<input type="hidden" name="contractorId" value={contractorId} />
+							{#each data.contractors as c (c.id)}
+								{@const worked = workedLine(c)}
+								{@const near = nearLine(c)}
+								<label class="radio ccard" class:on={contractorId === c.id} class:stopped={c.optedOut}>
+									<input type="radio" name="pick" value={c.id} bind:group={contractorId} />
+									<span>
+										<span class="cname"><b>{c.name}</b>{c.company ? ` · ${c.company}` : ''}{#if c.availability}<ContractorStatus availability={c.availability} detail={false} />{/if}</span>
+										{#if c.optedOut}
+											<span class="small">Call them, then assign without texting</span>
+										{:else}
+											{#if c.availability && c.availability.status !== 'available'}<span class="small">{availabilityDetail(c.availability)}</span>{/if}
+											{#if near}<span class="small">{near}</span>{/if}
+											{#if c.replies || worked}<span class="small">{[c.replies && c.replies[0].toUpperCase() + c.replies.slice(1), worked].filter(Boolean).join(' · ')}</span>{/if}
+										{/if}
+									</span>
+									{#if data.canSeeContractors}<a class="view small" href="/contractors/{c.id}" onclick={(e) => e.stopPropagation()}>View</a>{/if}
+								</label>
+							{/each}
+							{#if busyNote}<p class="busynote small" role="status">{busyNote}</p>{/if}
+							<label class="radio ccard" class:on={contractorId === ''}>
+								<input type="radio" name="pick" value="" bind:group={contractorId} />
+								<span><b>+ New contractor…</b><span class="small">Saved for next time.</span></span>
+							</label>
 							{#if contractorId === ''}
 								<label class="note">Name<input name="name" required maxlength="120" bind:value={newName} autocomplete="off" /></label>
 								<label class="note"><span>Company <span class="small">(optional)</span></span><input name="company" maxlength="120" bind:value={newCompany} autocomplete="off" /></label>
@@ -468,42 +577,54 @@
 								<p class="small">Only text people who said yes. Carriers require a record of it.</p>
 							{/if}
 						</fieldset>
+
+						<fieldset>
+							<legend>Needed</legend>
+							<div class="needrow">
+								<div class="seg quick">
+									{#each [['Today', today], ['Tomorrow', addDays(today, 1)]] as [label, day] (label)}
+										<button type="button" class:on={need === day} aria-pressed={need === day} onclick={() => (need = day)}>{label}</button>
+									{/each}
+								</div>
+								<input type="date" class="needdate" name="need" aria-label="Needed on" required min={today} max={addDays(today, MAX_NEED_DAYS)} bind:value={need} />
+							</div>
+						</fieldset>
+
 						<div class="note">
 							<div class="msghead">
-								<label for="text-msg">Message{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
+								<label for="text-msg">Text{draftByClaude && !drafting ? ' · drafted by Claude' : ''}</label>
 								<span>
 									{#if data.texting.trial}
 										<button type="button" class="linkbtn" disabled={drafting} onclick={() => (draftText = 'sms_appointment_reminders')}>Use trial template</button>
 										·
 									{/if}
-									<button type="button" class="linkbtn" disabled={drafting} onclick={() => texting && loadDraft(texting.id)}>Redraft</button>
+									<button type="button" class="linkbtn" disabled={drafting} onclick={() => loadDraft(tripIds)}>Redraft</button>
 								</span>
 							</div>
 							{#if data.texting.trial}
 								<p class="small">Twilio trial: texts only go to numbers verified in Twilio, and the message must be a template name. “Use trial template” sends Twilio’s sample appointment reminder, without the lines below. Turn trial mode off in Admin → Texting once the account is upgraded.</p>
 							{/if}
-							<textarea id="text-msg" name="description" rows="7" maxlength="600" required bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
+							<textarea id="text-msg" name="description" rows="6" maxlength="600" bind:value={draftText} disabled={drafting} aria-describedby="text-msg-note"></textarea>
 							<p class="small" id="text-msg-note" aria-live="polite">{draftNote}</p>
 						</div>
 						{#if draftFixed.length}
 							<details class="fixedlines">
-								<summary class="small">+ location, map link, reply and STOP lines (added to every text)</summary>
-								<pre>{draftFixed.join('\n')}</pre>
+								<summary class="small">+ when it’s needed, location, map link, reply and STOP lines (added to every text)</summary>
+								<pre>{[...(need ? [needLine(need, today)] : []), ...draftFixed].join('\n')}</pre>
 							</details>
 						{/if}
-						<p class="small">It comes from LeaCo’s number and marks the issue contractor sent. Their reply lands on this issue, under Contractor sent.</p>
+						<p class="small">
+							Assigning marks {extra.length ? 'each issue' : 'the issue'} Contractor sent and shows “Assigned to {chosen?.name ?? (newName || 'them')}” on {extra.length ? 'their rows' : 'its row'}. Their replies land on the issue.
+						</p>
 						<div class="pacts sticky">
-							<button type="submit" class="btn primary" disabled={busy || drafting || !data.texting.sms || !draftText.trim()}>Send text</button>
+							<button type="submit" name="text" value="true" class="btn primary" disabled={busy || drafting || !data.texting.sms || !draftText.trim() || !!chosen?.optedOut}>Assign and text</button>
 							<button type="button" class="btn" onclick={() => (texting = null)}>Cancel</button>
 						</div>
-					</form>
-					{#if data.issues.find((i) => i.id === texting?.id)?.status !== 'CONTRACTOR_SENT'}
-						<form method="POST" action="?/contractor" class="marksent" use:enhance={sentText}>
-							<input type="hidden" name="id" value={texting.id} />
+						<p class="marksent">
 							<span class="small">Already reached them another way?</span>
-							<button type="submit" class="linkbtn" disabled={busy}>Mark as sent without texting</button>
-						</form>
-					{/if}
+							<button type="submit" name="text" value="false" class="linkbtn" disabled={busy} formnovalidate={contractorId !== ''}>Assign without texting</button>
+						</p>
+					</form>
 				</aside>
 			{/if}
 
@@ -864,6 +985,24 @@
 		background: var(--ops-accent-tint);
 	}
 
+	/* The issue a link pointed at: marked while the link is open, with a brief flash on arrival. */
+	li.target {
+		box-shadow: inset 3px 0 0 var(--ops-accent);
+		animation: target-flash 1.6s ease-out;
+	}
+
+	@keyframes target-flash {
+		from {
+			background: var(--ops-accent-soft);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		li.target {
+			animation: none;
+		}
+	}
+
 	.pick,
 	.selectall input {
 		width: 18px;
@@ -1095,6 +1234,109 @@
 		font-size: 14.5px;
 	}
 
+	.issuebox {
+		margin: 0;
+		padding: 10px 12px;
+		border-radius: 8px;
+		background: var(--ops-accent-tint);
+	}
+
+	.ccard {
+		align-items: flex-start;
+	}
+
+	.ccard > span {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		gap: 2px;
+	}
+
+	.cname {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+	}
+
+	.busynote {
+		margin: 0;
+		padding: 8px 10px;
+		border: 1px solid var(--ops-warn-line);
+		border-radius: 8px;
+		background: var(--ops-warn-tint);
+		color: var(--ops-warn-ink);
+	}
+
+	.ccard.stopped {
+		color: var(--ops-muted);
+	}
+
+	.ccard .view {
+		align-self: center;
+	}
+
+	.seg {
+		display: flex;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+
+	.seg button:first-child {
+		border-left: 0;
+	}
+
+	.seg button {
+		flex: 1;
+		min-height: 40px;
+		font: inherit;
+		font-size: 14px;
+		color: inherit;
+		background: none;
+		border: 0;
+		border-left: 1px solid var(--ops-line);
+		cursor: pointer;
+	}
+
+	.seg button:focus-visible {
+		outline: 2px solid var(--ops-accent);
+		outline-offset: -2px;
+	}
+
+	.seg button.on {
+		background: var(--ops-accent);
+		color: #fff;
+		font-weight: 600;
+	}
+
+	.needrow {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.needrow .quick {
+		flex: 2 1 180px;
+	}
+
+	.needdate {
+		flex: 1 1 150px;
+		min-height: 40px;
+		padding: 6px 10px;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		font: inherit;
+		font-size: 14px;
+		background: var(--ops-panel);
+		color: inherit;
+	}
+
+	.assigned {
+		display: block;
+		color: var(--ops-ink-2);
+	}
+
 	.radio {
 		display: flex;
 		gap: 10px;
@@ -1284,8 +1526,7 @@
 		gap: 10px;
 	}
 
-	.panel select,
-	.panel input:not([type='radio']):not([type='date']):not([type='hidden']) {
+	.panel input:not([type='radio']):not([type='checkbox']):not([type='date']):not([type='hidden']) {
 		min-height: 40px;
 		padding: 6px 10px;
 		border: 1px solid var(--ops-line);

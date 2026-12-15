@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import type { DispatchFacts } from '$lib/leaco/dispatch/facts';
-import { MAX_DESCRIPTION, templateDescription } from '$lib/leaco/dispatch/message';
+import { MAX_DESCRIPTION, tripTemplate } from '$lib/leaco/dispatch/message';
 
 /**
  * Drafts the description part of a contractor text with Claude (Sonnet 5.5) from the issue's
@@ -21,7 +21,9 @@ Rules:
 - Say which well it is and what kind (producing well or injector), what is happening, and why the dashboard flagged it (the "whyFlagged" rule), using the recent readings when they help.
 - Use only facts given to you. Do not guess at causes or tell them how to fix it. Do not invent numbers or dates; write dates like "Nov 29".
 - Do not name any LeaCo staff, and do not add a greeting, sign-off, location, link or opt-out line (those are added separately).
-- Start with the well name. Do not start with "LeaCo:".`;
+- Start with the well name. Do not start with "LeaCo:".
+- When you are given several issues, they are one trip for the same contractor: cover each well briefly in the same message, at most about 450 characters in all.
+- Do not say when the job is needed; that line is added separately.`;
 
 const Draft = z.object({ message: z.string().trim().min(1).max(MAX_DESCRIPTION) });
 
@@ -31,12 +33,15 @@ export function draftingConfigured(): boolean {
 	return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
 }
 
-export async function draftDescription(facts: DispatchFacts): Promise<DraftResult> {
-	const fallback = (reason: 'not_set_up' | 'failed'): DraftResult => ({ text: templateDescription(facts), byClaude: false, reason });
+/** One issue, or several on one trip (the first is the one the panel opened on). */
+export async function draftDescription(facts: DispatchFacts | DispatchFacts[]): Promise<DraftResult> {
+	const list = Array.isArray(facts) ? facts : [facts];
+	const fallback = (reason: 'not_set_up' | 'failed'): DraftResult => ({ text: tripTemplate(list), byClaude: false, reason });
 	if (!draftingConfigured()) return fallback('not_set_up');
 
 	// Location is added by code; Claude doesn't need it.
-	const { location: _location, ...forClaude } = facts;
+	const strip = ({ location: _location, ...rest }: DispatchFacts) => rest;
+	const forClaude = list.length === 1 ? strip(list[0]) : { issues: list.map(strip) };
 	try {
 		const client = new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 0 });
 		const response = await client.beta.messages.create({
@@ -52,14 +57,14 @@ export async function draftDescription(facts: DispatchFacts): Promise<DraftResul
 					type: 'json_schema',
 					schema: {
 						type: 'object',
-						properties: { message: { type: 'string', description: 'The opening of the text, at most about 300 characters.' } },
+						properties: { message: { type: 'string', description: 'The opening of the text, at most about 300 characters (450 for several issues).' } },
 						required: ['message'],
 						additionalProperties: false
 					}
 				}
 			},
 			system: SYSTEM,
-			messages: [{ role: 'user', content: `Facts about the issue (JSON):\n${JSON.stringify(forClaude, null, 2)}` }]
+			messages: [{ role: 'user', content: `Facts about the ${list.length === 1 ? 'issue' : 'issues on this trip'} (JSON):\n${JSON.stringify(forClaude, null, 2)}` }]
 		});
 		if (response.stop_reason !== 'end_turn') {
 			console.warn(`[dispatch] draft not used: stop_reason ${response.stop_reason}`);

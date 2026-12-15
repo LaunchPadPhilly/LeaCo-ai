@@ -32,8 +32,12 @@ export async function getSessionUser(token: string | undefined) {
 			include: {
 				user: {
 					include: {
-						roles: { include: { role: true } },
-						mcpScopes: { where: { revokedAt: null } }
+						mcpScopes: { where: { revokedAt: null } },
+						// Site permissions: active memberships and their groups' active grants (guards.ts).
+						groupMemberships: {
+							where: { removedAt: null },
+							include: { group: { select: { id: true, slug: true, name: true, isSystem: true, permissionGrants: { where: { revokedAt: null }, select: { permission: true } } } } }
+						}
 					}
 				}
 			}

@@ -3,13 +3,16 @@ import { prisma } from '$lib/server/prisma';
 import { scopeToWireFormat } from '$lib/server/mcp/scopes';
 import { deriveAccountStatus } from '$lib/server/userStatus';
 import { removeUser } from '$lib/server/userRemoval';
+import { requirePermissionApi, requirePermissionPage } from '$lib/server/auth/guards';
+import { isLastProtectedMember } from '$lib/server/auth/groups';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params, locals }) => {
+export const load: PageServerLoad = async ({ params, locals, url }) => {
+	requirePermissionPage(locals.user, 'USERS_MANAGE', url.pathname);
 	const user = await prisma.user.findUnique({
 		where: { id: params.id },
 		include: {
-			roles: { include: { role: true } },
+			groupMemberships: { where: { removedAt: null }, include: { group: { select: { id: true, name: true } } } },
 			mcpScopes: { orderBy: { grantedAt: 'desc' } },
 			mcpTokens: {
 				where: { revokedAt: null, expiresAt: { gt: new Date() } },
@@ -36,7 +39,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			displayName: user.displayName,
 			status: deriveAccountStatus(user.status, Boolean(hasValidSession)),
 			lastLoginAt: user.lastLoginAt,
-			isAdmin: user.roles.some((userRole) => userRole.role.name === 'ADMIN'),
+			groups: user.groupMemberships.map((m) => ({ id: m.group.id, name: m.group.name })),
 			isSelf: locals.user?.id === user.id
 		},
 		scopeHistory: user.mcpScopes.map((grant) => ({
@@ -65,7 +68,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
 export const actions: Actions = {
 	revokeToken: async ({ request, locals, params }) => {
-		const actingUserId = requireAdmin(locals);
+		const actingUserId = requireUserManager(locals);
 		const data = await request.formData();
 		const tokenId = data.get('tokenId');
 		if (typeof tokenId !== 'string' || !tokenId) throw error(400, 'tokenId is required');
@@ -88,7 +91,7 @@ export const actions: Actions = {
 	},
 
 	revokeAllTokens: async ({ locals, params }) => {
-		const actingUserId = requireAdmin(locals);
+		const actingUserId = requireUserManager(locals);
 
 		const revoked = await prisma.mcpAccessToken.updateMany({
 			where: { userId: params.id, revokedAt: null },
@@ -112,9 +115,11 @@ export const actions: Actions = {
 	},
 
 	removeUser: async ({ locals, params }) => {
-		const actingUserId = requireAdmin(locals);
+		const actingUserId = requireUserManager(locals);
 		// Never yourself, which also means the site can never be left with no admin.
 		if (params.id === actingUserId) return fail(400, { message: 'You cannot remove yourself.' });
+		// The Admin group must keep someone (ADR 0002); a database trigger refuses it too.
+		if (await isLastProtectedMember(params.id)) return fail(400, { message: 'This is the only person in the Admin group. Add someone else to Admin first.' });
 
 		const user = await prisma.user.findUnique({ where: { id: params.id }, select: { status: true } });
 		if (!user) throw error(404, 'User not found');
@@ -124,8 +129,6 @@ export const actions: Actions = {
 	}
 };
 
-function requireAdmin(locals: App.Locals) {
-	const isAdmin = locals.user?.roles.some((userRole) => userRole.role.name === 'ADMIN');
-	if (!locals.user || !isAdmin) throw error(403, 'Admin access required');
-	return locals.user.id;
+function requireUserManager(locals: App.Locals) {
+	return requirePermissionApi(locals.user, 'USERS_MANAGE').id;
 }

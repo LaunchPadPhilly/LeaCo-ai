@@ -22,21 +22,24 @@
 
 	let { data, form }: PageProps = $props();
 
-	// Admin is one route with four client-side screens (?screen=). Only /admin/users/[id] is a
-	// separate route. Direction A phase 5: Users first; access shown as switches. Every action
-	// and form field is unchanged; the server is the same.
-	const SCREENS = [
+	// Admin is one route with client-side screens (?screen=). Only /admin/users/[id] is a separate
+	// route. Each screen needs its own site permission (data.can); tabs the viewer can't use are
+	// hidden, and the server sends nothing for them.
+	const ALL_SCREENS = [
 		{ key: 'users', label: 'Users' },
+		{ key: 'groups', label: 'Groups' },
+		{ key: 'map', label: 'Map' },
+		{ key: 'texting', label: 'Texting' },
 		{ key: 'agents', label: 'Agents' },
 		{ key: 'clients', label: 'Connected apps' },
-		{ key: 'activity', label: 'Activity log' },
-		{ key: 'texting', label: 'Texting' },
-		{ key: 'map', label: 'Map' }
+		{ key: 'activity', label: 'Activity log' }
 	] as const;
-	type Screen = (typeof SCREENS)[number]['key'];
-	const DEFAULT: Screen = 'users';
-	const isScreen = (s: string | null | undefined): s is Screen => SCREENS.some((x) => x.key === s);
+	type Screen = (typeof ALL_SCREENS)[number]['key'];
+	const SCREENS = $derived(ALL_SCREENS.filter((s) => data.can[s.key]));
+	const DEFAULT = $derived<Screen>(SCREENS[0]?.key ?? 'users');
+	const isScreen = (s: string | null | undefined): s is Screen => ALL_SCREENS.some((x) => x.key === s && data.can[x.key]);
 
+	// svelte-ignore state_referenced_locally
 	let activeScreen = $state<Screen>(isScreen(page.url.searchParams.get('screen')) ? (page.url.searchParams.get('screen') as Screen) : DEFAULT);
 
 	// After an action, show the screen it came from.
@@ -55,6 +58,7 @@
 
 	const counts = $derived<Record<Screen, number | null>>({
 		users: data.users.length,
+		groups: data.groups.length,
 		agents: data.agents.filter((a) => !a.revokedAt).length,
 		clients: data.clients.filter((c) => !c.disabledAt).length,
 		activity: null,
@@ -63,10 +67,6 @@
 	});
 
 	// ---------- Map screen: which Dropbox KMZ files the map's land comes from
-	let mapText = $state('');
-	$effect(() => {
-		mapText = data.map.sources.join('\n');
-	});
 	/* Filters (name, property, kind of land, when it changed) and grouping; the kinds and properties
 	   come from the map's own sorting rules (mapFileLand.ts), so they match the layers a file draws. */
 	let mapFilter = $state<MapFileFilter>({ ...NO_FILTER });
@@ -82,9 +82,6 @@
 	const OFF_MAX = 60;
 	// Newest first (the loader's order); files of only pins hold no land outlines, so they wait behind a switch.
 	const offPick = $derived(unlisted.filter((f) => showPinOnly || f.shapes > 0).slice(0, OFF_MAX));
-	const mapUnsaved = $derived(mapText.trim() !== data.map.sources.join('\n').trim());
-	let howOpen = $state(false);
-	const pathsOpen = $derived(mapUnsaved || (form?.screen === 'map' && 'message' in form && !!form.message));
 
 	/* "New" = first synced since this browser last opened the Map screen. */
 	const SEEN_KEY = `${storageKeyPrefix}map-files-seen`;
@@ -260,6 +257,25 @@
 	];
 	const maxCount = $derived(Math.max(1, ...data.activity.byAction.map((row) => row.count)));
 	let query = $state('');
+
+	// ---------- Groups screen
+	let groupId = $state<string | null>(page.url.searchParams.get('group'));
+	$effect(() => {
+		const g = form && 'groupId' in form ? (form.groupId as string | undefined) : undefined;
+		if (g) groupId = g;
+	});
+	const group = $derived(data.groups.find((g) => g.id === groupId) ?? data.groups[0] ?? null);
+	function pickGroup(id: string) {
+		groupId = id;
+		renaming = false;
+		const url = new URL(page.url);
+		url.searchParams.set('screen', 'groups');
+		url.searchParams.set('group', id);
+		replaceState(url, page.state);
+	}
+	const SECTIONS = $derived([...new Set(data.permissionOptions.map((p) => p.sectionLabel))]);
+	const notInGroup = $derived(group ? data.users.filter((u) => !group.members.some((m) => m.id === u.id)) : []);
+	let renaming = $state(false);
 	const users = $derived(
 		query.trim() ? data.users.filter((u) => `${u.displayName ?? ''} ${u.email}`.toLowerCase().includes(query.trim().toLowerCase())) : data.users
 	);
@@ -273,7 +289,7 @@
 	<main class="body">
 		<div class="title">
 			<h1>Admin</h1>
-			<p>Who can sign in, and what each person and AI agent can read. Every change here goes in the activity log.</p>
+			<p>Who can sign in, what each group can do, and what each person and AI agent can read. Every change here goes in the activity log.</p>
 		</div>
 
 		<nav class="tabs" aria-label="Admin screens">
@@ -307,13 +323,10 @@
 							<input type="search" placeholder="Find a person" aria-label="Find a person" bind:value={query} />
 						</label>
 					</div>
-					{#snippet adminSwitch(user: (typeof data.users)[number])}
-						<form method="POST" action={user.isAdmin ? '?/revokeAdmin' : '?/grantAdmin'} use:enhance>
-							<input type="hidden" name="userId" value={user.id} />
-							<button type="submit" class="switch" role="switch" aria-checked={user.isAdmin} aria-label="Admin for {user.displayName ?? user.email}">
-								<span class="track" aria-hidden="true"><span class="knob"></span></span>{user.isAdmin ? 'On' : 'Off'}
-							</button>
-						</form>
+					{#snippet groupChips(user: (typeof data.users)[number])}
+						{#each user.groups as g (g.id)}
+							{#if data.can.groups}<a class="gchip" href="/admin?screen=groups&group={g.id}">{g.name}</a>{:else}<span class="gchip">{g.name}</span>{/if}
+						{:else}<span class="muted small">None</span>{/each}
 					{/snippet}
 					{#snippet scopeSwitch(user: (typeof data.users)[number], scope: (typeof data.scopeOptions)[number])}
 						{@const on = user.scopes.includes(scope.value)}
@@ -336,7 +349,7 @@
 								</div>
 								<span class="sub">Last sign-in {formatDay(user.lastLoginAt)}</span>
 								<dl class="urows">
-									<div><dt>Admin</dt><dd>{@render adminSwitch(user)}</dd></div>
+									<div><dt>Groups</dt><dd>{@render groupChips(user)}</dd></div>
 									{#each data.scopeOptions as scope (scope.value)}
 										<div><dt class="mono">{scope.label}</dt><dd>{@render scopeSwitch(user, scope)}</dd></div>
 									{/each}
@@ -352,7 +365,7 @@
 									<th scope="col">Person</th>
 									<th scope="col">Status</th>
 									<th scope="col">Last sign-in</th>
-									<th scope="col">Admin</th>
+									<th scope="col">Groups</th>
 									{#each data.scopeOptions as scope (scope.value)}<th scope="col" class="mono">{scope.label}</th>{/each}
 								</tr>
 							</thead>
@@ -366,7 +379,7 @@
 										</th>
 										<td><span class="pill {st.tone}">{st.label}</span></td>
 										<td class="muted">{formatDay(user.lastLoginAt)}</td>
-										<td>{@render adminSwitch(user)}</td>
+										<td>{@render groupChips(user)}</td>
 										{#each data.scopeOptions as scope (scope.value)}
 											<td>{@render scopeSwitch(user, scope)}</td>
 										{/each}
@@ -391,7 +404,7 @@
 					<section class="card" aria-labelledby="scopes-title">
 						<h2 id="scopes-title">What each access means</h2>
 						<dl class="scopes">
-							<div><dt>Admin</dt><dd>Can open this page and change issues and issue rules.</dd></div>
+							<div><dt>Groups</dt><dd>What a person can do on the site: Admin screens, contractors, issues, the map. Set on the Groups screen.</dd></div>
 							{#each data.scopeOptions as scope (scope.value)}
 								<div><dt class="mono">{scope.label}</dt><dd>{SCOPE_HELP[scope.value] ?? 'Data access through AI apps.'}</dd></div>
 							{/each}
@@ -399,6 +412,145 @@
 						<p class="muted small">New people get {data.scopeOptions[0]?.label} on their first sign-in, nothing else.</p>
 					</section>
 				</aside>
+			</div>
+		{:else if activeScreen === 'groups'}
+			{#if form?.screen === 'groups' && 'message' in form && form.message}<div class="banner bad" role="alert">{form.message}</div>{/if}
+			{#if form?.screen === 'groups' && 'done' in form && form.done}<div class="banner ok" role="status">{form.done}</div>{/if}
+
+			<div class="cols groups">
+				<aside class="side">
+					<section class="card list" aria-labelledby="groups-title">
+						<div class="lhead"><h2 id="groups-title">Groups</h2></div>
+						<ul class="glist">
+							{#each data.groups as g (g.id)}
+								<li>
+									<button type="button" aria-current={group?.id === g.id ? 'true' : undefined} onclick={() => pickGroup(g.id)}>
+										<b>{g.name}{#if g.isSystem}<span class="pill info">Protected</span>{/if}</b>
+										<span class="sub">{g.members.length} {g.members.length === 1 ? 'person' : 'people'} · {g.permissions.length === data.permissionOptions.length ? `all ${g.permissions.length}` : g.permissions.length} {g.permissions.length === 1 ? 'permission' : 'permissions'}</span>
+									</button>
+								</li>
+							{/each}
+						</ul>
+						<p class="foot">A person can be in several groups and can do whatever any of them allows.</p>
+					</section>
+					<section class="card" aria-labelledby="newgroup-title">
+						<h2 id="newgroup-title">New group</h2>
+						<form method="POST" action="?/createGroup" use:enhance class="gform">
+							<label for="ng-name">Name</label>
+							<input id="ng-name" name="name" required maxlength="60" placeholder="Field supervisors" />
+							<label for="ng-desc">What it’s for <span class="muted">(optional)</span></label>
+							<input id="ng-desc" name="description" maxlength="300" placeholder="Send jobs to contractors and keep issues moving." />
+							<button type="submit" class="btn primary">Create group</button>
+						</form>
+					</section>
+				</aside>
+
+				{#if group}
+					<section class="card list gcard" aria-labelledby="group-title">
+						<div class="ghead">
+							<div>
+								<h2 id="group-title">{group.name}</h2>
+								{#if group.description}<p class="muted small">{group.description}</p>{/if}
+							</div>
+							<div class="gacts">
+								<button type="button" class="btn" aria-expanded={renaming} onclick={() => (renaming = !renaming)}>Rename</button>
+								{#if !group.isSystem}
+									<form
+										method="POST"
+										action="?/deleteGroup"
+										use:enhance={({ cancel }) => {
+											if (!confirm(`Delete ${group.name}? Its people lose what it allowed, unless another group gives it.`)) cancel();
+										}}
+									>
+										<input type="hidden" name="groupId" value={group.id} />
+										<button type="submit" class="btn danger">Delete group</button>
+									</form>
+								{/if}
+							</div>
+						</div>
+						{#if renaming}
+							<form
+								method="POST"
+								action="?/updateGroup"
+								use:enhance={() =>
+									async ({ update }) => {
+										await update({ reset: false });
+										renaming = false;
+									}}
+								class="gform pad"
+							>
+								<input type="hidden" name="groupId" value={group.id} />
+								<label for="eg-name">Name</label>
+								<input id="eg-name" name="name" required maxlength="60" value={group.name} />
+								<label for="eg-desc">What it’s for</label>
+								<input id="eg-desc" name="description" maxlength="300" value={group.description ?? ''} />
+								<div class="gacts"><button type="submit" class="btn primary">Save</button><button type="button" class="btn" onclick={() => (renaming = false)}>Cancel</button></div>
+							</form>
+						{/if}
+
+						{#each SECTIONS as section (section)}
+							<h3 class="gh">{section}</h3>
+							<ul class="perms">
+								{#each data.permissionOptions.filter((p) => p.sectionLabel === section) as p (p.value)}
+									{@const on = group.permissions.includes(p.value)}
+									{@const locked = group.isSystem && on && (p.value === 'GROUPS_MANAGE' || p.value === 'USERS_MANAGE')}
+									<li>
+										<span><b>{p.label}</b><span class="sub">{p.help}</span></span>
+										<form method="POST" action="?/setGroupPermission" use:enhance>
+											<input type="hidden" name="groupId" value={group.id} />
+											<input type="hidden" name="permission" value={p.value} />
+											<input type="hidden" name="on" value={on ? 'false' : 'true'} />
+											<button
+												type="submit"
+												class="switch"
+												role="switch"
+												aria-checked={on}
+												disabled={locked}
+												title={locked ? 'The Admin group always keeps this' : undefined}
+												aria-label="{p.label} for {group.name}"
+											>
+												<span class="track" aria-hidden="true"><span class="knob"></span></span>{on ? 'On' : 'Off'}
+											</button>
+										</form>
+									</li>
+								{/each}
+							</ul>
+						{/each}
+
+						<h3 class="gh">People in this group</h3>
+						<ul class="perms">
+							{#each group.members as m (m.id)}
+								<li>
+									<span>
+										<b>{m.displayName ?? m.email}</b>
+										<span class="sub">{m.displayName ? `${m.email} · ` : ''}added {formatDay(m.addedAt)}{m.addedBy ? ` by ${m.addedBy}` : ''}</span>
+									</span>
+									<form method="POST" action="?/removeGroupMember" use:enhance>
+										<input type="hidden" name="groupId" value={group.id} />
+										<input type="hidden" name="userId" value={m.id} />
+										<button type="submit" class="btn">Remove</button>
+									</form>
+								</li>
+							{:else}
+								<li><span class="muted">Nobody yet.</span></li>
+							{/each}
+						</ul>
+						{#if notInGroup.length}
+							<form method="POST" action="?/addGroupMember" use:enhance class="gadd">
+								<input type="hidden" name="groupId" value={group.id} />
+								<select name="userId" required aria-label="Add a person to {group.name}">
+									<option value="">Add a person…</option>
+									{#each notInGroup as u (u.id)}<option value={u.id}>{u.displayName ? `${u.displayName} (${u.email})` : u.email}</option>{/each}
+								</select>
+								<button type="submit" class="btn primary">Add</button>
+							</form>
+						{/if}
+						<p class="foot">
+							The Admin group holds every permission. It can’t be deleted or left empty, and you can’t remove yourself from it. Data, Reports and Documents access stays on the Users screen,
+							one person at a time. Every change here goes in the activity log.
+						</p>
+					</section>
+				{/if}
 			</div>
 		{:else if activeScreen === 'agents'}
 			<p class="lede">An agent token lets a script or service read LeaCo data through the MCP server with no person signed in. Give each one only the access it needs, and an end date. Prefer these over the shared <code>MCP_SERVER_TOKEN</code>.</p>
@@ -586,14 +738,14 @@
 				<h2 id="texting-title">Texting contractors</h2>
 				<p class="muted">
 					{data.texting.configured
-						? 'Twilio is set up on this server, so admins can text issues to contractors from the Issues page.'
+						? 'Twilio is set up on this server, so people who can text contractors can send issues from the Issues page.'
 						: 'Twilio isn’t set up on this server (keys missing), so Send is off on the Issues page.'}
 				</p>
 				<div class="setting">
 					<div>
 						<b>Twilio trial mode</b>
 						<p class="muted">
-							For a Twilio free trial, which only sends Twilio’s sample messages, to numbers verified in Twilio. When it’s on, the Send panel has a “Use trial template” button
+							For a Twilio free trial, which only sends Twilio’s sample messages, to numbers verified in Twilio. When it’s on, the Assign panel has a “Use trial template” button
 							that sends Twilio’s sample appointment reminder instead of LeaCo’s message. Turn it off once the Twilio account is upgraded.
 						</p>
 					</div>
@@ -609,7 +761,7 @@
 			<section class="card mhead" aria-labelledby="map-title">
 				<div class="mintro">
 					<h2 id="map-title">Map land files</h2>
-					<p class="muted">Which Dropbox map files (KMZ) draw LeaCo’s land on the map. <a href="#map-how" onclick={() => (howOpen = true)}>How the map sorts land</a></p>
+					<p class="muted">Which Dropbox map files (KMZ) draw LeaCo’s land on the map.</p>
 				</div>
 				<dl class="mstats">
 					<div><dt>On the map</dt><dd class="ops-num">{mapUsed.length}</dd></div>
@@ -623,7 +775,7 @@
 
 			{#if form?.screen === 'map' && 'message' in form && form.message}<div class="banner bad" role="alert">{form.message}</div>{/if}
 			{#if form?.screen === 'map' && 'success' in form && form.success}<div class="banner ok" role="status">Saved. The map reads these files from now on.</div>{/if}
-			{#if form?.screen === 'map' && 'prospect' in form && form.prospect}<div class="banner ok" role="status">{form.prospect === 'marked' ? 'Marked as a prospect. Its shapes now show in the map’s Prospects group, to admins only.' : 'No longer a prospect. Its shapes are sorted by their folders again.'}</div>{/if}
+			{#if form?.screen === 'map' && 'prospect' in form && form.prospect}<div class="banner ok" role="status">{form.prospect === 'marked' ? 'Marked as a prospect. Its shapes now show in the map’s Prospects group, to people who can see prospects.' : 'No longer a prospect. Its shapes are sorted by their folders again.'}</div>{/if}
 			{#if form?.screen === 'map' && 'ignored' in form && form.ignored}<div class="banner ok" role="status">Ignored {form.ignored} {form.ignored === 1 ? 'file' : 'files'}. Undo from the Ignored tab.</div>{/if}
 			{#if form?.screen === 'map' && 'unignored' in form && form.unignored}<div class="banner ok" role="status">{form.unignored} {form.unignored === 1 ? 'file is' : 'files are'} back in the suggestions.</div>{/if}
 			{#if form?.screen === 'map' && 'checked' in form}
@@ -897,7 +1049,6 @@
 							sources={data.map.sources}
 							file={panel.paths.length === 1 ? fileAt(panel.paths[0]) : null}
 							suggestion={panel.op === 'add' && panel.paths.length === 1 ? suggestionAt(panel.paths[0]) : null}
-							unsaved={mapUnsaved}
 							onclose={closePanel}
 						/>
 					{:else}
@@ -906,25 +1057,6 @@
 							<p>Choose <b>Preview</b> on a file, or tick several, to see what they would add, replace or take off the map. Nothing changes until you save.</p>
 						</section>
 					{/if}
-
-					<details class="card mfold" open={pathsOpen}>
-						<summary>Edit the path list by hand</summary>
-						<form method="POST" action="?/setMapSources" use:enhance={() => async ({ update }) => update({ reset: false })} class="mapform">
-							<label for="map-sources" class="muted small">One Dropbox path per line. A folder includes every map file inside it.</label>
-							<textarea id="map-sources" name="sources" rows="5" bind:value={mapText} spellcheck="false"></textarea>
-							<div><button type="submit" class="btn primary">Save</button></div>
-						</form>
-					</details>
-
-					<details class="card mfold" id="map-how" bind:open={howOpen}>
-						<summary>How the map sorts land</summary>
-						<p class="small">
-							The map’s land (owned land, surface use agreements, oil &amp; gas leases, rights granted, access roads and rights-of-way, planned projects and possible
-							acquisitions) comes from the files listed here. Each shape is sorted by the folder it sits in inside the file, so a folder named “LeaCo Surface Use
-							Agreements” or “EEU Fee Surface” says what the land is, and the name under it says which property. A folder the map doesn’t recognise becomes a layer of
-							its own, off until someone switches it on. Changes in Dropbox reach the map after the next document sync; open pages pick them up within a few minutes.
-						</p>
-					</details>
 				</aside>
 			</div>
 		{/if}
@@ -1344,36 +1476,6 @@
 		font-size: 14px;
 	}
 
-	.card.mfold {
-		padding: 12px 16px;
-	}
-
-	.mfold summary {
-		font-size: 14px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.mfold > :not(summary) {
-		margin-top: 10px;
-	}
-
-	.mapform {
-		display: grid;
-		gap: 8px;
-	}
-
-	.mapform textarea {
-		width: 100%;
-		box-sizing: border-box;
-		font: 13px/1.5 var(--ops-mono, ui-monospace, monospace);
-		padding: 8px 10px;
-		border: 1px solid var(--ops-line);
-		border-radius: 8px;
-		background: var(--ops-panel);
-		color: inherit;
-	}
-
 	.newtag.prospect {
 		background: var(--ops-bg);
 		color: var(--ops-ink-2);
@@ -1559,8 +1661,156 @@
 		align-items: start;
 	}
 
-	.cols.agents {
+	.cols.agents,
+	.cols.groups {
 		grid-template-columns: 340px minmax(0, 1fr);
+	}
+
+	/* One column that never grows past the card: the "Add a person" menu's longest name would widen it. */
+	.gcard {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.perms li > span {
+		min-width: 0;
+	}
+
+	.glist {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.glist button {
+		display: grid;
+		gap: 2px;
+		width: 100%;
+		padding: 12px 16px;
+		border: 0;
+		border-top: 1px solid var(--ops-divider);
+		border-left: 3px solid transparent;
+		background: none;
+		font: inherit;
+		text-align: left;
+		color: var(--ops-ink);
+		cursor: pointer;
+	}
+
+	.glist button[aria-current='true'] {
+		border-left-color: var(--ops-accent);
+		background: var(--ops-accent-soft);
+	}
+
+	.glist b {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-weight: 600;
+	}
+
+	.ghead {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 12px;
+		flex-wrap: wrap;
+		padding: 16px 18px 12px;
+	}
+
+	.gacts {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.gform {
+		display: grid;
+		gap: 6px;
+	}
+
+	.gform.pad {
+		padding: 0 18px 14px;
+	}
+
+	.gform input {
+		min-height: 40px;
+		padding: 0 10px;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		font: inherit;
+	}
+
+	.gform .btn,
+	.gform .gacts {
+		margin-top: 6px;
+		justify-self: start;
+	}
+
+	.gh {
+		margin: 0;
+		padding: 12px 18px 10px;
+		font-size: 12px;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--ops-muted);
+		background: #f8f7f3;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.perms {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.perms li {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 16px;
+		padding: 10px 18px;
+		border-top: 1px solid var(--ops-divider);
+		font-size: 14px;
+	}
+
+	.perms b {
+		font-weight: 600;
+	}
+
+	.switch:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+
+	.gadd {
+		display: flex;
+		gap: 8px;
+		padding: 12px 18px;
+		border-top: 1px solid var(--ops-divider);
+	}
+
+	.gadd select {
+		flex: 1;
+		min-width: 0;
+		min-height: 40px;
+		padding: 0 8px;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		font: inherit;
+	}
+
+	.gchip {
+		display: inline-block;
+		margin: 2px 4px 2px 0;
+		font-size: 12.5px;
+		font-weight: 600;
+		padding: 3px 9px;
+		border-radius: 999px;
+		background: var(--ops-accent-soft);
+		color: var(--ops-accent-hover);
+		text-decoration: none;
+		white-space: nowrap;
 	}
 
 	.side {
@@ -1985,7 +2235,8 @@
 
 	@media (max-width: 1000px) {
 		.cols,
-		.cols.agents {
+		.cols.agents,
+		.cols.groups {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}

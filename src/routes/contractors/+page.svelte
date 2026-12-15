@@ -2,12 +2,22 @@
 	import '$lib/components/ops/ops.css';
 	import { enhance } from '$app/forms';
 	import { appConfig } from '$lib/appConfig';
+	import ContractorStatus from '$lib/components/ops/ContractorStatus.svelte';
 	import { sinceText } from '$lib/leaco/issues/labels';
 	import type { PageProps } from './$types';
 
+	/**
+	 * The Contractors page (/issues/contractors redirects here): the people LeaCo texts about
+	 * issues and who is free. Opens for See or Manage contractors (the list shows phone numbers);
+	 * only managers add, edit and remove. Each name opens the contractor's own page.
+	 */
 	let { data, form }: PageProps = $props();
+	const rows = $derived(data.rows);
+	const canManage = $derived(data.canManage);
+	const message = $derived(form && 'message' in form ? form.message : null);
+	const done = $derived(form && 'done' in form ? form.done : null);
 
-	type Row = (typeof data.contractors)[number];
+	type Row = (typeof rows)[number];
 	/** null: form closed; 'new': adding; otherwise the contractor being edited. */
 	let editing = $state<Row | 'new' | null>(null);
 	let name = $state('');
@@ -47,105 +57,95 @@
 	<title>Contractors · {appConfig.displayName}</title>
 </svelte:head>
 
-<div class="ops contractors">
-	<main class="body">
-		<nav class="crumb" aria-label="Breadcrumb"><a href="/issues">Issues</a> / <span aria-current="page">Contractors</span></nav>
-		<div class="title">
-			<div>
-				<h1>Contractors</h1>
-				<p>The people LeaCo texts about issues. Anyone added here shows up in “Send to contractor” on the Issues page. Only admins see this page and the numbers on it.</p>
-			</div>
-			<button type="button" class="btn primary" onclick={() => open('new')}>Add contractor</button>
+<div class="ops">
+<main class="contractors">
+	<div class="title">
+		<div>
+			<h1>Contractors</h1>
+			<p>The people LeaCo texts about issues, and who is free right now. Open a name to see their jobs and texts. Anyone added here shows up in the Assign panel on the Issues page, which can add someone too.</p>
 		</div>
+		{#if canManage}<button type="button" class="btn primary" onclick={() => open('new')}>Add contractor</button>{/if}
+	</div>
 
-		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}
-		{#if form && 'done' in form && form.done}<p class="banner ok" role="status">{form.done}</p>{/if}
+	{#if message}<p class="banner bad" role="alert">{message}</p>{/if}
+	{#if done}<p class="banner ok" role="status">{done}</p>{/if}
 
-		<div class="layout" class:with-form={editing !== null}>
-			<section class="list" aria-label="Saved contractors">
-				{#if data.contractors.length === 0}
-					<p class="empty">No contractors yet. Add one here, or with “New contractor…” when you send an issue.</p>
-				{:else}
-					<div class="row head" aria-hidden="true"><span>Contractor</span><span>Mobile</span><span>Agreed to texts</span><span>Jobs</span><span>Last texted</span><span></span></div>
-					<ul>
-						{#each data.contractors as c (c.id)}
-							<li class="row" class:stopped={c.optedOutAt} class:on={editing !== null && editing !== 'new' && editing.id === c.id}>
-								<span><b>{c.name}</b><span class="small">{c.company ?? 'No company'}</span></span>
-								<span class="ops-num">{c.phone}</span>
-								<span>{c.consentMethod}<span class="small">{dayText(c.consentAt)}{c.addedBy ? ` · added by ${c.addedBy}` : ''}</span></span>
-								<span><b class="ops-num">{c.openJobs}</b> open<span class="small">{c.totalJobs ? `${c.totalJobs} in all` : 'Never texted'}</span></span>
-								<span>
-									{#if c.optedOutAt}
-										<span class="tag">Replied STOP</span><span class="small">{dayText(c.optedOutAt)} · call instead</span>
-									{:else if c.lastTextedAt}
-										{ago(c.lastTextedAt)}{#if c.lastDelivery}<span class="small">{DELIVERY[c.lastDelivery] ?? c.lastDelivery}</span>{/if}
-									{:else}—{/if}
-								</span>
-								<span class="acts">
+	<div class="layout" class:with-form={editing !== null}>
+		<section class="list" aria-label="Saved contractors">
+			{#if rows.length === 0}
+				<p class="empty">No contractors yet. Add one here, or with “New contractor…” in the Assign panel on the Issues page.</p>
+			{:else}
+				<div class="row head" aria-hidden="true"><span>Contractor</span><span>Mobile</span><span>Agreed to texts</span><span>Status</span><span>Last texted</span><span></span></div>
+				<ul>
+					{#each rows as c (c.id)}
+						<li class="row" class:stopped={c.optedOutAt} class:on={editing !== null && editing !== 'new' && editing.id === c.id}>
+							<span><a class="cname" href="/contractors/{c.id}">{c.name}</a><span class="small">{c.company ?? 'No company'}</span></span>
+							<span class="ops-num">{c.phone}</span>
+							<span>{c.consentMethod}<span class="small">{dayText(c.consentAt)}{c.addedBy ? ` · added by ${c.addedBy}` : ''}</span></span>
+							<span class="status">
+								{#if c.availability}<ContractorStatus availability={c.availability} detail={c.availability.status !== 'available'} />{:else}<span class="small">Status not available</span>{/if}
+								<span class="small">{c.totalJobs ? `${c.totalJobs} ${c.totalJobs === 1 ? 'job' : 'jobs'} in all` : 'No jobs yet'}</span>
+							</span>
+							<span>
+								{#if c.optedOutAt}
+									<span class="tag">Replied STOP</span><span class="small">{dayText(c.optedOutAt)} · call instead</span>
+								{:else if c.lastTextedAt}
+									{ago(c.lastTextedAt)}{#if c.lastDelivery}<span class="small">{DELIVERY[c.lastDelivery] ?? c.lastDelivery}</span>{/if}
+								{:else}—{/if}
+							</span>
+							<span class="acts">
+								{#if canManage}
 									<button type="button" class="btn" onclick={() => open(c)}>Edit</button>
 									{#if c.totalJobs === 0 && !c.lastTextedAt}
-										<form method="POST" action="?/remove" use:enhance={submitted}>
+										<form method="POST" action="?/removeContractor" use:enhance={submitted}>
 											<input type="hidden" name="id" value={c.id} />
 											<button type="submit" class="btn danger" disabled={busy}>Remove</button>
 										</form>
 									{/if}
-								</span>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</section>
-
-			{#if editing}
-				<aside class="panel" aria-labelledby="form-title">
-					<form method="POST" action={editing === 'new' ? '?/add' : '?/edit'} use:enhance={submitted}>
-						{#if editing !== 'new'}<input type="hidden" name="id" value={editing.id} />{/if}
-						<div class="phead">
-							<h2 id="form-title">{editing === 'new' ? 'Add a contractor' : `Edit ${editing.name}`}</h2>
-							<button type="button" class="x" aria-label="Close" onclick={() => (editing = null)}>
-								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-							</button>
-						</div>
-						<label class="field">Name<input name="name" required maxlength="120" bind:value={name} autocomplete="off" /></label>
-						<label class="field"><span>Company <span class="small inline">(optional)</span></span><input name="company" maxlength="120" bind:value={company} autocomplete="off" /></label>
-						<label class="field">Mobile number<input name="phone" type="tel" inputmode="tel" required maxlength="24" placeholder="(505) 555-0142" bind:value={phone} autocomplete="off" /></label>
-						<label class="field">How did they agree to texts?<input name="consent" required minlength="3" maxlength="200" placeholder="Said yes on the phone, Dec 4" bind:value={consent} autocomplete="off" /></label>
-						<p class="small">Only add people who said yes to work texts from LeaCo. Carriers require a record of it. A new number needs a new “yes”.</p>
-						<div class="pacts">
-							<button type="submit" class="btn primary" disabled={busy}>Save contractor</button>
-							<button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button>
-						</div>
-						<p class="small">Changes go in the activity log without the phone number.</p>
-					</form>
-				</aside>
+								{/if}
+							</span>
+						</li>
+					{/each}
+				</ul>
 			{/if}
-		</div>
+		</section>
 
-		<p class="small">A contractor who replies STOP can’t be texted until they reply START. Only contractors who have never been texted can be removed, so past texts and repair reports stay on their issues.</p>
-	</main>
+		{#if editing}
+			<aside class="panel" aria-labelledby="contractor-form-title">
+				<form method="POST" action={editing === 'new' ? '?/addContractor' : '?/editContractor'} use:enhance={submitted}>
+					{#if editing !== 'new'}<input type="hidden" name="id" value={editing.id} />{/if}
+					<div class="phead">
+						<h2 id="contractor-form-title">{editing === 'new' ? 'Add a contractor' : `Edit ${editing.name}`}</h2>
+						<button type="button" class="x" aria-label="Close" onclick={() => (editing = null)}>
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+						</button>
+					</div>
+					<label class="field">Name<input name="name" required maxlength="120" bind:value={name} autocomplete="off" /></label>
+					<label class="field"><span>Company <span class="small inline">(optional)</span></span><input name="company" maxlength="120" bind:value={company} autocomplete="off" /></label>
+					<label class="field">Mobile number<input name="phone" type="tel" inputmode="tel" required maxlength="24" placeholder="(505) 555-0142" bind:value={phone} autocomplete="off" /></label>
+					<label class="field">How did they agree to texts?<input name="consent" required minlength="3" maxlength="200" placeholder="Said yes on the phone, Dec 4" bind:value={consent} autocomplete="off" /></label>
+					<p class="small">Only add people who said yes to work texts from LeaCo. Carriers require a record of it. A new number needs a new “yes”.</p>
+					<div class="pacts">
+						<button type="submit" class="btn primary" disabled={busy}>Save contractor</button>
+						<button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button>
+					</div>
+					<p class="small">Changes go in the activity log without the phone number.</p>
+				</form>
+			</aside>
+		{/if}
+	</div>
+
+	<p class="small">A contractor who replies STOP can’t be texted until they reply START. Only contractors who have never been texted can be removed, so past texts and repair reports stay on their issues.</p>
+</main>
 </div>
 
 <style>
 	.contractors {
-		min-height: auto;
-	}
-
-	.body {
 		max-width: 1360px;
 		margin: 0 auto;
 		padding: 24px clamp(16px, 2.5vw, 28px) 40px;
 		display: grid;
 		gap: 18px;
-	}
-
-	.crumb {
-		font-size: 14px;
-		color: var(--ops-muted);
-	}
-
-	a {
-		color: var(--ops-accent);
-		font-weight: 600;
 	}
 
 	.title {
@@ -157,9 +157,9 @@
 	}
 
 	.title h1 {
-		font-size: 28px;
-		font-weight: 700;
-		letter-spacing: -0.02em;
+		font-size: 26px;
+		font-weight: 650;
+		letter-spacing: -0.01em;
 	}
 
 	.title p {
@@ -213,7 +213,8 @@
 
 	.row {
 		display: grid;
-		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.4fr) 90px minmax(0, 1fr) auto;
+		/* The last column is fixed so every row's columns line up, whatever buttons it has (Edit, Remove). */
+		grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(0, 0.9fr) 172px;
 		gap: 14px;
 		align-items: center;
 		padding: 14px 18px;
@@ -229,6 +230,17 @@
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 		color: var(--ops-muted);
+	}
+
+	.cname {
+		font-weight: 650;
+		color: var(--ops-accent);
+	}
+
+	.status {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
 	}
 
 	.row.on {

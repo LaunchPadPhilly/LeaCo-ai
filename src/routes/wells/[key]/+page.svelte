@@ -4,6 +4,7 @@
 	import WellGlyph from '$lib/components/ops/WellGlyph.svelte';
 	import WellSymbol from '$lib/components/ops/WellSymbol.svelte';
 	import { dayText, KIND_LABEL, REASON_LABEL, STATUS_LABEL } from '$lib/leaco/issues/labels';
+	import { issueHref } from '$lib/leaco/issues/link';
 	import { appleDirectionsUrl, coordinates, googleDirectionsUrl, LOCATION_CAVEAT } from '$lib/leaco/ops/directions';
 	import { fmt } from '$lib/leaco/ops/format';
 	import { casingSensorText } from '$lib/leaco/ops/injectorPressure';
@@ -243,13 +244,11 @@ import { TEST_LABEL } from '$lib/leaco/wells/tests';
 					<h2>Open issue · {KIND_LABEL[issue.kind]} · open for {openFor(issue.firstSeenAt, data.now)}</h2>
 					<p>{issue.detail} <span class="wide-only">· {issue.source} · first seen {when(issue.firstSeenAt)} UTC. It closes by itself when the condition clears.</span></p>
 				</div>
-				{#if data.canChange}
+				{#if data.canText || data.canChange}
+					<!-- Assign opens this issue's Assign panel on the Issues page, so the job, contractor and text are recorded. -->
 					<div class="acts">
-						<form method="POST" action="/issues?/contractor">
-							<input type="hidden" name="id" value={issue.id} />
-							<button type="submit" class="btn"><span class="wide-only">Mark contractor sent</span><span class="phone-only">Contractor sent</span></button>
-						</form>
-						<a class="btn" href="/issues">Archive…</a>
+						{#if data.canText}<a class="btn primary" href={issueHref(issue.id, 'assign')}>Assign contractor</a>{/if}
+						{#if data.canChange}<a class="btn" href={issueHref(issue.id, 'archive')}>Archive…</a>{/if}
 					</div>
 				{/if}
 			</section>

@@ -32,7 +32,7 @@ Winkler Ranch layers (they read every KMZ already) or to the document sync.
 | D3 | Which files get a suggestion? | KMZ files with at least one polygon or line that aren't already covered by `map.sources`. Pin-only files are shown as "not land" without calling Claude. |
 | D4 | A suggested file changes later in Dropbox (new content hash). | Re-check it. A file already added stays added; the admin sees "changed since you added it" with a fresh preview. |
 | D5 | Removing a file from the list | Same preview, showing what disappears. |
-| D6 | Who approves map changes? The group-based `SitePermission` model in ADR 0002 (and described in `CLAUDE.md`) was never built: on disk every Admin screen checks only the ADMIN role. | **Decided 2026-12-10: admins.** Admins edit the map and confirm suggestions, through `requireMapManagerApi`. A separate map permission can come later by changing that one helper. |
+| D6 | Who approves map changes? The group-based `SitePermission` model in ADR 0002 (and described in `CLAUDE.md`) was never built: on disk every Admin screen checks only the ADMIN role. | **Decided 2026-12-10: admins.** Admins edit the map and confirm suggestions, through `requireMapManagerApi`. A separate map permission can come later by changing that one helper. **Since Dec 2026** that helper checks the `MAP_MANAGE` site permission (ADR 0002, built), which the Admin group holds. |
 
 ## 4. Phases
 

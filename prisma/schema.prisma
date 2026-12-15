@@ -24,6 +24,7 @@ model User {
   mcpRefreshTokens      McpRefreshToken[]
   mcpScopes             McpUserScopeGrant[]
   roles                 UserRole[]
+  groupMemberships      GroupMembership[]
 }
 
 model AuthAccount {
@@ -68,6 +69,54 @@ model UserRole {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, roleId])
+}
+
+/// A named set of site permissions (docs/decisions/0002-group-based-access-control.md). Groups
+/// hold site permissions only; data access (McpScope) stays a per-person grant. `slug` is the
+/// stable key; `isSystem` marks the protected Admin group, which can't be deleted, lose
+/// GROUPS_MANAGE or USERS_MANAGE, or be left with no members (also enforced by triggers created
+/// in the add_group_permissions migration).
+model Group {
+  id               String                 @id @default(cuid())
+  slug             String                 @unique
+  name             String
+  description      String?
+  isSystem         Boolean                @default(false)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  createdBy        String?
+  memberships      GroupMembership[]
+  permissionGrants GroupPermissionGrant[]
+}
+
+model GroupMembership {
+  id        String    @id @default(cuid())
+  userId    String
+  groupId   String
+  addedAt   DateTime  @default(now())
+  addedBy   String?
+  removedAt DateTime?
+  removedBy String?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group     Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, groupId])
+  @@index([userId, removedAt])
+  @@index([groupId, removedAt])
+}
+
+model GroupPermissionGrant {
+  id         String         @id @default(cuid())
+  groupId    String
+  permission SitePermission
+  grantedAt  DateTime       @default(now())
+  grantedBy  String?
+  revokedAt  DateTime?
+  revokedBy  String?
+  group      Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, permission])
+  @@index([groupId, revokedAt])
 }
 
 model AuditEvent {
@@ -243,6 +292,22 @@ enum McpScope {
   DATA_READ
   REPORTS_READ
   DOCUMENTS_READ
+}
+
+/// What a person may do on the site (Admin screens, contractors, issues, the map). Comes only
+/// from groups. Never wire-mapped and never in allScopes: it must not reach OAuth or MCP.
+enum SitePermission {
+  USERS_MANAGE
+  GROUPS_MANAGE
+  AGENTS_MANAGE
+  CLIENTS_MANAGE
+  ACTIVITY_READ
+  CONTRACTORS_READ
+  CONTRACTORS_MANAGE
+  CONTRACTORS_TEXT
+  ISSUES_MANAGE
+  MAP_MANAGE
+  PROSPECTS_READ
 }
 
 enum McpAuthorizationRequestStatus {
@@ -597,21 +662,31 @@ enum WorkOrderStatus {
   CLOSED
 }
 
-/// One issue texted to one contractor. Their replies in the same text thread are filed here.
+/// One issue assigned to one contractor (texted, or assigned without a text). Their replies in
+/// the same text thread are filed here.
 model WorkOrder {
   id           String          @id @default(cuid())
   issueId      String
   contractorId String
   status       WorkOrderStatus @default(OPEN)
+  /// Who assigned it.
   sentById     String?
   sentAt       DateTime        @default(now())
   closedAt     DateTime?
+  /// The day the job is needed (a calendar day at the leases, picked on the Assign panel).
+  neededOn     DateTime?       @db.Date
+  /// False when assigned without a text (the contractor was reached another way).
+  texted       Boolean         @default(true)
+  /// Issues assigned together, one trip and one text: the id of the trip's first work order,
+  /// which holds the text and the replies. Null for a job of one issue.
+  tripId       String?         @db.VarChar(64)
   issue        LeacoIssue      @relation(fields: [issueId], references: [id], onDelete: Cascade)
   contractor   Contractor      @relation(fields: [contractorId], references: [id], onDelete: Cascade)
   events       JobEvent[]
 
   @@index([contractorId, status])
   @@index([issueId])
+  @@index([tripId])
 }
 
 enum JobEventDirection {

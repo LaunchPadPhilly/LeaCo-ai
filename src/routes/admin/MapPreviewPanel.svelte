@@ -18,9 +18,8 @@
 		sources,
 		file,
 		suggestion = null,
-		unsaved,
 		onclose
-	}: { paths: string[]; op: 'add' | 'remove'; sources: string[]; file: FileInfo; suggestion?: Suggestion; unsaved: boolean; onclose: () => void } = $props();
+	}: { paths: string[]; op: 'add' | 'remove'; sources: string[]; file: FileInfo; suggestion?: Suggestion; onclose: () => void } = $props();
 
 	let preview = $state<MapPreview | null>(null);
 	let failed = $state<string | null>(null);
@@ -109,9 +108,6 @@
 		</section>
 	{/if}
 
-	{#if unsaved}
-		<p class="banner info">You have unsaved edits in the list. They aren’t part of this preview, and saving here replaces them.</p>
-	{/if}
 
 	<p class="small">Who changed the list, and when, goes in the activity log. Open maps pick the change up within a few minutes.</p>
 
@@ -247,11 +243,6 @@
 	.banner.bad {
 		background: var(--ops-danger-soft);
 		color: var(--ops-danger-ink);
-	}
-
-	.banner.info {
-		background: var(--ops-accent-soft);
-		color: var(--ops-accent-hover);
 	}
 
 	.pacts {

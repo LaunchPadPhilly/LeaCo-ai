@@ -255,13 +255,10 @@ Two distinct failure states (ADR 0002 section 3):
   INSERT INTO "Group" ("id","slug","name","isSystem","updatedAt")
   VALUES ('grp_admin','admin','Admin',TRUE,now())
   ON CONFLICT ("slug") DO NOTHING;
+  -- Every site permission, as the migration seeds them.
   INSERT INTO "GroupPermissionGrant" ("id","groupId","permission","grantedBy")
-  VALUES
-    ('gpg_admin_users_manage','grp_admin','USERS_MANAGE','system:recovery'),
-    ('gpg_admin_groups_manage','grp_admin','GROUPS_MANAGE','system:recovery'),
-    ('gpg_admin_agents_manage','grp_admin','AGENTS_MANAGE','system:recovery'),
-    ('gpg_admin_clients_manage','grp_admin','CLIENTS_MANAGE','system:recovery'),
-    ('gpg_admin_activity_read','grp_admin','ACTIVITY_READ','system:recovery')
+  SELECT 'gpg_admin_' || lower(p::text), 'grp_admin', p, 'system:recovery'
+  FROM unnest(enum_range(NULL::"SitePermission")) AS p
   ON CONFLICT ("groupId","permission") DO NOTHING;
   ```
 
