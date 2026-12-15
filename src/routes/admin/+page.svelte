@@ -745,7 +745,7 @@
 					<div>
 						<b>Twilio trial mode</b>
 						<p class="muted">
-							For a Twilio free trial, which only sends Twilio’s sample messages, to numbers verified in Twilio. When it’s on, the Send panel has a “Use trial template” button
+							For a Twilio free trial, which only sends Twilio’s sample messages, to numbers verified in Twilio. When it’s on, the Assign panel has a “Use trial template” button
 							that sends Twilio’s sample appointment reminder instead of LeaCo’s message. Turn it off once the Twilio account is upgraded.
 						</p>
 					</div>

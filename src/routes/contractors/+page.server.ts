@@ -5,17 +5,14 @@ import { addContractor, ContractorInput, contractorRows, editContractor, removeC
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Contractors (Issues → Contractors): the people LeaCo texts about issues. Only people who can
- * see or manage contractors, because the page shows phone numbers; only managers change it.
- * Everyone added here appears in "Send to contractor".
+ * The Contractors page: the people LeaCo texts about issues, with each one's status. Opens for See
+ * or Manage contractors (the list shows phone numbers); only managers add, edit and remove, and
+ * each change is audited in jobs.ts without the number. /issues/contractors redirects here.
  */
-export const load: PageServerLoad = async ({ locals, url }) => {
-	requirePermissionPage(locals.user, ['CONTRACTORS_READ', 'CONTRACTORS_MANAGE'], url.pathname);
-	return { contractors: await contractorRows(), canManage: hasPermission(locals.user, 'CONTRACTORS_MANAGE') };
-};
+const SEE = ['CONTRACTORS_READ', 'CONTRACTORS_MANAGE'] as const;
 
-const Id = z.string().min(1).max(64);
-const fields = (data: FormData) => ({
+const ContractorId = z.string().min(1).max(64);
+const contractorFields = (data: FormData) => ({
 	name: String(data.get('name') ?? ''),
 	company: data.get('company') ? String(data.get('company')) : undefined,
 	phone: String(data.get('phone') ?? ''),
@@ -23,30 +20,35 @@ const fields = (data: FormData) => ({
 });
 const INVALID = 'Enter a name, a mobile number and how they agreed to texts.';
 
+export const load: PageServerLoad = async ({ locals, url }) => {
+	requirePermissionPage(locals.user, [...SEE], url.pathname);
+	return { rows: await contractorRows(), canManage: hasPermission(locals.user, 'CONTRACTORS_MANAGE') };
+};
+
 export const actions: Actions = {
-	add: async ({ request, locals }) => {
+	addContractor: async ({ request, locals }) => {
 		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_MANAGE').id;
-		const input = ContractorInput.safeParse(fields(await request.formData()));
+		const input = ContractorInput.safeParse(contractorFields(await request.formData()));
 		if (!input.success) return fail(400, { message: INVALID });
 		const r = await addContractor(input.data, actor);
 		if (!r.ok) return fail(409, { message: r.message });
-		return { done: `${input.data.name} added. They now show up in “Send to contractor”.` };
+		return { done: `${input.data.name} added. They now show up in the Assign panel on the Issues page.` };
 	},
 
-	edit: async ({ request, locals }) => {
+	editContractor: async ({ request, locals }) => {
 		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_MANAGE').id;
 		const data = await request.formData();
-		const id = Id.safeParse(String(data.get('id') ?? ''));
-		const input = ContractorInput.safeParse(fields(data));
+		const id = ContractorId.safeParse(String(data.get('id') ?? ''));
+		const input = ContractorInput.safeParse(contractorFields(data));
 		if (!id.success || !input.success) return fail(400, { message: INVALID });
 		const r = await editContractor(id.data, input.data, actor);
 		if (!r.ok) return fail(409, { message: r.message });
 		return { done: `${input.data.name} saved.` };
 	},
 
-	remove: async ({ request, locals }) => {
+	removeContractor: async ({ request, locals }) => {
 		const actor = requirePermissionApi(locals.user, 'CONTRACTORS_MANAGE').id;
-		const id = Id.safeParse(String((await request.formData()).get('id') ?? ''));
+		const id = ContractorId.safeParse(String((await request.formData()).get('id') ?? ''));
 		if (!id.success) return fail(400, { message: 'Pick a contractor.' });
 		const r = await removeContractor(id.data, actor);
 		if (!r.ok) return fail(409, { message: r.message });

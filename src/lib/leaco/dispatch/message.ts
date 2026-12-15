@@ -13,16 +13,57 @@ export const NO_LOCATION_LINE = 'Location: not on record. Ask LeaCo for directio
 /** Longest description an admin can send; the whole text stays within a few SMS segments. */
 export const MAX_DESCRIPTION = 600;
 
-/** When an assigned job is needed (WorkOrderNeed), as the text and the Assign panel say it. */
-export const NEEDS = ['TODAY', 'TOMORROW', 'THIS_WEEK'] as const;
-export type Need = (typeof NEEDS)[number];
-export const NEED_LABEL: Record<Need, string> = { TODAY: 'Today', TOMORROW: 'Tomorrow', THIS_WEEK: 'This week' };
-export const needLine = (need: Need) => `Needed: ${NEED_LABEL[need].toLowerCase()}`;
+/*
+ * When an assigned job is needed: a calendar day (YYYY-MM-DD, WorkOrder.neededOn), picked on the
+ * Assign panel. "Today" is the day at the leases, in New Mexico, wherever the server or browser is.
+ */
+export const LEASE_TIME_ZONE = 'America/Denver';
+/** Furthest ahead a job can be needed. */
+export const MAX_NEED_DAYS = 365;
+export const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Today at the leases, as YYYY-MM-DD. */
+export function leaseToday(now: Date = new Date()): string {
+	// en-CA formats as YYYY-MM-DD.
+	return new Intl.DateTimeFormat('en-CA', { timeZone: LEASE_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+/** A YYYY-MM-DD day n days later (or earlier). */
+export function addDays(day: string, n: number): string {
+	const d = new Date(`${day}T00:00:00Z`);
+	d.setUTCDate(d.getUTCDate() + n);
+	return d.toISOString().slice(0, 10);
+}
+
+/** Whether a YYYY-MM-DD string is a real day ("2026-02-30" is not). */
+export function isDay(day: string): boolean {
+	return ISO_DAY.test(day) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+}
+
+/** "Fri, Dec 19", with the year when it isn't this year's. */
+export function dayLabel(day: string, today?: string): string {
+	const sameYear = !today || today.slice(0, 4) === day.slice(0, 4);
+	return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }), timeZone: 'UTC' });
+}
+
+/** "today", "tomorrow" or "Fri, Dec 19": when it's needed, as a row or a page says it. */
+export function needText(day: string, today: string): string {
+	if (day === today) return 'today';
+	if (day === addDays(today, 1)) return 'tomorrow';
+	return dayLabel(day, today);
+}
+
+/** The text's line: "Needed: today (Mon, Dec 15)", "Needed: tomorrow (…)" or "Needed: Fri, Dec 19". */
+export function needLine(day: string, today: string): string {
+	const label = dayLabel(day, today);
+	const rel = needText(day, today);
+	return `Needed: ${rel === label ? label : `${rel} (${label})`}`;
+}
 
 /** Lines added after the description, in order: when it's needed, where, reply, opt-out. */
-export function fixedLines(location: Located | null, need?: Need | null): string[] {
+export function fixedLines(location: Located | null, need?: string | null, today: string = leaseToday()): string[] {
 	const where = location ? [`Location (approximate): ${coordinates(location)}`, `Map: ${googleDirectionsUrl(location)}`] : [NO_LOCATION_LINE];
-	return [...(need ? [needLine(need)] : []), ...where, REPLY_LINE, STOP_LINE];
+	return [...(need ? [needLine(need, today)] : []), ...where, REPLY_LINE, STOP_LINE];
 }
 
 /**
@@ -39,9 +80,9 @@ export function plainText(s: string): string {
 }
 
 /** The full text as sent. The description is trimmed and given the "LeaCo:" prefix once. */
-export function composeText(description: string, location: Located | null, need?: Need | null): string {
+export function composeText(description: string, location: Located | null, need?: string | null, today: string = leaseToday()): string {
 	const body = description.trim().replace(/^LeaCo:\s*/i, '');
-	return plainText([`LeaCo: ${body}`, ...fixedLines(location, need)].join('\n'));
+	return plainText([`LeaCo: ${body}`, ...fixedLines(location, need, today)].join('\n'));
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

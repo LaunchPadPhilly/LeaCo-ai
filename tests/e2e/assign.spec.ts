@@ -114,3 +114,31 @@ test('Text contractors: assign an issue to a contractor, needed tomorrow, withou
 	await expect(page.getByText(`Assigned to ${CONTRACTOR} · needed tomorrow · not texted`).first()).toBeVisible();
 	expect(errors).toEqual([]);
 });
+
+test('Text contractors: a well page’s Assign contractor opens that issue’s Assign panel on Issues', async ({ page, context }, info) => {
+	await context.clearCookies();
+	await context.addCookies([{ name: COOKIE_NAME, value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
+	test.skip(info.project.name !== 'desktop', 'Run once, on desktop.');
+	await page.goto('/issues');
+	const well = page.locator('.group li a.name').first();
+	test.skip(!(await well.count()), 'No open well issues in this local database.');
+	const name = (await well.textContent())!.trim();
+	await well.click();
+	await page.locator('section.issue').getByRole('link', { name: 'Assign contractor' }).first().click();
+
+	await expect(page).toHaveURL(/\/issues\?issue=[^&]+$/); // the action is dropped once the panel opens
+	const panel = page.getByRole('complementary', { name: new RegExp(`^Assign ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) });
+	await expect(panel).toBeVisible();
+	const id = new URL(page.url()).searchParams.get('issue');
+	await expect(page.locator(`#issue-${id}`)).toHaveClass(/\btarget\b/);
+	await expect(page.locator(`#issue-${id}`)).toBeInViewport();
+
+	await page.reload();
+	await expect(panel).toHaveCount(0);
+	await expect(page.locator(`#issue-${id}`)).toHaveClass(/\bopen\b/);
+
+	// The same link opened as a full page load (pasted, or clicked before the page hydrated).
+	await page.goto(`/issues?issue=${id}&assign=1`);
+	await expect(panel).toBeVisible();
+	await expect(page).toHaveURL(new RegExp(`/issues\\?issue=${id}$`));
+});

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { buildFacts, type DispatchFacts } from '$lib/leaco/dispatch/facts';
-import { composeText, MAX_DESCRIPTION, NEEDS, type Need } from '$lib/leaco/dispatch/message';
+import { addDays, composeText, isDay, leaseToday, MAX_DESCRIPTION, MAX_NEED_DAYS } from '$lib/leaco/dispatch/message';
 import { MAX_TRIP, medianReplyMinutes, replyText } from '$lib/leaco/dispatch/assign';
+import { availabilities, type Availability, type DispatchJob } from '$lib/leaco/dispatch/availability';
+import { jobKeys, jobsFromOrders, threadLabels, type HistoryOrder } from '$lib/leaco/dispatch/history';
 import { choicePrompt, keyword, parseChoice, phoneText, toE164 } from '$lib/leaco/dispatch/replies';
 import { loadDashboard } from '$lib/server/leaco/dashboardLoad';
 import { loadRules } from '$lib/server/leaco/issues';
@@ -37,14 +39,16 @@ export async function factsForIssue(issueId: string): Promise<DispatchFacts | nu
 	});
 }
 
-/** A contractor as the Assign panel shows them: open jobs, how fast they reply, where they've worked. */
+/** A contractor as the Assign panel shows them: their status, current jobs, how fast they reply, where they've worked. */
 export type ContractorOption = {
 	id: string;
 	name: string;
 	company: string | null;
 	phone: string;
 	optedOut: boolean;
-	/** Open jobs, one per trip: the well and its property. */
+	/** Available, on a job or hasn't replied (`contractorAvailability`); null when it couldn't be read. */
+	availability: Availability | null;
+	/** The wells of their current jobs, with property and lease (for "same lease" when assigning). */
 	openJobs: { assetName: string; property: string | null; lease: string | null }[];
 	/** "usually replies in 25 min", or null when they've never replied. */
 	replies: string | null;
@@ -53,8 +57,7 @@ export type ContractorOption = {
 };
 
 export async function listContractors(): Promise<ContractorOption[]> {
-	const since = new Date(Date.now() - AFTER_RESOLVE_MS);
-	const rows = await prisma.contractor.findMany({
+	const [rows, status] = await Promise.all([prisma.contractor.findMany({
 		orderBy: { name: 'asc' },
 		include: {
 			workOrders: {
@@ -63,18 +66,19 @@ export async function listContractors(): Promise<ContractorOption[]> {
 					tripId: true,
 					status: true,
 					sentAt: true,
-					issue: { select: { assetName: true, assetKey: true, property: true, status: true, resolvedAt: true } },
+					issue: { select: { property: true } },
 					events: { where: { direction: 'INBOUND' }, orderBy: { createdAt: 'asc' }, take: 1, select: { createdAt: true } }
 				},
 				orderBy: { sentAt: 'desc' }
 			}
 		}
-	});
+	}), contractorAvailability().catch(() => null)]);
 	const live = await liveLeases();
 	return rows.map((c) => {
 		// A trip's partner jobs hold no texts; count the trip once, by its first job.
 		const primary = c.workOrders.filter((o) => !o.tripId || o.tripId === o.id);
-		const open = c.workOrders.filter((o) => o.status === 'OPEN' && (o.issue.status !== 'RESOLVED' || (o.issue.resolvedAt && o.issue.resolvedAt >= since)));
+		// No status when it couldn't be read: better nothing than a wrong "Available".
+		const availability = status ? (status[c.id] ?? null) : null;
 		const jobsByProperty: Record<string, number> = {};
 		for (const o of c.workOrders) if (o.issue.property) jobsByProperty[o.issue.property] = (jobsByProperty[o.issue.property] ?? 0) + 1;
 		return {
@@ -83,11 +87,57 @@ export async function listContractors(): Promise<ContractorOption[]> {
 			company: c.company,
 			phone: phoneText(c.phone),
 			optedOut: c.optedOutAt !== null,
-			openJobs: open.map((o) => ({ assetName: o.issue.assetName, property: o.issue.property, lease: live.get(o.issue.assetKey) ?? null })),
+			availability,
+			openJobs: (availability?.jobs ?? []).flatMap((t) => t.assets.map((a) => ({ assetName: a.assetName, property: a.property, lease: live.get(a.assetKey) ?? null }))),
 			replies: replyText(medianReplyMinutes(primary.map((o) => ({ sentAt: o.sentAt.toISOString(), firstReplyAt: o.events[0]?.createdAt.toISOString() ?? null })))),
 			jobsByProperty
 		};
 	});
+}
+
+/**
+ * Every contractor's status: available, on a job, or hasn't replied (`availabilities`). Reads the
+ * assignments of issues still with a contractor, plus the first job of any trip they belong to
+ * (it holds the replies), and each contractor's reply waiting on "Which well?".
+ */
+export async function contractorAvailability(): Promise<Record<string, Availability>> {
+	const select = {
+		id: true,
+		contractorId: true,
+		tripId: true,
+		issueId: true,
+		sentAt: true,
+		texted: true,
+		issue: { select: { status: true, assetName: true, assetKey: true, property: true } },
+		events: { where: { direction: 'INBOUND' as const }, orderBy: { createdAt: 'asc' as const }, take: 1, select: { createdAt: true } }
+	};
+	const [orders, contractors] = await Promise.all([
+		prisma.workOrder.findMany({ where: { issue: { status: 'CONTRACTOR_SENT' } }, select }),
+		prisma.contractor.findMany({ select: { id: true, optedOutAt: true, pendingEventId: true } })
+	]);
+	const have = new Set(orders.map((o) => o.id));
+	const heads = [...new Set(orders.map((o) => o.tripId).filter((t): t is string => !!t && !have.has(t)))];
+	const tripHeads = heads.length ? await prisma.workOrder.findMany({ where: { id: { in: heads } }, select }) : [];
+	const pendingIds = contractors.map((c) => c.pendingEventId).filter((v): v is string => !!v);
+	const pending = pendingIds.length ? await prisma.jobEvent.findMany({ where: { id: { in: pendingIds } }, select: { id: true, createdAt: true } }) : [];
+	const pendingAt = new Map(pending.map((e) => [e.id, e.createdAt.toISOString()]));
+	const jobs: DispatchJob[] = [...orders, ...tripHeads].map((o) => ({
+		id: o.id,
+		contractorId: o.contractorId,
+		tripId: o.tripId,
+		issueId: o.issueId,
+		issueStatus: o.issue.status,
+		assetName: o.issue.assetName,
+		assetKey: o.issue.assetKey,
+		property: o.issue.property,
+		sentAt: o.sentAt.toISOString(),
+		texted: o.texted,
+		firstReplyAt: o.events[0]?.createdAt.toISOString() ?? null
+	}));
+	return availabilities(
+		jobs,
+		contractors.map((c) => ({ id: c.id, optedOut: c.optedOutAt !== null, unfiledReplyAt: c.pendingEventId ? (pendingAt.get(c.pendingEventId) ?? null) : null }))
+	);
 }
 
 /** Each well's Amplified lease, from the dashboard's current copy (no API call). */
@@ -101,7 +151,8 @@ async function liveLeases(): Promise<Map<string, string>> {
 	}
 }
 
-const Need = z.enum(NEEDS);
+/** The day it's needed, YYYY-MM-DD; checked against today at the leases in assignJob. */
+const Need = z.string().refine(isDay);
 const who = z.union([
 	z.object({ contractorId: z.string().min(1).max(64) }),
 	z.object({
@@ -115,7 +166,7 @@ const who = z.union([
 
 /**
  * Assign: one issue, or several on one trip (the first is the one the panel was opened on), to
- * one contractor, needed today, tomorrow or this week. With `text`, they get one text; without,
+ * one contractor, needed on a given day (today or later). With `text`, they get one text; without,
  * the job is recorded only (they were reached another way).
  */
 export const AssignInput = z.intersection(
@@ -135,6 +186,9 @@ export async function assignJob(input: z.infer<typeof AssignInput>, actorId: str
 	if (found.some((i) => i.status === 'RESOLVED')) return { ok: false, message: 'An issue you picked has resolved. Reload to see its status.' };
 	const issues = ids.map((id) => found.find((i) => i.id === id)!);
 	if (input.text && !input.description) return { ok: false, message: 'Write the message, or assign without texting.' };
+	const today = leaseToday();
+	if (input.need < today) return { ok: false, message: 'Pick today or a later day for when it’s needed.' };
+	if (input.need > addDays(today, MAX_NEED_DAYS)) return { ok: false, message: 'Pick a day within the next year for when it’s needed.' };
 
 	let contractor;
 	if ('contractorId' in input) {
@@ -157,7 +211,7 @@ export async function assignJob(input: z.infer<typeof AssignInput>, actorId: str
 		const facts = await factsForIssue(issues[0].id);
 		// A Twilio trial account takes only a template name as the body (Admin → Texting, settings.ts).
 		const template = (await textingTrial()) ? trialTemplate(input.description!) : null;
-		body = template ?? composeText(input.description!, facts?.location ?? null, input.need);
+		body = template ?? composeText(input.description!, facts?.location ?? null, input.need, today);
 		const r = await sendText(contractor.phone, body);
 		if (!r.ok) return r;
 		sent = r;
@@ -168,7 +222,7 @@ export async function assignJob(input: z.infer<typeof AssignInput>, actorId: str
 		let tripId: string | null = null;
 		for (const [n, issue] of issues.entries()) {
 			const order: { id: string } = await tx.workOrder.create({
-				data: { issueId: issue.id, contractorId: contractor.id, sentById: actorId, sentAt: now, neededBy: input.need, texted: input.text, tripId },
+				data: { issueId: issue.id, contractorId: contractor.id, sentById: actorId, sentAt: now, neededOn: new Date(`${input.need}T00:00:00Z`), texted: input.text, tripId },
 				select: { id: true }
 			});
 			// A trip's first job holds the text and the replies; the rest point at it.
@@ -197,15 +251,18 @@ export async function assignJob(input: z.infer<typeof AssignInput>, actorId: str
 }
 
 /** Who each issue is assigned to now (its newest job): shown as "Assigned to …" on the row. */
-export async function assignedTo(issueIds: string[]): Promise<Record<string, { contractor: string; need: Need | null; texted: boolean; at: string }>> {
+/** A stored `neededOn` (a DATE, read as UTC midnight) as YYYY-MM-DD. */
+const dayOf = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+export async function assignedTo(issueIds: string[]): Promise<Record<string, { contractor: string; need: string | null; texted: boolean; at: string }>> {
 	if (!issueIds.length) return {};
 	const orders = await prisma.workOrder.findMany({
 		where: { issueId: { in: issueIds } },
 		include: { contractor: { select: { name: true } } },
 		orderBy: { sentAt: 'desc' }
 	});
-	const out: Record<string, { contractor: string; need: Need | null; texted: boolean; at: string }> = {};
-	for (const o of orders) out[o.issueId] ??= { contractor: o.contractor.name, need: o.neededBy, texted: o.texted, at: o.sentAt.toISOString() };
+	const out: Record<string, { contractor: string; need: string | null; texted: boolean; at: string }> = {};
+	for (const o of orders) out[o.issueId] ??= { contractor: o.contractor.name, need: dayOf(o.neededOn), texted: o.texted, at: o.sentAt.toISOString() };
 	return out;
 }
 
@@ -305,7 +362,7 @@ export type ThreadEvent = {
 	unread: boolean;
 	at: string;
 };
-export type Thread = { workOrderId: string; contractor: string; company: string | null; phone: string; sentAt: string; events: ThreadEvent[] };
+export type Thread = { workOrderId: string; contractorId: string; contractor: string; company: string | null; phone: string; sentAt: string; events: ThreadEvent[] };
 
 /** Each issue's texts, newest job first. Only for See or Text contractors (phone numbers). */
 export async function threadsFor(issueIds: string[]): Promise<Record<string, Thread[]>> {
@@ -327,6 +384,7 @@ export async function threadsFor(issueIds: string[]): Promise<Record<string, Thr
 		if (!events.length) continue; // assigned without a text: shown as "Assigned to …", no thread
 		(out[o.issueId] ??= []).push({
 			workOrderId: o.tripId ?? o.id,
+			contractorId: o.contractor.id,
 			contractor: o.contractor.name,
 			company: o.contractor.company,
 			phone: phoneText(o.contractor.phone),
@@ -375,7 +433,7 @@ export async function setReport(eventId: string, actorId: string): Promise<Resul
 	return { ok: true };
 }
 
-/* ---- Contractors page (/issues/contractors, admins only) ------------------------------- */
+/* ---- Admin → Contractors (src/routes/admin/ContractorsScreen.svelte) -------------------- */
 
 export type ContractorRow = {
 	id: string;
@@ -387,21 +445,24 @@ export type ContractorRow = {
 	consentAt: string;
 	addedBy: string | null;
 	optedOutAt: string | null;
-	openJobs: number;
+	/** Available, on a job or hasn't replied (`contractorAvailability`); null when it couldn't be read. */
+	availability: Availability | null;
 	totalJobs: number;
 	lastTextedAt: string | null;
 	lastDelivery: string | null;
 };
 
 export async function contractorRows(): Promise<ContractorRow[]> {
-	const since = new Date(Date.now() - AFTER_RESOLVE_MS);
-	const rows = await prisma.contractor.findMany({
-		orderBy: { name: 'asc' },
-		include: {
-			workOrders: { select: { status: true, issue: { select: { status: true, resolvedAt: true } } } },
-			events: { where: { direction: 'OUTBOUND' }, orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true, deliveryStatus: true } }
-		}
-	});
+	const [rows, status] = await Promise.all([
+		prisma.contractor.findMany({
+			orderBy: { name: 'asc' },
+			include: {
+				_count: { select: { workOrders: true } },
+				events: { where: { direction: 'OUTBOUND' }, orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true, deliveryStatus: true } }
+			}
+		}),
+		contractorAvailability().catch(() => null)
+	]);
 	const adders = [...new Set(rows.map((r) => r.consentById).filter((v): v is string => Boolean(v)))];
 	const users = adders.length ? await prisma.user.findMany({ where: { id: { in: adders } }, select: { id: true, displayName: true, email: true } }) : [];
 	const who = new Map(users.map((u) => [u.id, u.displayName || u.email]));
@@ -414,11 +475,137 @@ export async function contractorRows(): Promise<ContractorRow[]> {
 		consentAt: c.consentAt.toISOString(),
 		addedBy: c.consentById ? (who.get(c.consentById) ?? null) : null,
 		optedOutAt: c.optedOutAt?.toISOString() ?? null,
-		openJobs: c.workOrders.filter((o) => o.status === 'OPEN' && (o.issue.status !== 'RESOLVED' || (o.issue.resolvedAt && o.issue.resolvedAt >= since))).length,
-		totalJobs: c.workOrders.length,
+		availability: status ? (status[c.id] ?? null) : null,
+		totalJobs: c._count.workOrders,
 		lastTextedAt: c.events[0]?.createdAt.toISOString() ?? null,
 		lastDelivery: c.events[0]?.deliveryStatus ?? null
 	}));
+}
+
+/** Most texts the contractor page reads (the newest); older jobs past that show part of their thread. */
+export const PAGE_MESSAGES = 500;
+
+export type ContractorMessage = {
+	id: string;
+	direction: 'OUTBOUND' | 'INBOUND';
+	body: string;
+	at: string;
+	/** The job (thread) it belongs to: the trip's first work order; null while a reply waits on "Which well?". */
+	job: string | null;
+	/** Which well (or trip) it was about. */
+	about: string | null;
+	photos: number;
+	deliveryStatus: string | null;
+	isReport: boolean;
+};
+
+export type ContractorReport = { id: string; body: string; at: string; job: string | null; about: string | null; photos: number };
+
+/**
+ * One contractor's page: who they are, their status and current jobs, every job they've had and
+ * how each issue ended, and (only when `withMessages`, i.e. the viewer may read threads) their
+ * texts, each filed under its job, and every repair report they sent. Null when there is no such
+ * contractor.
+ */
+export async function contractorDetail(id: string, withMessages: boolean) {
+	const c = await prisma.contractor.findUnique({
+		where: { id },
+		include: {
+			workOrders: {
+				orderBy: { sentAt: 'desc' },
+				select: {
+					id: true,
+					tripId: true,
+					sentAt: true,
+					neededOn: true,
+					texted: true,
+					issue: { select: { id: true, assetName: true, assetKey: true, kind: true, status: true, resolvedAt: true } },
+					events: { where: { direction: 'INBOUND' }, orderBy: { createdAt: 'asc' }, take: 1, select: { createdAt: true } }
+				}
+			}
+		}
+	});
+	if (!c) return null;
+	const issueIds = [...new Set(c.workOrders.map((o) => o.issue.id))];
+	const [latest, status, adder, events, reportRows] = await Promise.all([
+		// Each issue's latest assignment (anyone's), to tell when it was assigned again.
+		issueIds.length ? prisma.workOrder.groupBy({ by: ['issueId'], where: { issueId: { in: issueIds } }, _max: { sentAt: true } }) : [],
+		contractorAvailability().catch(() => null),
+		c.consentById ? prisma.user.findUnique({ where: { id: c.consentById }, select: { displayName: true, email: true } }) : null,
+		withMessages
+			? prisma.jobEvent.findMany({
+					where: { contractorId: id },
+					orderBy: { createdAt: 'desc' },
+					take: PAGE_MESSAGES + 1,
+					select: { id: true, direction: true, body: true, createdAt: true, workOrderId: true, mediaUrls: true, deliveryStatus: true, isReport: true }
+				})
+			: null,
+		// Every report, however old (one per job at most), so none falls outside the text limit.
+		withMessages
+			? prisma.jobEvent.findMany({
+					where: { contractorId: id, isReport: true },
+					orderBy: { createdAt: 'desc' },
+					select: { id: true, body: true, createdAt: true, workOrderId: true, mediaUrls: true }
+				})
+			: null
+	]);
+	const latestAt = new Map(latest.map((l) => [l.issueId, l._max.sentAt?.getTime() ?? 0]));
+	const orders: HistoryOrder[] = c.workOrders.map((o) => ({
+		id: o.id,
+		tripId: o.tripId,
+		sentAt: o.sentAt.toISOString(),
+		neededOn: dayOf(o.neededOn),
+		texted: o.texted,
+		assignedAgain: (latestAt.get(o.issue.id) ?? 0) > o.sentAt.getTime(),
+		firstReplyAt: o.events[0]?.createdAt.toISOString() ?? null,
+		issue: { ...o.issue, resolvedAt: o.issue.resolvedAt?.toISOString() ?? null }
+	}));
+	const labels = threadLabels(orders);
+	const keys = jobKeys(orders);
+	const primary = orders.filter((o) => !o.tripId || o.tripId === o.id);
+	return {
+		contractor: {
+			id: c.id,
+			name: c.name,
+			company: c.company,
+			phone: phoneText(c.phone),
+			consentMethod: c.consentMethod,
+			consentAt: c.consentAt.toISOString(),
+			addedBy: adder ? adder.displayName || adder.email : null,
+			optedOutAt: c.optedOutAt?.toISOString() ?? null,
+			replies: replyText(medianReplyMinutes(primary.map((o) => ({ sentAt: o.sentAt, firstReplyAt: o.firstReplyAt }))))
+		},
+		availability: status ? (status[c.id] ?? null) : null,
+		jobs: jobsFromOrders(orders),
+		messages: events
+			? events.slice(0, PAGE_MESSAGES).map(
+					(e): ContractorMessage => ({
+						id: e.id,
+						direction: e.direction,
+						body: e.body,
+						at: e.createdAt.toISOString(),
+						job: e.workOrderId ? (keys.get(e.workOrderId) ?? null) : null,
+						about: e.workOrderId ? (labels.get(e.workOrderId) ?? null) : null,
+						photos: e.mediaUrls.length,
+						deliveryStatus: e.deliveryStatus,
+						isReport: e.isReport
+					})
+				)
+			: null,
+		moreMessages: events ? events.length > PAGE_MESSAGES : false,
+		reports: reportRows
+			? reportRows.map(
+					(e): ContractorReport => ({
+						id: e.id,
+						body: e.body,
+						at: e.createdAt.toISOString(),
+						job: e.workOrderId ? (keys.get(e.workOrderId) ?? null) : null,
+						about: e.workOrderId ? (labels.get(e.workOrderId) ?? null) : null,
+						photos: e.mediaUrls.length
+					})
+				)
+			: null
+	};
 }
 
 export const ContractorInput = z.object({
