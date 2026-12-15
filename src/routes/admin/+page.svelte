@@ -67,10 +67,6 @@
 	});
 
 	// ---------- Map screen: which Dropbox KMZ files the map's land comes from
-	let mapText = $state('');
-	$effect(() => {
-		mapText = data.map.sources.join('\n');
-	});
 	/* Filters (name, property, kind of land, when it changed) and grouping; the kinds and properties
 	   come from the map's own sorting rules (mapFileLand.ts), so they match the layers a file draws. */
 	let mapFilter = $state<MapFileFilter>({ ...NO_FILTER });
@@ -86,9 +82,6 @@
 	const OFF_MAX = 60;
 	// Newest first (the loader's order); files of only pins hold no land outlines, so they wait behind a switch.
 	const offPick = $derived(unlisted.filter((f) => showPinOnly || f.shapes > 0).slice(0, OFF_MAX));
-	const mapUnsaved = $derived(mapText.trim() !== data.map.sources.join('\n').trim());
-	let howOpen = $state(false);
-	const pathsOpen = $derived(mapUnsaved || (form?.screen === 'map' && 'message' in form && !!form.message));
 
 	/* "New" = first synced since this browser last opened the Map screen. */
 	const SEEN_KEY = `${storageKeyPrefix}map-files-seen`;
@@ -768,7 +761,7 @@
 			<section class="card mhead" aria-labelledby="map-title">
 				<div class="mintro">
 					<h2 id="map-title">Map land files</h2>
-					<p class="muted">Which Dropbox map files (KMZ) draw LeaCo’s land on the map. <a href="#map-how" onclick={() => (howOpen = true)}>How the map sorts land</a></p>
+					<p class="muted">Which Dropbox map files (KMZ) draw LeaCo’s land on the map.</p>
 				</div>
 				<dl class="mstats">
 					<div><dt>On the map</dt><dd class="ops-num">{mapUsed.length}</dd></div>
@@ -1056,7 +1049,6 @@
 							sources={data.map.sources}
 							file={panel.paths.length === 1 ? fileAt(panel.paths[0]) : null}
 							suggestion={panel.op === 'add' && panel.paths.length === 1 ? suggestionAt(panel.paths[0]) : null}
-							unsaved={mapUnsaved}
 							onclose={closePanel}
 						/>
 					{:else}
@@ -1065,25 +1057,6 @@
 							<p>Choose <b>Preview</b> on a file, or tick several, to see what they would add, replace or take off the map. Nothing changes until you save.</p>
 						</section>
 					{/if}
-
-					<details class="card mfold" open={pathsOpen}>
-						<summary>Edit the path list by hand</summary>
-						<form method="POST" action="?/setMapSources" use:enhance={() => async ({ update }) => update({ reset: false })} class="mapform">
-							<label for="map-sources" class="muted small">One Dropbox path per line. A folder includes every map file inside it.</label>
-							<textarea id="map-sources" name="sources" rows="5" bind:value={mapText} spellcheck="false"></textarea>
-							<div><button type="submit" class="btn primary">Save</button></div>
-						</form>
-					</details>
-
-					<details class="card mfold" id="map-how" bind:open={howOpen}>
-						<summary>How the map sorts land</summary>
-						<p class="small">
-							The map’s land (owned land, surface use agreements, oil &amp; gas leases, rights granted, access roads and rights-of-way, planned projects and possible
-							acquisitions) comes from the files listed here. Each shape is sorted by the folder it sits in inside the file, so a folder named “LeaCo Surface Use
-							Agreements” or “EEU Fee Surface” says what the land is, and the name under it says which property. A folder the map doesn’t recognise becomes a layer of
-							its own, off until someone switches it on. Changes in Dropbox reach the map after the next document sync; open pages pick them up within a few minutes.
-						</p>
-					</details>
 				</aside>
 			</div>
 		{/if}
@@ -1501,36 +1474,6 @@
 		padding: 28px 22px;
 		color: var(--ops-muted);
 		font-size: 14px;
-	}
-
-	.card.mfold {
-		padding: 12px 16px;
-	}
-
-	.mfold summary {
-		font-size: 14px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.mfold > :not(summary) {
-		margin-top: 10px;
-	}
-
-	.mapform {
-		display: grid;
-		gap: 8px;
-	}
-
-	.mapform textarea {
-		width: 100%;
-		box-sizing: border-box;
-		font: 13px/1.5 var(--ops-mono, ui-monospace, monospace);
-		padding: 8px 10px;
-		border: 1px solid var(--ops-line);
-		border-radius: 8px;
-		background: var(--ops-panel);
-		color: inherit;
 	}
 
 	.newtag.prospect {
