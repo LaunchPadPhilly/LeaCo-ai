@@ -158,6 +158,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		key,
 		now,
 		canChange: hasPermission(locals.user, 'ISSUES_MANAGE'),
+		canText: hasPermission(locals.user, 'CONTRACTORS_TEXT'),
 		syncedAt: snap?.syncedAt ?? null,
 		mode: ops?.mode ?? null,
 		row: { name: row.name, kind, state: row.state, lease: row.lease, area: row.area, property: PROPERTIES[row.area].name, value: row.value, checkIn: row.checkIn, checkInSource: row.checkInSource, dormantDays: row.dormantDays },

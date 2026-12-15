@@ -22,8 +22,9 @@ import { mitDueAll } from './wellTests';
  * - `refreshIssues` looks at the current data and opens, updates, reopens and resolves rows.
  *   It runs on the Amplified sync schedule and when the Overview or Issues page loads, at most
  *   once a minute. Only kinds whose source was actually read are resolved.
- * - People change status through `markContractorSent`, `archiveIssue` and `bringBack`; the
- *   routes allow only admins (owner decision A3). Every change is an AuditEvent.
+ * - People change status through `archiveIssue` and `bringBack`, and an issue becomes
+ *   Contractor sent only by assigning a contractor (`assignJob`, src/lib/server/dispatch/jobs.ts).
+ *   Every change is an AuditEvent.
  */
 
 export type IssueRow = {
@@ -266,10 +267,6 @@ async function change(id: string, allowed: string[], actorId: string, action: st
 		prisma.auditEvent.create({ data: { actorId, action, resource: 'LeacoIssue', resourceId: id, metadata: { asset: issue.assetKey, kind: issue.kind, ...metadata } } })
 	]);
 	return { ok: true };
-}
-
-export function markContractorSent(id: string, actorId: string, note: string | null): Promise<ChangeResult> {
-	return change(id, ['OPEN', 'ARCHIVED'], actorId, 'issue_contractor_sent', { status: 'CONTRACTOR_SENT', archiveReason: null, returnOn: null, ...(note ? { note } : {}) }, {});
 }
 
 export function archiveIssue(input: z.infer<typeof ArchiveInput>, actorId: string): Promise<ChangeResult> {

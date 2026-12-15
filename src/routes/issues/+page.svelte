@@ -4,10 +4,14 @@
 	import { page } from '$app/state';
 	import { appConfig } from '$lib/appConfig';
 	import { dayText, INJECTOR_KINDS, isWellKey, KIND_GLYPH, KIND_LABEL, PRODUCTION_KINDS, REASON_LABEL, REASONS, sinceText } from '$lib/leaco/issues/labels';
-	import { invalidateAll } from '$app/navigation';
+	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
+	import { tick } from 'svelte';
+	import { ACTION_PARAMS, ISSUE_PARAM, issueAction } from '$lib/leaco/issues/link';
 	import { groupByLocation, OTHER, propertyOf } from '$lib/leaco/issues/locations';
-	import { MAX_TRIP, tripMates } from '$lib/leaco/dispatch/assign';
-	import { NEED_LABEL, NEEDS, needLine, type Need } from '$lib/leaco/dispatch/message';
+	import { MAX_TRIP } from '$lib/leaco/dispatch/assign';
+	import { addDays, leaseToday, MAX_NEED_DAYS, needLine, needText } from '$lib/leaco/dispatch/message';
+	import { availabilityDetail } from '$lib/leaco/dispatch/availability';
+	import ContractorStatus from '$lib/components/ops/ContractorStatus.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -19,7 +23,15 @@
 		{ key: 'archived', label: 'Archived', status: 'ARCHIVED' },
 		{ key: 'resolved', label: 'Resolved, last 7 days', status: 'RESOLVED' }
 	];
-	const tab = $derived<Tab>((TABS.find((t) => t.key === page.url.searchParams.get('tab'))?.key ?? 'open') as Tab);
+	/*
+	 * A link to one issue (`?issue=<id>`, issueHref in $lib/leaco/issues/link.ts): without a tab of
+	 * its own it opens the issue's tab, and the row is expanded and scrolled to below.
+	 */
+	const targetId = $derived(page.url.searchParams.get(ISSUE_PARAM));
+	const target = $derived(targetId ? (data.issues.find((i) => i.id === targetId) ?? null) : null);
+	const tab = $derived<Tab>(
+		(TABS.find((t) => t.key === page.url.searchParams.get('tab'))?.key ?? TABS.find((t) => t.status === target?.status)?.key ?? 'open') as Tab
+	);
 	const counts = $derived(Object.fromEntries(TABS.map((t) => [t.key, data.issues.filter((i) => i.status === t.status).length])) as Record<Tab, number>);
 	const tabRows = $derived(
 		data.issues
@@ -67,9 +79,10 @@
 	};
 	const toggleRow = (id: string) => (expanded = expanded.includes(id) ? expanded.filter((e) => e !== id) : [...expanded, id]);
 
-	/** This page's URL with some query values changed (null removes one). */
+	/** This page's URL with some query values changed (null removes one). Moving on drops a link's issue. */
 	function withParams(patch: Record<string, string | null>): string {
 		const q = new URLSearchParams(page.url.searchParams);
+		for (const k of [ISSUE_PARAM, ...ACTION_PARAMS]) q.delete(k);
 		for (const [k, v] of Object.entries(patch)) {
 			if (v === null) q.delete(k);
 			else q.set(k, v);
@@ -125,7 +138,9 @@
 	 */
 	let texting = $state<{ id: string; name: string } | null>(null);
 	let extra = $state<string[]>([]);
-	let need = $state<Need>('TODAY');
+	/** Today at the leases when the panel opened, and the day the job is needed (YYYY-MM-DD). */
+	let today = $state(leaseToday());
+	let need = $state(leaseToday());
 	let draftText = $state('');
 	let draftByClaude = $state(false);
 	let draftFixed = $state<string[]>([]);
@@ -138,7 +153,6 @@
 	let newConsent = $state('');
 	const tripIds = $derived(texting ? [texting.id, ...extra] : []);
 	const panelIssue = $derived(texting ? (data.issues.find((i) => i.id === texting!.id) ?? null) : null);
-	const mates = $derived(panelIssue ? tripMates(panelIssue, data.issues) : []);
 	const chosen = $derived(data.contractors.find((c) => c.id === contractorId) ?? null);
 
 	/** Run a page action from code (not a form) and return its data, or null when it failed. */
@@ -175,30 +189,32 @@
 		archiving = null;
 		texting = { id, name: nameOf(id) };
 		extra = more.filter((m) => m !== id).slice(0, MAX_TRIP - 1);
-		need = 'TODAY';
+		today = leaseToday();
+		need = today;
 		draftText = '';
 		draftByClaude = false;
 		draftFixed = [];
-		contractorId = data.contractors.find((c) => !c.optedOut)?.id ?? '';
+		// Someone available first, then anyone who can be texted.
+		contractorId = (data.contractors.find((c) => !c.optedOut && c.availability?.status === 'available') ?? data.contractors.find((c) => !c.optedOut))?.id ?? '';
 		newName = newCompany = newPhone = newConsent = '';
 		void loadDraft([id, ...extra]);
 	}
 
-	/** Add or take an issue off this trip; the message is redrafted to cover the trip. */
-	function toggleExtra(id: string, on: boolean) {
-		extra = on ? [...extra, id].slice(0, MAX_TRIP - 1) : extra.filter((e) => e !== id);
-		void loadDraft(tripIds);
-	}
-
 	/** One line about a contractor's open jobs, from this issue's point of view. */
-	function jobsLine(c: (typeof data.contractors)[number]): string {
-		const n = c.openJobs.length;
-		if (!n) return 'No open jobs';
+	/** A current job of theirs near this issue ("already at …"), worth one trip. */
+	function nearLine(c: (typeof data.contractors)[number]): string | null {
 		const lease = panelIssue?.lease;
 		const near = c.openJobs.find((j) => lease && j.lease === lease) ?? c.openJobs.find((j) => panelIssue?.property && j.property === panelIssue.property);
-		const where = near ? `: ${near.assetName}, ${lease && near.lease === lease ? 'same lease' : 'same property'}` : '';
-		return `${n} open ${n === 1 ? 'job' : 'jobs'}${where}`;
+		return near ? `Already at ${near.assetName}, ${lease && near.lease === lease ? 'same lease' : 'same property'}` : null;
 	}
+	/** Said under the list when the picked contractor is busy or hasn't answered a job yet. */
+	const busyNote = $derived.by(() => {
+		const a = chosen?.availability;
+		if (!chosen || !a || chosen.optedOut) return null;
+		if (a.status === 'waiting') return `${chosen.name} hasn’t replied to a job yet (${availabilityDetail(a).replace(/^Texted /, 'texted ')}). You can still assign them, or pick someone available.`;
+		if (a.status === 'working') return `${chosen.name} is on a job (${availabilityDetail(a)}). You can still assign them; it adds to their list.`;
+		return null;
+	});
 	const workedLine = (c: (typeof data.contractors)[number]) => {
 		const n = panelIssue?.property ? (c.jobsByProperty[panelIssue.property] ?? 0) : 0;
 		return n ? `Worked ${panelIssue!.property} ${n} ${n === 1 ? 'time' : 'times'}` : null;
@@ -212,6 +228,38 @@
 			if (result.type === 'success') texting = null;
 		};
 	};
+
+	/*
+	 * Arriving from a link to one issue: expand its row, scroll to it and, if the link asks, open
+	 * its Assign or Archive panel (only when this viewer could open it from the row); the action is
+	 * then taken out of the URL so a reload doesn't reopen the panel. In afterNavigate, which runs
+	 * after SvelteKit's own scrolling (a `noscroll` link puts the old position back) and after the
+	 * effect above that closes panels when the tab or filters change. Once per navigation.
+	 */
+	const targetShown = $derived(!!target && rows.some((r) => r.id === target.id));
+	afterNavigate(() => {
+		if (!targetId || !targetShown) return;
+		const id = targetId;
+		const action = issueAction(page.url.searchParams);
+		if (!expanded.includes(id)) expanded = [...expanded, id];
+		if (action === 'assign' && data.canText && (tab === 'open' || tab === 'sent')) openTexting(id);
+		else if (action === 'archive' && data.canChange && tab !== 'archived' && tab !== 'resolved') openArchive([id]);
+		if (action) {
+			// On a full page load this runs while the page hydrates, before SvelteKit's router has
+			// started (replaceState throws then), so it waits a turn.
+			setTimeout(() => {
+				const url = new URL(page.url);
+				for (const k of ACTION_PARAMS) url.searchParams.delete(k);
+				replaceState(url, page.state);
+			}, 0);
+		}
+		void tick().then(() => {
+			const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			const el = document.getElementById(`issue-${id}`);
+			el?.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+			if (!action) el?.querySelector<HTMLElement>('button.more')?.focus({ preventScroll: true });
+		});
+	});
 
 	const draftNote = $derived(
 		drafting
@@ -249,7 +297,7 @@
 	{@const canSend = data.canText && (tab === 'open' || tab === 'sent')}
 	{@const who = data.assigned[r.id]}
 	{@const isOpen = expanded.includes(r.id)}
-	<li class:sel={selected.includes(r.id)} class:nopick={!picks} class:open={isOpen}>
+	<li id="issue-{r.id}" class:sel={selected.includes(r.id)} class:nopick={!picks} class:open={isOpen} class:target={targetId === r.id}>
 		{#if picks}
 			<input type="checkbox" class="pick" aria-label="Select {r.assetName}" checked={selected.includes(r.id)} onchange={(e) => toggle(r.id, e.currentTarget.checked)} />
 		{/if}
@@ -259,7 +307,7 @@
 				{#if isWellKey(r.assetKey)}<a class="name" href="/wells/{encodeURIComponent(r.assetKey)}">{r.assetName}</a>{:else}<b class="name">{r.assetName}</b>{/if}
 				{#if unreadOf(r.id)}<span class="newreply">New reply</span>{/if}
 			</span>
-			{#if who && tab === 'sent'}<span class="assigned small">Assigned to <b>{who.contractor}</b>{who.need ? ` · needed ${NEED_LABEL[who.need].toLowerCase()}` : ''}{who.texted ? '' : ' · not texted'}</span>{/if}
+			{#if who && tab === 'sent'}<span class="assigned small">Assigned to <b>{who.contractor}</b>{who.need ? ` · needed ${needText(who.need, today)}` : ''}{who.texted ? '' : ' · not texted'}</span>{/if}
 			<span class="what"><b class="state {g.tone}">{KIND_LABEL[r.kind]}</b> · <span class="detail" class:clamp={!isOpen}>{r.detail}</span></span>
 		</span>
 		<span class="when small" title={tab === 'resolved' ? 'Resolved' : 'First seen'}>{ago(tab === 'resolved' && r.resolvedAt ? r.resolvedAt : r.firstSeenAt)}</span>
@@ -301,7 +349,7 @@
 				{#if threadOpen}
 					{#each threadsOf(r.id) as t (t.workOrderId)}
 						<div class="job">
-							<p class="small">To <b>{t.contractor}</b>{t.company ? `, ${t.company}` : ''} · {t.phone} · texted {sinceText(t.sentAt)} ago</p>
+							<p class="small">To {#if data.canSeeContractors}<a href="/contractors/{t.contractorId}">{t.contractor}</a>{:else}<b>{t.contractor}</b>{/if}{t.company ? `, ${t.company}` : ''} · {t.phone} · texted {sinceText(t.sentAt)} ago</p>
 							<ol class="msgs">
 								{#each t.events as e (e.id)}
 									<li class="msg {e.direction === 'OUTBOUND' ? 'out' : 'in'}" class:report={e.isReport}>
@@ -357,7 +405,6 @@
 			<p>
 				Everything the Overview flags.{data.canText ? ' Assign each issue to a contractor, who gets the job by text.' : ''}{data.canChange ? ' Archive what doesn’t need a truck today.' : ''} An archived issue comes back by itself if it gets worse or on its return date.
 				<a href="/issues/rules">{data.canChange ? 'Change when issues open' : 'When issues open'}</a>
-				{#if data.canSeeContractors}· <a href="/issues/contractors">Contractors</a>{/if}
 			</p>
 		</div>
 
@@ -379,6 +426,13 @@
 
 		{#if form?.message}<p class="banner bad" role="alert">{form.message}</p>{/if}
 		{#if form && 'done' in form && form.done}<p class="banner ok" role="status">{form.done}</p>{/if}
+		{#if targetId && !target}
+			<p class="banner info" role="status">That issue isn’t on this page any more: it was resolved more than 7 days ago, or no longer exists. <a href={withParams({})} data-sveltekit-noscroll>Dismiss</a></p>
+		{:else if target && !targetShown}
+			<p class="banner info" role="status">
+				{target.assetName}’s issue is hidden by the tab or filters. <a href={withParams({ tab: null, kind: null, loc: null, lease: null, [ISSUE_PARAM]: target.id })} data-sveltekit-noscroll>Show it</a>
+			</p>
+		{/if}
 		{#if !data.canChange}<p class="banner info">You can see issues; only people who can manage issues can change their status.</p>{/if}
 
 		<nav class="tabs" aria-label="Issue status">
@@ -396,12 +450,6 @@
 						<b>{selected.length} selected</b>
 						{#if data.canText && tab === 'open'}
 							<button type="button" class="btn" disabled={selected.length > MAX_TRIP} title={selected.length > MAX_TRIP ? `One trip holds up to ${MAX_TRIP} issues` : undefined} onclick={() => openTexting(selected[0], selected.slice(1))}>Assign together…</button>
-						{/if}
-						{#if data.canChange && tab !== 'sent'}
-							<form method="POST" action="?/contractor" use:enhance={submitted}>
-								{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
-								<button type="submit" class="btn" disabled={busy}>Mark contractor sent</button>
-							</form>
 						{/if}
 						{#if data.canChange && tab !== 'archived'}<button type="button" class="btn" onclick={() => openArchive([...selected])}>Archive…</button>{/if}
 						{#if data.canChange && tab !== 'open'}
@@ -500,20 +548,23 @@
 							<input type="hidden" name="contractorId" value={contractorId} />
 							{#each data.contractors as c (c.id)}
 								{@const worked = workedLine(c)}
+								{@const near = nearLine(c)}
 								<label class="radio ccard" class:on={contractorId === c.id} class:stopped={c.optedOut}>
 									<input type="radio" name="pick" value={c.id} bind:group={contractorId} />
 									<span>
-										<b>{c.name}</b>{c.company ? ` · ${c.company}` : ''}
+										<span class="cname"><b>{c.name}</b>{c.company ? ` · ${c.company}` : ''}{#if c.availability}<ContractorStatus availability={c.availability} detail={false} />{/if}</span>
 										{#if c.optedOut}
-											<span class="small">Replied STOP · call them, then assign without texting</span>
+											<span class="small">Call them, then assign without texting</span>
 										{:else}
-											<span class="small">{jobsLine(c)}{c.replies ? ` · ${c.replies}` : ''}</span>
-											{#if worked}<span class="small">{worked}</span>{/if}
+											{#if c.availability && c.availability.status !== 'available'}<span class="small">{availabilityDetail(c.availability)}</span>{/if}
+											{#if near}<span class="small">{near}</span>{/if}
+											{#if c.replies || worked}<span class="small">{[c.replies && c.replies[0].toUpperCase() + c.replies.slice(1), worked].filter(Boolean).join(' · ')}</span>{/if}
 										{/if}
 									</span>
-									{#if data.canSeeContractors}<a class="view small" href="/issues/contractors" onclick={(e) => e.stopPropagation()}>View</a>{/if}
+									{#if data.canSeeContractors}<a class="view small" href="/contractors/{c.id}" onclick={(e) => e.stopPropagation()}>View</a>{/if}
 								</label>
 							{/each}
+							{#if busyNote}<p class="busynote small" role="status">{busyNote}</p>{/if}
 							<label class="radio ccard" class:on={contractorId === ''}>
 								<input type="radio" name="pick" value="" bind:group={contractorId} />
 								<span><b>+ New contractor…</b><span class="small">Saved for next time.</span></span>
@@ -529,24 +580,15 @@
 
 						<fieldset>
 							<legend>Needed</legend>
-							<div class="seg" role="radiogroup" aria-label="Needed">
-								{#each NEEDS as n (n)}
-									<label class:on={need === n}><input type="radio" name="need" value={n} bind:group={need} />{NEED_LABEL[n]}</label>
-								{/each}
+							<div class="needrow">
+								<div class="seg quick">
+									{#each [['Today', today], ['Tomorrow', addDays(today, 1)]] as [label, day] (label)}
+										<button type="button" class:on={need === day} aria-pressed={need === day} onclick={() => (need = day)}>{label}</button>
+									{/each}
+								</div>
+								<input type="date" class="needdate" name="need" aria-label="Needed on" required min={today} max={addDays(today, MAX_NEED_DAYS)} bind:value={need} />
 							</div>
 						</fieldset>
-
-						{#if mates.length}
-							<fieldset>
-								<legend>Same trip</legend>
-								{#each mates as m (m.id)}
-									<label class="radio" class:on={extra.includes(m.id)}>
-										<input type="checkbox" checked={extra.includes(m.id)} disabled={!extra.includes(m.id) && extra.length >= MAX_TRIP - 1} onchange={(e) => toggleExtra(m.id, e.currentTarget.checked)} />
-										<span>Add {m.assetName} to this job<span class="small">{m.lease ? 'Same lease' : 'Same property'}, {KIND_LABEL[m.kind].toLowerCase()}. One trip, one text.</span></span>
-									</label>
-								{/each}
-							</fieldset>
-						{/if}
 
 						<div class="note">
 							<div class="msghead">
@@ -568,7 +610,7 @@
 						{#if draftFixed.length}
 							<details class="fixedlines">
 								<summary class="small">+ when it’s needed, location, map link, reply and STOP lines (added to every text)</summary>
-								<pre>{[...(need ? [needLine(need)] : []), ...draftFixed].join('\n')}</pre>
+								<pre>{[...(need ? [needLine(need, today)] : []), ...draftFixed].join('\n')}</pre>
 							</details>
 						{/if}
 						<p class="small">
@@ -943,6 +985,24 @@
 		background: var(--ops-accent-tint);
 	}
 
+	/* The issue a link pointed at: marked while the link is open, with a brief flash on arrival. */
+	li.target {
+		box-shadow: inset 3px 0 0 var(--ops-accent);
+		animation: target-flash 1.6s ease-out;
+	}
+
+	@keyframes target-flash {
+		from {
+			background: var(--ops-accent-soft);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		li.target {
+			animation: none;
+		}
+	}
+
 	.pick,
 	.selectall input {
 		width: 18px;
@@ -1192,6 +1252,22 @@
 		gap: 2px;
 	}
 
+	.cname {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+	}
+
+	.busynote {
+		margin: 0;
+		padding: 8px 10px;
+		border: 1px solid var(--ops-warn-line);
+		border-radius: 8px;
+		background: var(--ops-warn-tint);
+		color: var(--ops-warn-ink);
+	}
+
 	.ccard.stopped {
 		color: var(--ops-muted);
 	}
@@ -1207,36 +1283,53 @@
 		overflow: hidden;
 	}
 
-	.seg label {
-		flex: 1;
-		display: flex;
-		justify-content: center;
-		align-items: center;
-		min-height: 40px;
-		font-size: 14px;
-		cursor: pointer;
-		border-left: 1px solid var(--ops-line);
-	}
-
-	.seg label:first-child {
+	.seg button:first-child {
 		border-left: 0;
 	}
 
-	.seg label.on {
+	.seg button {
+		flex: 1;
+		min-height: 40px;
+		font: inherit;
+		font-size: 14px;
+		color: inherit;
+		background: none;
+		border: 0;
+		border-left: 1px solid var(--ops-line);
+		cursor: pointer;
+	}
+
+	.seg button:focus-visible {
+		outline: 2px solid var(--ops-accent);
+		outline-offset: -2px;
+	}
+
+	.seg button.on {
 		background: var(--ops-accent);
 		color: #fff;
 		font-weight: 600;
 	}
 
-	.seg input {
-		position: absolute;
-		opacity: 0;
-		pointer-events: none;
+	.needrow {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
 	}
 
-	.seg label:has(input:focus-visible) {
-		outline: 2px solid var(--ops-accent);
-		outline-offset: -2px;
+	.needrow .quick {
+		flex: 2 1 180px;
+	}
+
+	.needdate {
+		flex: 1 1 150px;
+		min-height: 40px;
+		padding: 6px 10px;
+		border: 1px solid var(--ops-line);
+		border-radius: 8px;
+		font: inherit;
+		font-size: 14px;
+		background: var(--ops-panel);
+		color: inherit;
 	}
 
 	.assigned {

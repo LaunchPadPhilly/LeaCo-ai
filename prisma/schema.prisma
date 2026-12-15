@@ -662,13 +662,6 @@ enum WorkOrderStatus {
   CLOSED
 }
 
-/// When an assigned job is needed (chosen on the Issues page's Assign panel).
-enum WorkOrderNeed {
-  TODAY
-  TOMORROW
-  THIS_WEEK
-}
-
 /// One issue assigned to one contractor (texted, or assigned without a text). Their replies in
 /// the same text thread are filed here.
 model WorkOrder {
@@ -680,7 +673,8 @@ model WorkOrder {
   sentById     String?
   sentAt       DateTime        @default(now())
   closedAt     DateTime?
-  neededBy     WorkOrderNeed?
+  /// The day the job is needed (a calendar day at the leases, picked on the Assign panel).
+  neededOn     DateTime?       @db.Date
   /// False when assigned without a text (the contractor was reached another way).
   texted       Boolean         @default(true)
   /// Issues assigned together, one trip and one text: the id of the trip's first work order,

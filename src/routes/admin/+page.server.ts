@@ -1,7 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { prisma } from '$lib/server/prisma';
-import { hasPermission, requireMapManagerApi, requirePermissionApi } from '$lib/server/auth/guards';
-import { SCREEN_PERMISSION, allPermissions, isSitePermission, permissionInfo, sectionLabel } from '$lib/server/auth/permissions';
+import { hasPermission, hasSomePermission, requireMapManagerApi, requirePermissionApi } from '$lib/server/auth/guards';
+import { SCREEN_PERMISSION, allPermissions, isSitePermission, permissionInfo, screenPermissions, sectionLabel, type AdminScreen } from '$lib/server/auth/permissions';
 import { addGroupMember, createGroup, deleteGroup, removeGroupMember, setGroupPermission, updateGroup } from '$lib/server/auth/groups';
 import { createAgentToken } from '$lib/server/mcp/agentTokens';
 import { allScopes, isMcpScope, scopeToWireFormat } from '$lib/server/mcp/scopes';
@@ -60,10 +60,11 @@ function serializeEvent(event: {
  */
 const none = <T>(value: T) => Promise.resolve(value);
 
+
 export const load: PageServerLoad = async ({ url, locals }) => {
 	const can = Object.fromEntries(
-		Object.entries(SCREEN_PERMISSION).map(([screen, permission]) => [screen, hasPermission(locals.user, permission)])
-	) as Record<keyof typeof SCREEN_PERMISSION, boolean>;
+		(Object.keys(SCREEN_PERMISSION) as AdminScreen[]).map((screen) => [screen, hasSomePermission(locals.user, screenPermissions(screen))])
+	) as Record<AdminScreen, boolean>;
 
 	const rangeParam = url.searchParams.get('range') ?? '7d';
 	const range: RangeKey = rangeParam in ranges || rangeParam === 'all' ? (rangeParam as RangeKey) : '7d';

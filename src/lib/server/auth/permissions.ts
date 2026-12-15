@@ -6,8 +6,8 @@ import type { SitePermission } from '../../../../prisma/generated/prisma/enums.t
  * wire-mapped and never reach OAuth or MCP: data access is the separate McpScope grant.
  */
 export const permissionInfo: Record<SitePermission, { label: string; help: string; section: PermissionSection }> = {
-	CONTRACTORS_READ: { section: 'ops', label: 'See contractors', help: 'The contractor list, each one’s jobs and text history' },
-	CONTRACTORS_MANAGE: { section: 'ops', label: 'Manage contractors', help: 'Add, edit and remove contractors; Twilio trial mode' },
+	CONTRACTORS_READ: { section: 'ops', label: 'See contractors', help: 'Contractors page: the contractor list and each one’s jobs, status and text history' },
+	CONTRACTORS_MANAGE: { section: 'ops', label: 'Manage contractors', help: 'Contractors page: add, edit and remove contractors; Admin › Texting: Twilio trial mode' },
 	CONTRACTORS_TEXT: { section: 'ops', label: 'Text contractors', help: 'Assign issues to a contractor on the Issues page and text them; pick the repair report' },
 	ISSUES_MANAGE: { section: 'ops', label: 'Manage issues', help: 'Change an issue’s status; edit issue rules' },
 	MAP_MANAGE: { section: 'ops', label: 'Manage the map', help: 'Admin › Map: add, take off and ignore map files; mark prospects' },
@@ -29,8 +29,9 @@ export function isSitePermission(value: unknown): value is SitePermission {
 }
 
 /**
- * Admin's screens and the permission each needs. Admin opens for anyone holding at least one of
- * these; the other permissions (issues, texting, prospects) act on other pages.
+ * Admin's screens and the permission each needs (a list: any one of them). Admin opens for anyone
+ * holding at least one of these; the other permissions (issues, texting, prospects, seeing
+ * contractors) act on other pages. Contractors have their own page, /contractors.
  */
 export const SCREEN_PERMISSION = {
 	users: 'USERS_MANAGE',
@@ -40,9 +41,14 @@ export const SCREEN_PERMISSION = {
 	agents: 'AGENTS_MANAGE',
 	clients: 'CLIENTS_MANAGE',
 	activity: 'ACTIVITY_READ'
-} as const satisfies Record<string, SitePermission>;
+} as const satisfies Record<string, SitePermission | readonly SitePermission[]>;
 
-export const ADMIN_PERMISSIONS: readonly SitePermission[] = Object.values(SCREEN_PERMISSION);
+export type AdminScreen = keyof typeof SCREEN_PERMISSION;
+
+/** The permissions that open one screen. */
+export const screenPermissions = (screen: AdminScreen): readonly SitePermission[] => [SCREEN_PERMISSION[screen]].flat();
+
+export const ADMIN_PERMISSIONS: readonly SitePermission[] = [...new Set((Object.keys(SCREEN_PERMISSION) as AdminScreen[]).flatMap(screenPermissions))];
 
 /** The protected group's id, seeded by the add_group_permissions migration. */
 export const PROTECTED_GROUP_ID = 'grp_admin';

@@ -4,7 +4,7 @@ import { canSeeContractorThreads, hasGrantedScope, hasPermission, hasSomePermiss
 import { issueLease, locations } from '$lib/leaco/issues/locations';
 import { PROPERTIES } from '$lib/leaco/ops/properties';
 import { readLiveSnapshot } from '$lib/server/leaco/amplifiedSync';
-import { ArchiveInput, archiveIssue, bringBack, listIssues, markContractorSent, refreshIssues } from '$lib/server/leaco/issues';
+import { ArchiveInput, archiveIssue, bringBack, listIssues, refreshIssues } from '$lib/server/leaco/issues';
 import { fixedLines } from '$lib/leaco/dispatch/message';
 import { draftDescription, draftingConfigured } from '$lib/server/dispatch/draft';
 import { AssignInput, assignedTo, assignJob, type ContractorOption, factsForIssue, listContractors, markSeen, setReport, type Thread, threadsFor } from '$lib/server/dispatch/jobs';
@@ -132,19 +132,6 @@ export const actions: Actions = {
 		const r = await setReport(id.data, actor);
 		if (!r.ok) return fail(409, { message: r.message });
 		return { done: 'Marked as the repair report.' };
-	},
-
-	contractor: async ({ request, locals }) => {
-		const actor = requirePermissionApi(locals.user, ['ISSUES_MANAGE', 'CONTRACTORS_TEXT']).id;
-		const data = await request.formData();
-		const parsed = ids(data);
-		if (!parsed.success) return fail(400, { message: 'Pick at least one issue.' });
-		const note = z.string().trim().max(500).safeParse(String(data.get('note') ?? ''));
-		for (const id of parsed.data) {
-			const r = await markContractorSent(id, actor, note.success && note.data ? note.data : null);
-			if (!r.ok) return fail(409, { message: r.message });
-		}
-		return { done: parsed.data.length === 1 ? 'Marked as contractor sent.' : `${parsed.data.length} issues marked as contractor sent.` };
 	},
 
 	archive: async ({ request, locals }) => {
